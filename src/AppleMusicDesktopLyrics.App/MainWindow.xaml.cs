@@ -20,11 +20,13 @@ public partial class MainWindow : Window
     private readonly LyricsCoordinator _coordinator = new();
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
     private readonly DispatcherTimer _lyricTimer;
+    private readonly DispatcherTimer _lockedHoverTimer;
     private readonly Forms.NotifyIcon _trayIcon;
-    private readonly Forms.ToolStripMenuItem _clickThroughItem;
     private readonly List<LyricsDisplayEntry> _displayEntries = [];
     private CandidateWindow? _candidateWindow;
     private int _displayedLyricIndex = int.MinValue;
+    private bool _isLocked;
+    private bool _clickThroughEnabled;
     private bool _disposed;
     private bool _exitRequested;
 
@@ -38,22 +40,14 @@ public partial class MainWindow : Window
         };
         _lyricTimer.Tick += (_, _) => UpdateCurrentLine();
 
-        var trayMenu = new Forms.ContextMenuStrip();
-        trayMenu.Items.Add("显示 / 隐藏", null, (_, _) => Dispatcher.Invoke(ToggleVisibility));
-        trayMenu.Items.Add("切换歌词…", null, (_, _) => Dispatcher.Invoke(OpenCandidateWindow));
-        trayMenu.Items.Add("恢复自动匹配", null, async (_, _) => await ResetToAutomaticAsync());
-        trayMenu.Items.Add("重新查询全部歌词源", null,
-            async (_, _) => await RefreshFromProvidersAsync());
-        trayMenu.Items.Add("Apple Music 歌词授权…", null,
-            (_, _) => Dispatcher.Invoke(OpenAppleMusicAuthorization));
-        trayMenu.Items.Add(new Forms.ToolStripSeparator());
-        _clickThroughItem = new Forms.ToolStripMenuItem("鼠标穿透")
+        _lockedHoverTimer = new DispatcherTimer(DispatcherPriority.Input)
         {
-            CheckOnClick = true
+            Interval = TimeSpan.FromMilliseconds(50)
         };
-        _clickThroughItem.CheckedChanged += (_, _) =>
-            Dispatcher.Invoke(() => SetClickThrough(_clickThroughItem.Checked));
-        trayMenu.Items.Add(_clickThroughItem);
+        _lockedHoverTimer.Tick += (_, _) => UpdateLockedHover();
+
+        var trayMenu = new Forms.ContextMenuStrip();
+        trayMenu.Items.Add("设置", null, (_, _) => Dispatcher.Invoke(OpenSettingsWindow));
         trayMenu.Items.Add("退出", null, (_, _) => Dispatcher.Invoke(ExitApplication));
 
         _trayIcon = new Forms.NotifyIcon
@@ -205,6 +199,38 @@ public partial class MainWindow : Window
     private async void NextButton_OnClick(object sender, RoutedEventArgs e) =>
         await RunPlaybackCommandAsync(_coordinator.Playback.SkipNextAsync);
 
+    private async void DelayButton_OnClick(object sender, RoutedEventArgs e) =>
+        await _coordinator.AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(-500));
+
+    private async void AdvanceButton_OnClick(object sender, RoutedEventArgs e) =>
+        await _coordinator.AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(500));
+
+    private void SettingsButton_OnClick(object sender, RoutedEventArgs e)
+        => OpenSettingsWindow();
+
+    private void OpenSettingsWindow()
+    {
+        var store = new LyricsAppearanceSettingsStore();
+        var window = new SettingsWindow(store.Load()) { Owner = this };
+        window.SettingsChanged += settings =>
+        {
+            LyricsViewport.ApplyAppearance(settings);
+            store.Save(settings);
+        };
+        window.OffsetAdjustmentRequested += async delta =>
+            await _coordinator.AdjustPlaybackOffsetAsync(delta);
+        window.OffsetResetRequested += async () =>
+            await _coordinator.ResetPlaybackOffsetAsync();
+        window.SourcesRequested += OpenCandidateWindow;
+        window.RestoreAutomaticRequested += async () => await ResetToAutomaticAsync();
+        window.RefreshProvidersRequested += async () => await RefreshFromProvidersAsync();
+        window.ToggleLyricsRequested += ToggleVisibility;
+        window.AuthorizationRequested += OpenAppleMusicAuthorization;
+        window.UpdatePlaybackOffset(
+            _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero);
+        window.Show();
+    }
+
     private async Task RunPlaybackCommandAsync(Func<Task<bool>> command)
     {
         try
@@ -336,10 +362,13 @@ public partial class MainWindow : Window
 
     private void Window_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (!_clickThroughItem.Checked)
+        if (!_isLocked)
         {
             HoverBackground.Opacity = 1;
             ToolbarPanel.Opacity = 1;
+            ToolbarPanel.IsHitTestVisible = true;
+            LeftResizeThumb.Visibility = Visibility.Visible;
+            RightResizeThumb.Visibility = Visibility.Visible;
         }
     }
 
@@ -349,6 +378,9 @@ public partial class MainWindow : Window
     {
         HoverBackground.Opacity = 0;
         ToolbarPanel.Opacity = 0;
+        ToolbarPanel.IsHitTestVisible = false;
+        LeftResizeThumb.Visibility = Visibility.Collapsed;
+        RightResizeThumb.Visibility = Visibility.Collapsed;
     }
 
     private void OverlayRoot_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -362,14 +394,82 @@ public partial class MainWindow : Window
 
     private void LockButton_OnClick(object sender, RoutedEventArgs e)
     {
+        _isLocked = true;
         HideToolbar();
-        _clickThroughItem.Checked = true;
+        UnlockButton.Visibility = Visibility.Collapsed;
+        SetClickThrough(true);
+        _lockedHoverTimer.Start();
+    }
+
+    private void UnlockButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        _isLocked = false;
+        _lockedHoverTimer.Stop();
+        UnlockButton.Visibility = Visibility.Collapsed;
+        SetClickThrough(false);
+    }
+
+    private void UpdateLockedHover()
+    {
+        if (!_isLocked || !IsVisible)
+        {
+            UnlockButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var cursor = Forms.Cursor.Position;
+        var point = PointFromScreen(new System.Windows.Point(cursor.X, cursor.Y));
+        var insideWindow = point.X >= 0 && point.X < ActualWidth
+            && point.Y >= 0 && point.Y < ActualHeight;
+        UnlockButton.Visibility = insideWindow ? Visibility.Visible : Visibility.Collapsed;
+        if (!insideWindow)
+        {
+            SetClickThrough(true);
+            return;
+        }
+
+        UnlockButton.UpdateLayout();
+        var origin = UnlockButton.TransformToAncestor(OverlayRoot)
+            .Transform(new System.Windows.Point(0, 0));
+        var insideUnlock = point.X >= origin.X
+            && point.X < origin.X + UnlockButton.ActualWidth
+            && point.Y >= origin.Y
+            && point.Y < origin.Y + UnlockButton.ActualHeight;
+        SetClickThrough(!insideUnlock);
+    }
+
+    private void LeftResizeThumb_OnDragDelta(
+        object sender,
+        System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        var oldWidth = Width;
+        var newWidth = Math.Clamp(oldWidth - e.HorizontalChange, MinWidth, MaxWidth);
+        Left += oldWidth - newWidth;
+        Width = newWidth;
+    }
+
+    private void RightResizeThumb_OnDragDelta(
+        object sender,
+        System.Windows.Controls.Primitives.DragDeltaEventArgs e) =>
+        Width = Math.Clamp(Width + e.HorizontalChange, MinWidth, MaxWidth);
+
+    private void ResizeThumb_OnDragCompleted(
+        object sender,
+        System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        var store = new LyricsAppearanceSettingsStore();
+        store.Save(store.Load() with { OverlayWidth = Width });
     }
 
     private void HideButton_OnClick(object sender, RoutedEventArgs e) => Hide();
 
     private void SetClickThrough(bool enabled)
     {
+        if (enabled == _clickThroughEnabled)
+        {
+            return;
+        }
+
         if (enabled)
         {
             HideToolbar();
@@ -386,6 +486,7 @@ public partial class MainWindow : Window
             ? style | WsExTransparent | WsExLayered
             : style & ~WsExTransparent;
         SetWindowLongPtr(handle, GwlExStyle, new IntPtr(style));
+        _clickThroughEnabled = enabled;
     }
 
     private void ExitApplication()
@@ -417,6 +518,7 @@ public partial class MainWindow : Window
 
         _disposed = true;
         _lyricTimer.Stop();
+        _lockedHoverTimer.Stop();
         _coordinator.SelectionChanged -= OnSelectionChanged;
         _coordinator.Dispose();
         _trayIcon.Visible = false;

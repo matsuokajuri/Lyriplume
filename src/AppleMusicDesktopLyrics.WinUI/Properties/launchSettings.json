@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "AppleMusicDesktopLyrics.WinUI (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "AppleMusicDesktopLyrics.WinUI (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

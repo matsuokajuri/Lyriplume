@@ -7,4 +7,5 @@ public sealed record LyricsSelection(
     LyricsCandidate? Selected,
     IReadOnlyList<LyricLine> Lines,
     bool IsRememberedChoice,
-    string? StatusMessage = null);
+    string? StatusMessage = null,
+    TimeSpan PlaybackOffset = default);

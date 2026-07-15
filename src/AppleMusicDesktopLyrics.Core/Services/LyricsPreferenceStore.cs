@@ -54,6 +54,11 @@ public sealed class LyricsPreferenceStore
                 provider_signature TEXT NOT NULL,
                 matched_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS track_offsets (
+                fingerprint TEXT PRIMARY KEY,
+                offset_milliseconds INTEGER NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS lyrics_cache (
                 provider TEXT NOT NULL,
                 provider_id TEXT NOT NULL,
@@ -211,6 +216,53 @@ public sealed class LyricsPreferenceStore
         await using var command = connection.CreateCommand();
         command.CommandText =
             "DELETE FROM track_choices WHERE fingerprint = $fingerprint;";
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<TimeSpan> GetPlaybackOffsetAsync(
+        string fingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT offset_milliseconds FROM track_offsets WHERE fingerprint = $fingerprint;";
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is null || result is DBNull
+            ? TimeSpan.Zero
+            : TimeSpan.FromMilliseconds(Convert.ToInt64(result, CultureInfo.InvariantCulture));
+    }
+
+    public async Task SavePlaybackOffsetAsync(
+        string fingerprint,
+        TimeSpan offset,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO track_offsets (fingerprint, offset_milliseconds, updated_at)
+            VALUES ($fingerprint, $offsetMilliseconds, $updatedAt)
+            ON CONFLICT(fingerprint) DO UPDATE SET
+                offset_milliseconds = excluded.offset_milliseconds,
+                updated_at = excluded.updated_at;
+            """;
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        command.Parameters.AddWithValue("$offsetMilliseconds", (long)Math.Round(offset.TotalMilliseconds));
+        command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task DeletePlaybackOffsetAsync(
+        string fingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM track_offsets WHERE fingerprint = $fingerprint;";
         command.Parameters.AddWithValue("$fingerprint", fingerprint);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }

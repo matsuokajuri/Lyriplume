@@ -2,8 +2,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using MediaBrush = System.Windows.Media.Brush;
 using MediaBrushes = System.Windows.Media.Brushes;
+using MediaFontFamily = System.Windows.Media.FontFamily;
 
 namespace AppleMusicDesktopLyrics.App;
 
@@ -15,8 +17,8 @@ namespace AppleMusicDesktopLyrics.App;
 public sealed class RetainedLyricsControl : Grid
 {
     private const double LineSlotHeight = 52;
-    private const double FutureLineScale = 18d / 32d;
-    private const double FutureLineOpacity = 0.78;
+    private const double DefaultFutureLineScale = 18d / 32d;
+    private const double DefaultFutureLineOpacity = 0.78;
     private static readonly Duration OpacityDuration =
         new(TimeSpan.FromMilliseconds(400));
 
@@ -30,6 +32,13 @@ public sealed class RetainedLyricsControl : Grid
     private readonly List<LineVisual> _lines = [];
     private TimeSpan? _lastRenderingTime;
     private int _activeIndex = -1;
+    private double _futureLineScale = DefaultFutureLineScale;
+    private double _currentOpacity = 1;
+    private double _futureLineOpacity = DefaultFutureLineOpacity;
+    private double _currentFontSize = 32;
+    private double _strokeThickness = 1.35;
+    private MediaFontFamily _fontFamily = new("Microsoft YaHei UI");
+    private Effect? _textEffect;
 
     public RetainedLyricsControl()
     {
@@ -45,6 +54,39 @@ public sealed class RetainedLyricsControl : Grid
     public MediaBrush HighlightBrush { get; set; } = MediaBrushes.HotPink;
     public MediaBrush SecondaryBrush { get; set; } = MediaBrushes.White;
     public MediaBrush StrokeBrush { get; set; } = MediaBrushes.DarkRed;
+
+    public void ApplyAppearance(LyricsAppearanceSettings settings)
+    {
+        settings = settings.Normalize();
+        _currentFontSize = settings.CurrentFontSize;
+        _futureLineScale = settings.NextFontSize / settings.CurrentFontSize;
+        _currentOpacity = settings.CurrentOpacity;
+        _futureLineOpacity = settings.NextOpacity;
+        _strokeThickness = settings.StrokeEnabled ? settings.StrokeThickness : 0;
+        _fontFamily = new MediaFontFamily(settings.FontFamily);
+        HighlightBrush = CreateBrush(settings.CurrentColor);
+        SecondaryBrush = CreateBrush(settings.NextColor);
+        StrokeBrush = CreateBrush(settings.StrokeColor);
+        _textEffect = settings.ShadowEnabled
+            ? new DropShadowEffect
+            {
+                Color = Colors.Black,
+                Direction = 315,
+                BlurRadius = 14,
+                ShadowDepth = 7,
+                Opacity = 0.58,
+                RenderingBias = RenderingBias.Quality
+            }
+            : null;
+
+        foreach (var visual in _lines)
+        {
+            ApplyAppearance(visual.Highlight, HighlightBrush);
+            ApplyAppearance(visual.Secondary, SecondaryBrush);
+        }
+
+        ApplyCurrentVisualState();
+    }
 
     public void SetLines(IEnumerable<string> lines)
     {
@@ -89,15 +131,15 @@ public sealed class RetainedLyricsControl : Grid
             var visual = _lines[lineIndex];
             AnimateScale(
                 visual,
-                isCurrent ? 1 : isNext ? FutureLineScale : 0.96,
+                isCurrent ? 1 : isNext ? _futureLineScale : 0.96,
                 shouldAnimate);
             AnimateOpacity(
                 visual.Highlight,
-                isCurrent ? 1 : 0,
+                isCurrent ? _currentOpacity : 0,
                 shouldAnimate);
             AnimateOpacity(
                 visual.Secondary,
-                isNext ? FutureLineOpacity : 0,
+                isNext ? _futureLineOpacity : 0,
                 shouldAnimate);
         }
 
@@ -114,8 +156,8 @@ public sealed class RetainedLyricsControl : Grid
             RenderTransformOrigin = new System.Windows.Point(0.5, 0.5),
             IsHitTestVisible = false
         };
-        var secondary = CreateTextLayer(text, SecondaryBrush, 0.9);
-        var highlight = CreateTextLayer(text, HighlightBrush, 1.35);
+        var secondary = CreateTextLayer(text, SecondaryBrush);
+        var highlight = CreateTextLayer(text, HighlightBrush);
         secondary.Opacity = 0;
         highlight.Opacity = 0;
         container.Children.Add(secondary);
@@ -130,17 +172,54 @@ public sealed class RetainedLyricsControl : Grid
 
     private KaraokeTextControl CreateTextLayer(
         string text,
-        MediaBrush baseBrush,
-        double strokeThickness) => new()
+        MediaBrush baseBrush) => new()
     {
         Text = text,
         Margin = new Thickness(8, 0, 8, 0),
-        FontSize = 32,
+        FontSize = _currentFontSize,
+        FontFamily = _fontFamily,
         BaseBrush = baseBrush,
         StrokeBrush = StrokeBrush,
-        StrokeThickness = strokeThickness,
+        StrokeThickness = _strokeThickness,
+        Effect = _textEffect,
         IsHitTestVisible = false
     };
+
+    private void ApplyAppearance(KaraokeTextControl text, MediaBrush baseBrush)
+    {
+        text.FontSize = _currentFontSize;
+        text.FontFamily = _fontFamily;
+        text.BaseBrush = baseBrush;
+        text.StrokeBrush = StrokeBrush;
+        text.StrokeThickness = _strokeThickness;
+        text.Effect = _textEffect;
+    }
+
+    private void ApplyCurrentVisualState()
+    {
+        if (_activeIndex < 0)
+        {
+            return;
+        }
+
+        for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
+        {
+            var visual = _lines[lineIndex];
+            var isCurrent = lineIndex == _activeIndex;
+            var isNext = lineIndex == _activeIndex + 1;
+            AnimateScale(visual, isCurrent ? 1 : isNext ? _futureLineScale : 0.96, false);
+            AnimateOpacity(visual.Highlight, isCurrent ? _currentOpacity : 0, false);
+            AnimateOpacity(visual.Secondary, isNext ? _futureLineOpacity : 0, false);
+        }
+    }
+
+    private static MediaBrush CreateBrush(string value)
+    {
+        var brush = new SolidColorBrush((System.Windows.Media.Color)
+            System.Windows.Media.ColorConverter.ConvertFromString(value));
+        brush.Freeze();
+        return brush;
+    }
 
     private void UpdateLineWidths()
     {

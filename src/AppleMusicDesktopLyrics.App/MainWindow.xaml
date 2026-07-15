@@ -6,6 +6,7 @@
         Width="720"
         Height="150"
         MinWidth="560"
+        MaxWidth="1600"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
@@ -16,70 +17,20 @@
         SnapsToDevicePixels="True"
         MouseEnter="Window_OnMouseEnter"
         MouseLeave="Window_OnMouseLeave">
-    <Window.Resources>
-        <LinearGradientBrush x:Key="LyricBaseBrush" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Offset="0" Color="#FFFFFFFF" />
-            <GradientStop Offset="1" Color="#FFE9E9EB" />
-        </LinearGradientBrush>
-        <LinearGradientBrush x:Key="LyricHighlightBrush" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Offset="0" Color="#FFFFA7B7" />
-            <GradientStop Offset="0.52" Color="#FFFF6F8E" />
-            <GradientStop Offset="1" Color="#FFFF476F" />
-        </LinearGradientBrush>
-        <SolidColorBrush x:Key="LyricStrokeBrush" Color="#D64B1C2A" />
-
-        <Style x:Key="ToolbarButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="32" />
-            <Setter Property="MinWidth" Value="34" />
-            <Setter Property="Margin" Value="1,0" />
-            <Setter Property="Padding" Value="7,0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Foreground" Value="White" />
-            <Setter Property="FontSize" Value="16" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonBackground"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="3">
-                            <ContentPresenter HorizontalAlignment="Center"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonBackground"
-                                        Property="Background"
-                                        Value="#28FFFFFF" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonBackground"
-                                        Property="Background"
-                                        Value="#45FFFFFF" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.35" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </Window.Resources>
-
     <Grid x:Name="OverlayRoot"
           Background="Transparent"
           MouseLeftButtonDown="OverlayRoot_OnMouseLeftButtonDown">
         <Border x:Name="HoverBackground"
                 Margin="4"
-                Background="#AA595959"
-                CornerRadius="3"
+                Background="#E6202020"
+                BorderBrush="#B34D4D4D"
+                BorderThickness="1"
+                CornerRadius="12"
                 Opacity="0" />
 
-        <Grid Margin="16,5,16,8">
+        <Grid Margin="18,5,18,8">
             <Grid.RowDefinitions>
-                <RowDefinition Height="42" />
+                <RowDefinition Height="40" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
@@ -87,35 +38,57 @@
                         HorizontalAlignment="Center"
                         VerticalAlignment="Top"
                         Orientation="Horizontal"
-                        Opacity="0">
-                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        Opacity="0"
+                        IsHitTestVisible="False">
+                <Button Style="{StaticResource AppleToolbarButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                         ToolTip="上一首"
                         Click="PreviousButton_OnClick"
                         Content="&#xE892;" />
                 <Button x:Name="PlayPauseButton"
-                        Style="{StaticResource ToolbarButtonStyle}"
+                        Style="{StaticResource AppleToolbarButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                         ToolTip="播放 / 暂停"
                         Click="PlayPauseButton_OnClick"
                         Content="&#xE768;" />
-                <Button Style="{StaticResource ToolbarButtonStyle}"
+                <Button Style="{StaticResource AppleToolbarButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                         ToolTip="下一首"
                         Click="NextButton_OnClick"
                         Content="&#xE893;" />
+                <Button x:Name="DelayButton"
+                        MinWidth="48"
+                        Style="{StaticResource AppleToolbarButtonStyle}"
+                        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
+                        FontSize="12"
+                        ToolTip="歌词延后 0.5 秒"
+                        Click="DelayButton_OnClick"
+                        Content="-0.5s" />
+                <Button x:Name="AdvanceButton"
+                        MinWidth="48"
+                        Style="{StaticResource AppleToolbarButtonStyle}"
+                        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
+                        FontSize="12"
+                        ToolTip="歌词提前 0.5 秒"
+                        Click="AdvanceButton_OnClick"
+                        Content="+0.5s" />
                 <Button x:Name="ChooseButton"
-                        Style="{StaticResource ToolbarButtonStyle}"
+                        Style="{StaticResource AppleToolbarButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                        ToolTip="切换歌词"
+                        ToolTip="切换歌词来源"
                         Click="ChooseButton_OnClick"
-                        Content="&#xE713;" />
-                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        Content="&#xE700;" />
+                <Button Style="{StaticResource AppleToolbarButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                        ToolTip="锁定歌词（从托盘解除）"
+                        ToolTip="设置"
+                        Click="SettingsButton_OnClick"
+                        Content="&#xE713;" />
+                <Button Style="{StaticResource AppleToolbarButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        ToolTip="锁定歌词"
                         Click="LockButton_OnClick"
                         Content="&#xE72E;" />
-                <Button Style="{StaticResource ToolbarButtonStyle}"
+                <Button Style="{StaticResource AppleToolbarButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                         ToolTip="隐藏桌面歌词"
                         Click="HideButton_OnClick"
@@ -123,10 +96,52 @@
             </StackPanel>
 
             <local:RetainedLyricsControl x:Name="LyricsViewport"
-                                         Grid.Row="1"
-                                         HighlightBrush="{StaticResource LyricHighlightBrush}"
-                                         SecondaryBrush="{StaticResource LyricBaseBrush}"
-                                         StrokeBrush="{StaticResource LyricStrokeBrush}" />
+                                         Grid.Row="1" />
         </Grid>
+
+        <Button x:Name="UnlockButton"
+                Width="42"
+                Height="36"
+                Margin="0,1,0,0"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Visibility="Collapsed"
+                Background="Transparent"
+                BorderThickness="0"
+                Foreground="White"
+                FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                FontSize="22"
+                Cursor="Hand"
+                ToolTip="解锁歌词"
+                Click="UnlockButton_OnClick"
+                Content="&#xE785;">
+            <Button.Effect>
+                <DropShadowEffect Color="Black"
+                                  Direction="315"
+                                  BlurRadius="14"
+                                  ShadowDepth="7"
+                                  Opacity="0.58"
+                                  RenderingBias="Quality" />
+            </Button.Effect>
+        </Button>
+
+        <Thumb x:Name="LeftResizeThumb"
+               Width="9"
+               HorizontalAlignment="Left"
+               VerticalAlignment="Stretch"
+               Cursor="SizeWE"
+               Background="Transparent"
+               Visibility="Collapsed"
+               DragDelta="LeftResizeThumb_OnDragDelta"
+               DragCompleted="ResizeThumb_OnDragCompleted" />
+        <Thumb x:Name="RightResizeThumb"
+               Width="9"
+               HorizontalAlignment="Right"
+               VerticalAlignment="Stretch"
+               Cursor="SizeWE"
+               Background="Transparent"
+               Visibility="Collapsed"
+               DragDelta="RightResizeThumb_OnDragDelta"
+               DragCompleted="ResizeThumb_OnDragCompleted" />
     </Grid>
 </Window>

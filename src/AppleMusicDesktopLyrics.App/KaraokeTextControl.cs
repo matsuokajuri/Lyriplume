@@ -5,7 +5,6 @@ using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
 using FontFamily = System.Windows.Media.FontFamily;
-using Pen = System.Windows.Media.Pen;
 using Point = System.Windows.Point;
 using Rect = System.Windows.Rect;
 using Size = System.Windows.Size;
@@ -148,16 +147,9 @@ public sealed class KaraokeTextControl : FrameworkElement
         var origin = new Point(8, Math.Max(1, (ActualHeight - formattedText.Height) / 2));
         var geometry = formattedText.BuildGeometry(origin);
 
-        drawingContext.PushTransform(new TranslateTransform(1.5, 2));
-        drawingContext.DrawGeometry(
-            new SolidColorBrush(Color.FromArgb(105, 0, 0, 0)),
-            new Pen(new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), StrokeThickness + 1.8),
-            geometry);
-        drawingContext.Pop();
-
         drawingContext.DrawGeometry(
             BaseBrush,
-            new Pen(StrokeBrush, StrokeThickness),
+            StrokeThickness > 0 ? new System.Windows.Media.Pen(StrokeBrush, StrokeThickness) : null,
             geometry);
 
     }

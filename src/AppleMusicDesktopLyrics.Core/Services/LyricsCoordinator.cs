@@ -15,6 +15,7 @@ public sealed class LyricsCoordinator : IDisposable
     private long _trackGeneration;
     private string? _lastNativeLyricsHash;
     private string? _lastNativeLyricsFingerprint;
+    private TimeSpan _currentPlaybackOffset;
     private bool _disposed;
 
     public LyricsCoordinator(
@@ -41,7 +42,8 @@ public sealed class LyricsCoordinator : IDisposable
     public LyricsSelection? CurrentSelection { get; private set; }
     public AppleMusicPlaybackSource Playback => _playback;
     public LrcParser Parser => _parser;
-    public TimeSpan GetLyricsPosition() => _playback.GetCurrentPosition();
+    public TimeSpan GetLyricsPosition() =>
+        _playback.GetCurrentPosition() + _currentPlaybackOffset;
 
     public async Task InitializeAsync()
     {
@@ -76,6 +78,7 @@ public sealed class LyricsCoordinator : IDisposable
         var generation = Interlocked.Increment(ref _trackGeneration);
         var trackChangedAt = DateTimeOffset.UtcNow;
         var fingerprint = _matcher.CreateFingerprint(track);
+        _currentPlaybackOffset = TimeSpan.Zero;
 
         Publish(new LyricsSelection(
             track,
@@ -98,16 +101,21 @@ public sealed class LyricsCoordinator : IDisposable
             var providerSignatureTask = _store.GetAutomaticMatchProviderSignatureAsync(
                 fingerprint,
                 cancellationToken);
+            var playbackOffsetTask = _store.GetPlaybackOffsetAsync(
+                fingerprint,
+                cancellationToken);
             await Task.WhenAll(
                 manualChoiceTask,
                 automaticChoiceTask,
                 automaticCandidatesTask,
-                providerSignatureTask);
+                providerSignatureTask,
+                playbackOffsetTask);
 
             var manualChoice = await manualChoiceTask;
             var automaticChoice = await automaticChoiceTask;
             var automaticCandidates = await automaticCandidatesTask;
             var cachedProviderSignature = await providerSignatureTask;
+            _currentPlaybackOffset = await playbackOffsetTask;
             var selected = await ResolveChoiceAsync(manualChoice, cancellationToken);
             if (selected is not null)
             {
@@ -350,6 +358,36 @@ public sealed class LyricsCoordinator : IDisposable
         await LoadTrackAsync(current.Track);
     }
 
+    public async Task AdjustPlaybackOffsetAsync(TimeSpan delta)
+    {
+        var current = CurrentSelection;
+        if (current is null)
+        {
+            return;
+        }
+
+        var milliseconds = Math.Clamp(
+            (_currentPlaybackOffset + delta).TotalMilliseconds,
+            -5000,
+            5000);
+        _currentPlaybackOffset = TimeSpan.FromMilliseconds(milliseconds);
+        await _store.SavePlaybackOffsetAsync(current.Fingerprint, _currentPlaybackOffset);
+        CurrentSelection = current with { PlaybackOffset = _currentPlaybackOffset };
+    }
+
+    public async Task ResetPlaybackOffsetAsync()
+    {
+        var current = CurrentSelection;
+        if (current is null)
+        {
+            return;
+        }
+
+        _currentPlaybackOffset = TimeSpan.Zero;
+        await _store.DeletePlaybackOffsetAsync(current.Fingerprint);
+        CurrentSelection = current with { PlaybackOffset = TimeSpan.Zero };
+    }
+
     private async Task<LyricsCandidate?> ResolveChoiceAsync(
         LyricsChoice? choice,
         CancellationToken cancellationToken)
@@ -436,6 +474,7 @@ public sealed class LyricsCoordinator : IDisposable
 
     private void Publish(LyricsSelection selection)
     {
+        selection = selection with { PlaybackOffset = _currentPlaybackOffset };
         CurrentSelection = selection;
         SelectionChanged?.Invoke(this, selection);
     }
