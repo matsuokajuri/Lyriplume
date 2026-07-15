@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private const int GwlExStyle = -20;
     private const long WsExTransparent = 0x20;
     private const long WsExLayered = 0x80000;
+    private const double ToolbarHeight = 40;
     private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LyricAnimationLead =
         TimeSpan.FromMilliseconds(180);
@@ -45,7 +46,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _appearance = _appearanceStore.Load();
         Width = _appearance.OverlayWidth;
-        LyricsViewport.ApplyAppearance(_appearance);
+        ApplyLyricsAppearance(false);
 
         _lyricTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -302,7 +303,7 @@ public partial class MainWindow : Window
         {
             _appearance = settings.Normalize();
             AppThemeManager.SetMode(_appearance.ThemeMode);
-            LyricsViewport.ApplyAppearance(_appearance);
+            ApplyLyricsAppearance(true);
             _appearanceStore.Save(_appearance);
         };
         window.OffsetAdjustmentRequested += async delta =>
@@ -446,6 +447,17 @@ public partial class MainWindow : Window
         var workArea = SystemParameters.WorkArea;
         Left = workArea.Left + (workArea.Width - ActualWidth) / 2;
         Top = workArea.Bottom - ActualHeight - 38;
+    }
+
+    private void ApplyLyricsAppearance(bool preserveBottomEdge)
+    {
+        var bottom = Top + ActualHeight;
+        LyricsViewport.ApplyAppearance(_appearance);
+        Height = ToolbarHeight + LyricsViewport.PreferredViewportHeight;
+        if (preserveBottomEdge && IsLoaded)
+        {
+            Top = bottom - Height;
+        }
     }
 
     private void Window_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)

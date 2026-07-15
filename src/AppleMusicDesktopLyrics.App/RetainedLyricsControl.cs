@@ -16,7 +16,8 @@ namespace AppleMusicDesktopLyrics.App;
 /// </summary>
 public sealed class RetainedLyricsControl : Grid
 {
-    private const double LineSlotHeight = 52;
+    private const double MinimumLineSlotHeight = 52;
+    private const double TextRenderPadding = 4;
     private const double DefaultFutureLineScale = 18d / 32d;
     private const double DefaultFutureLineOpacity = 0.78;
     private static readonly Duration OpacityDuration =
@@ -37,6 +38,7 @@ public sealed class RetainedLyricsControl : Grid
     private double _futureLineOpacity = DefaultFutureLineOpacity;
     private double _currentFontSize = 32;
     private double _strokeThickness = 1.35;
+    private double _lineSlotHeight = MinimumLineSlotHeight;
     private MediaFontFamily _fontFamily = new("Microsoft YaHei UI");
     private Effect? _textEffect;
 
@@ -55,6 +57,8 @@ public sealed class RetainedLyricsControl : Grid
     public MediaBrush SecondaryBrush { get; set; } = MediaBrushes.White;
     public MediaBrush StrokeBrush { get; set; } = MediaBrushes.DarkRed;
 
+    public double PreferredViewportHeight => _lineSlotHeight * 2 + 6;
+
     public void ApplyAppearance(LyricsAppearanceSettings settings)
     {
         settings = settings.Normalize();
@@ -63,6 +67,14 @@ public sealed class RetainedLyricsControl : Grid
         _currentOpacity = settings.CurrentOpacity;
         _futureLineOpacity = settings.NextOpacity;
         _strokeThickness = settings.StrokeEnabled ? settings.StrokeThickness : 0;
+        var largestFontSize = Math.Max(settings.CurrentFontSize, settings.NextFontSize);
+        var largestScale = Math.Max(1, _futureLineScale);
+        _lineSlotHeight = Math.Max(
+            MinimumLineSlotHeight,
+            Math.Ceiling(
+                largestFontSize * 1.5
+                + TextRenderPadding
+                + _strokeThickness * 2 * largestScale));
         _fontFamily = new MediaFontFamily(settings.FontFamily);
         HighlightBrush = CreateBrush(settings.CurrentColor);
         SecondaryBrush = CreateBrush(settings.NextColor);
@@ -85,6 +97,7 @@ public sealed class RetainedLyricsControl : Grid
             ApplyAppearance(visual.Secondary, SecondaryBrush);
         }
 
+        UpdateLineLayout();
         ApplyCurrentVisualState();
     }
 
@@ -100,12 +113,12 @@ public sealed class RetainedLyricsControl : Grid
         foreach (var text in lines)
         {
             var visual = CreateLineVisual(text);
-            Canvas.SetTop(visual.Container, _lines.Count * LineSlotHeight);
+            Canvas.SetTop(visual.Container, _lines.Count * _lineSlotHeight);
             _lineCanvas.Children.Add(visual.Container);
             _lines.Add(visual);
         }
 
-        _lineCanvas.Height = _lines.Count * LineSlotHeight;
+        _lineCanvas.Height = _lines.Count * _lineSlotHeight;
         UpdateLineWidths();
     }
 
@@ -123,7 +136,7 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         var shouldAnimate = animate && _activeIndex >= 0;
-        AnimateScrollTo(-index * LineSlotHeight, shouldAnimate);
+        AnimateScrollTo(-index * _lineSlotHeight, shouldAnimate);
         for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
         {
             var isCurrent = lineIndex == index;
@@ -151,7 +164,7 @@ public sealed class RetainedLyricsControl : Grid
         var scale = new ScaleTransform(0.96, 0.96);
         var container = new Grid
         {
-            Height = LineSlotHeight,
+            Height = _lineSlotHeight,
             RenderTransform = scale,
             RenderTransformOrigin = new System.Windows.Point(0.5, 0.5),
             IsHitTestVisible = false
@@ -227,6 +240,24 @@ public sealed class RetainedLyricsControl : Grid
         foreach (var visual in _lines)
         {
             visual.Container.Width = Math.Max(0, ActualWidth);
+        }
+    }
+
+    private void UpdateLineLayout()
+    {
+        for (var index = 0; index < _lines.Count; index++)
+        {
+            var visual = _lines[index];
+            visual.Container.Height = _lineSlotHeight;
+            Canvas.SetTop(visual.Container, index * _lineSlotHeight);
+        }
+
+        _lineCanvas.Height = _lines.Count * _lineSlotHeight;
+        if (_activeIndex >= 0)
+        {
+            var target = -_activeIndex * _lineSlotHeight;
+            _scrollSpring.SetPosition(target);
+            _scrollTransform.Y = target;
         }
     }
 
