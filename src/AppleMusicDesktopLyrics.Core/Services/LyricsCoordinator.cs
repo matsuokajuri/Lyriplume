@@ -213,7 +213,7 @@ public sealed class LyricsCoordinator : IDisposable
                 null,
                 [],
                 false,
-                "正在查询 Apple Music、LRCLIB、QQ音乐、酷狗音乐、网易云音乐和 Musixmatch…"));
+                "正在搜索歌词"));
 
             var searchResults = await _providers.SearchAsync(track, cancellationToken);
             var ranked = _matcher.Rank(track, searchResults);
@@ -225,6 +225,7 @@ public sealed class LyricsCoordinator : IDisposable
                 _providers.ProviderSignature,
                 cancellationToken);
             var lines = selected is null ? [] : _parser.Parse(selected);
+            _playback.AlignTimeline();
             Publish(new LyricsSelection(
                 track,
                 fingerprint,
@@ -270,7 +271,7 @@ public sealed class LyricsCoordinator : IDisposable
 
         Publish(current with
         {
-            StatusMessage = "正在重新查询全部歌词源…"
+            StatusMessage = "正在搜索歌词"
         });
 
         try
@@ -305,6 +306,7 @@ public sealed class LyricsCoordinator : IDisposable
             var selected = manualSelection is null
                 ? automaticSelection
                 : _matcher.Score(track, manualSelection);
+            _playback.AlignTimeline();
             Publish(new LyricsSelection(
                 track,
                 fingerprint,

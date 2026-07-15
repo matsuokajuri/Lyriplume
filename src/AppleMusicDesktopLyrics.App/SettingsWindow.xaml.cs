@@ -1,18 +1,41 @@
+using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Brush = System.Windows.Media.Brush;
+using Button = System.Windows.Controls.Button;
+using Color = System.Windows.Media.Color;
+using ColorConverter = System.Windows.Media.ColorConverter;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using TextBox = System.Windows.Controls.TextBox;
+using Brushes = System.Windows.Media.Brushes;
 
 namespace AppleMusicDesktopLyrics.App;
 
 public partial class SettingsWindow : Window
 {
+    private static readonly string[] PaletteColors =
+    [
+        "#FFFFFFFF", "#FFD4D4D8", "#FFA1A1AA", "#FF71717A",
+        "#FF3F3F46", "#FF27272A", "#FF18181B", "#FF09090B",
+        "#FFFF6F8E", "#FFFA2D55", "#FFEF4444", "#FFF97316",
+        "#FFF59E0B", "#FFEAB308", "#FF84CC16", "#FF22C55E",
+        "#FF10B981", "#FF14B8A6", "#FF06B6D4", "#FF0EA5E9",
+        "#FF3B82F6", "#FF6366F1", "#FF8B5CF6", "#FFA855F7",
+        "#FFD946EF", "#FFEC4899", "#FFF8FAFC", "#FF7DD3FC",
+        "#FFC4B5FD", "#FFF0ABFC", "#FFFDA4AF", "#FFD64B1C2A"
+    ];
+
     private bool _isLoading = true;
     private LyricsAppearanceSettings _settings;
+    private TextBox? _activeColorBox;
 
     public SettingsWindow(LyricsAppearanceSettings settings)
     {
         _settings = settings.Normalize();
         InitializeComponent();
+        BuildColorPalette();
 
         FontFamilyBox.ItemsSource = Fonts.SystemFontFamilies
             .Select(font => font.Source)
@@ -39,8 +62,8 @@ public partial class SettingsWindow : Window
 
     private void LoadSettingsIntoControls()
     {
-        CurrentFontSlider.Value = _settings.CurrentFontSize;
-        NextFontSlider.Value = _settings.NextFontSize;
+        CurrentFontBox.Text = _settings.CurrentFontSize.ToString("0", CultureInfo.InvariantCulture);
+        NextFontBox.Text = _settings.NextFontSize.ToString("0", CultureInfo.InvariantCulture);
         CurrentOpacitySlider.Value = _settings.CurrentOpacity;
         NextOpacitySlider.Value = _settings.NextOpacity;
         CurrentColorBox.Text = _settings.CurrentColor;
@@ -53,23 +76,67 @@ public partial class SettingsWindow : Window
         }
 
         StrokeToggle.IsChecked = _settings.StrokeEnabled;
-        StrokeThicknessSlider.Value = _settings.StrokeThickness;
+        StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
         ShadowToggle.IsChecked = _settings.ShadowEnabled;
         UpdateColorPreviews();
     }
 
-    private void AppearanceControl_OnChanged(object sender, RoutedEventArgs e) =>
-        PublishSettings();
-
+    private void AppearanceControl_OnChanged(object sender, RoutedEventArgs e) => PublishSettings();
     private void ColorBox_OnLostFocus(object sender, RoutedEventArgs e) => PublishSettings();
+    private void NumericTextBox_OnLostFocus(object sender, RoutedEventArgs e) => PublishSettings();
 
-    private void ColorBox_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private void ColorBox_OnKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
         {
             PublishSettings();
             Keyboard.ClearFocus();
         }
+    }
+
+    private void NumericTextBox_OnKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            PublishSettings();
+            Keyboard.ClearFocus();
+        }
+    }
+
+    private void NumericTextBox_OnPreviewTextInput(object sender, TextCompositionEventArgs e) =>
+        e.Handled = e.Text.Any(character => !char.IsDigit(character) && character is not '.' and not ',');
+
+    private void CurrentFontDecrease_OnClick(object sender, RoutedEventArgs e) =>
+        AdjustNumeric(CurrentFontBox, -1, 18, 64, "0", _settings.CurrentFontSize);
+
+    private void CurrentFontIncrease_OnClick(object sender, RoutedEventArgs e) =>
+        AdjustNumeric(CurrentFontBox, 1, 18, 64, "0", _settings.CurrentFontSize);
+
+    private void NextFontDecrease_OnClick(object sender, RoutedEventArgs e) =>
+        AdjustNumeric(NextFontBox, -1, 10, 42, "0", _settings.NextFontSize);
+
+    private void NextFontIncrease_OnClick(object sender, RoutedEventArgs e) =>
+        AdjustNumeric(NextFontBox, 1, 10, 42, "0", _settings.NextFontSize);
+
+    private void StrokeThicknessDecrease_OnClick(object sender, RoutedEventArgs e) =>
+        AdjustNumeric(StrokeThicknessBox, -0.25, 0.25, 5, "0.00", _settings.StrokeThickness);
+
+    private void StrokeThicknessIncrease_OnClick(object sender, RoutedEventArgs e) =>
+        AdjustNumeric(StrokeThicknessBox, 0.25, 0.25, 5, "0.00", _settings.StrokeThickness);
+
+    private void AdjustNumeric(
+        TextBox textBox,
+        double delta,
+        double minimum,
+        double maximum,
+        string format,
+        double fallback)
+    {
+        var value = Math.Clamp(ReadNumber(textBox, fallback) + delta, minimum, maximum);
+        textBox.Text = value.ToString(format, CultureInfo.InvariantCulture);
+        PublishSettings();
+        textBox.Focus();
+        textBox.SelectAll();
     }
 
     private void PublishSettings()
@@ -81,26 +148,84 @@ public partial class SettingsWindow : Window
 
         _settings = (_settings with
         {
-            CurrentFontSize = CurrentFontSlider.Value,
-            NextFontSize = NextFontSlider.Value,
+            CurrentFontSize = ReadNumber(CurrentFontBox, _settings.CurrentFontSize),
+            NextFontSize = ReadNumber(NextFontBox, _settings.NextFontSize),
             CurrentColor = CurrentColorBox.Text,
             NextColor = NextColorBox.Text,
             CurrentOpacity = CurrentOpacitySlider.Value,
             NextOpacity = NextOpacitySlider.Value,
             FontFamily = FontFamilyBox.SelectedItem as string ?? FontFamilyBox.Text,
             StrokeEnabled = StrokeToggle.IsChecked == true,
-            StrokeThickness = StrokeThicknessSlider.Value,
+            StrokeThickness = ReadNumber(StrokeThicknessBox, _settings.StrokeThickness),
             StrokeColor = StrokeColorBox.Text,
             ShadowEnabled = ShadowToggle.IsChecked == true
         }).Normalize();
 
         _isLoading = true;
+        CurrentFontBox.Text = _settings.CurrentFontSize.ToString("0", CultureInfo.InvariantCulture);
+        NextFontBox.Text = _settings.NextFontSize.ToString("0", CultureInfo.InvariantCulture);
+        StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
         CurrentColorBox.Text = _settings.CurrentColor;
         NextColorBox.Text = _settings.NextColor;
         StrokeColorBox.Text = _settings.StrokeColor;
         UpdateColorPreviews();
         _isLoading = false;
         SettingsChanged?.Invoke(_settings);
+    }
+
+    private static double ReadNumber(TextBox textBox, double fallback)
+    {
+        var value = textBox.Text.Trim().Replace(',', '.');
+        return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
+            ? result
+            : fallback;
+    }
+
+    private void BuildColorPalette()
+    {
+        foreach (var color in PaletteColors)
+        {
+            var button = new Button
+            {
+                Width = 28,
+                Height = 28,
+                Margin = new Thickness(2.5),
+                Background = ParseBrush(color),
+                Tag = color,
+                ToolTip = color,
+                Style = (Style)FindResource("WinUIColorSwatchButtonStyle")
+            };
+            button.Click += PaletteColor_OnClick;
+            ColorPaletteGrid.Children.Add(button);
+        }
+    }
+
+    private void CurrentColorPreview_OnClick(object sender, RoutedEventArgs e) =>
+        OpenColorPicker(CurrentColorBox, CurrentColorPreview);
+
+    private void NextColorPreview_OnClick(object sender, RoutedEventArgs e) =>
+        OpenColorPicker(NextColorBox, NextColorPreview);
+
+    private void StrokeColorPreview_OnClick(object sender, RoutedEventArgs e) =>
+        OpenColorPicker(StrokeColorBox, StrokeColorPreview);
+
+    private void OpenColorPicker(TextBox target, Button placementTarget)
+    {
+        _activeColorBox = target;
+        ColorPickerPopup.PlacementTarget = placementTarget;
+        ColorPickerPopup.IsOpen = true;
+    }
+
+    private void PaletteColor_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeColorBox is null || sender is not Button { Tag: string color })
+        {
+            return;
+        }
+
+        _activeColorBox.Text = color;
+        ColorPickerPopup.IsOpen = false;
+        PublishSettings();
     }
 
     private void UpdateColorPreviews()
@@ -110,16 +235,15 @@ public partial class SettingsWindow : Window
         StrokeColorPreview.Background = ParseBrush(_settings.StrokeColor);
     }
 
-    private static System.Windows.Media.Brush ParseBrush(string value)
+    private static Brush ParseBrush(string value)
     {
         try
         {
-            return new SolidColorBrush((System.Windows.Media.Color)
-                System.Windows.Media.ColorConverter.ConvertFromString(value));
+            return new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
         }
         catch (FormatException)
         {
-            return System.Windows.Media.Brushes.Transparent;
+            return Brushes.Transparent;
         }
     }
 

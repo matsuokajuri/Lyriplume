@@ -74,6 +74,8 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             : position;
     }
 
+    public void AlignTimeline() => RefreshPositionAnchor(force: true);
+
     public async Task<bool> TogglePlayPauseAsync() =>
         _session is not null && await _session.TryTogglePlayPauseAsync();
 

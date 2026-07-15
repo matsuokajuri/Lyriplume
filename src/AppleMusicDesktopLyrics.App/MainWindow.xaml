@@ -127,6 +127,7 @@
 
         <Thumb x:Name="LeftResizeThumb"
                Width="9"
+               Opacity="0"
                HorizontalAlignment="Left"
                VerticalAlignment="Stretch"
                Cursor="SizeWE"
@@ -136,6 +137,7 @@
                DragCompleted="ResizeThumb_OnDragCompleted" />
         <Thumb x:Name="RightResizeThumb"
                Width="9"
+               Opacity="0"
                HorizontalAlignment="Right"
                VerticalAlignment="Stretch"
                Cursor="SizeWE"

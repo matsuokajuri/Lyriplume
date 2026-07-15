@@ -27,7 +27,7 @@ public partial class CandidateWindow : Window
                 && candidate.ProviderId == selection.Selected.ProviderId);
         HintText.Text = selection.IsRememberedChoice
             ? "当前使用的是你上次选择的版本；可以随时改选。"
-            : "当前使用最佳匹配；手动选择后会被记住。";
+            : "当前使用最佳匹配；手动选择后会为这首歌记住。";
     }
 
     private async void UseButton_OnClick(object sender, RoutedEventArgs e) =>
@@ -51,6 +51,14 @@ public partial class CandidateWindow : Window
     {
         await _coordinator.ResetToAutomaticAsync();
         Close();
+    }
+
+    private void TitleBar_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState == MouseButtonState.Pressed)
+        {
+            DragMove();
+        }
     }
 
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) => Close();

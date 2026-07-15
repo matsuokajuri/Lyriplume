@@ -21,7 +21,7 @@ public sealed class LyricsProviderAggregator : IDisposable
 
     public IReadOnlyList<string> ProviderNames => _providers.Select(provider => provider.Name).ToArray();
 
-    public string ProviderSignature => "v2|" + string.Join('|', _providers.Select(provider =>
+    public string ProviderSignature => "v3|" + string.Join('|', _providers.Select(provider =>
         provider is AppleMusicCatalogLyricsProvider appleMusic
             ? $"{provider.Name}:{(appleMusic.IsConfigured ? "configured" : "disabled")}"
             : provider.Name));

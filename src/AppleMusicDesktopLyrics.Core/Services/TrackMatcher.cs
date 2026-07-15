@@ -8,6 +8,8 @@ namespace AppleMusicDesktopLyrics.Core.Services;
 
 public sealed partial class TrackMatcher
 {
+    private const double PreferredAppleMusicScoreThreshold = 50;
+
     private static readonly string[] VersionKeywords =
     [
         "live", "remaster", "remastered", "acoustic", "instrumental",
@@ -80,10 +82,18 @@ public sealed partial class TrackMatcher
         IEnumerable<LyricsCandidate> candidates) =>
         candidates
             .Select(candidate => Score(track, candidate))
-            .OrderByDescending(candidate => candidate.Score)
+            .OrderByDescending(IsPreferredAppleMusicCandidate)
+            .ThenByDescending(candidate => candidate.Score)
             .ThenBy(candidate => Math.Abs(
                 candidate.DurationSeconds - track.Duration.TotalSeconds))
             .ToArray();
+
+    private static bool IsPreferredAppleMusicCandidate(LyricsCandidate candidate) =>
+        string.Equals(
+            candidate.Provider,
+            AppleMusicCatalogLyricsProvider.ProviderName,
+            StringComparison.Ordinal)
+        && candidate.Score > PreferredAppleMusicScoreThreshold;
 
     public string NormalizeTitle(string value)
     {

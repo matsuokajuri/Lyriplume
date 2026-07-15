@@ -19,11 +19,14 @@ public partial class MainWindow : Window
 
     private readonly LyricsCoordinator _coordinator = new();
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
+    private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly DispatcherTimer _lockedHoverTimer;
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly List<LyricsDisplayEntry> _displayEntries = [];
     private CandidateWindow? _candidateWindow;
+    private TrayMenuWindow? _trayMenuWindow;
+    private LyricsAppearanceSettings _appearance = new();
     private int _displayedLyricIndex = int.MinValue;
     private bool _isLocked;
     private bool _clickThroughEnabled;
@@ -33,6 +36,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _appearance = _appearanceStore.Load();
+        Width = _appearance.OverlayWidth;
+        LyricsViewport.ApplyAppearance(_appearance);
 
         _lyricTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -46,18 +52,20 @@ public partial class MainWindow : Window
         };
         _lockedHoverTimer.Tick += (_, _) => UpdateLockedHover();
 
-        var trayMenu = new Forms.ContextMenuStrip();
-        trayMenu.Items.Add("设置", null, (_, _) => Dispatcher.Invoke(OpenSettingsWindow));
-        trayMenu.Items.Add("退出", null, (_, _) => Dispatcher.Invoke(ExitApplication));
-
         _trayIcon = new Forms.NotifyIcon
         {
             Text = "Apple Music 桌面歌词",
             Icon = System.Drawing.SystemIcons.Information,
-            ContextMenuStrip = trayMenu,
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ToggleVisibility);
+        _trayIcon.MouseUp += (_, args) =>
+        {
+            if (args.Button == Forms.MouseButtons.Right)
+            {
+                Dispatcher.Invoke(OpenTrayMenu);
+            }
+        };
 
         Loaded += OnLoaded;
         Closing += OnClosing;
@@ -208,14 +216,44 @@ public partial class MainWindow : Window
     private void SettingsButton_OnClick(object sender, RoutedEventArgs e)
         => OpenSettingsWindow();
 
+    private void OpenTrayMenu()
+    {
+        _trayMenuWindow?.Close();
+        var cursor = Forms.Cursor.Position;
+        var workArea = Forms.Screen.FromPoint(cursor).WorkingArea;
+        _trayMenuWindow = new TrayMenuWindow(
+            cursor.X,
+            cursor.Y,
+            workArea.Left,
+            workArea.Top,
+            workArea.Right,
+            workArea.Bottom);
+        _trayMenuWindow.OpenLyricsRequested += ShowLyricsFromTray;
+        _trayMenuWindow.SettingsRequested += OpenSettingsWindow;
+        _trayMenuWindow.ExitRequested += ExitApplication;
+        _trayMenuWindow.Closed += (_, _) => _trayMenuWindow = null;
+        _trayMenuWindow.Show();
+        _trayMenuWindow.Activate();
+    }
+
+    private void ShowLyricsFromTray()
+    {
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        Activate();
+    }
+
     private void OpenSettingsWindow()
     {
-        var store = new LyricsAppearanceSettingsStore();
-        var window = new SettingsWindow(store.Load()) { Owner = this };
+        var window = new SettingsWindow(_appearance) { Owner = this };
         window.SettingsChanged += settings =>
         {
-            LyricsViewport.ApplyAppearance(settings);
-            store.Save(settings);
+            _appearance = settings.Normalize();
+            LyricsViewport.ApplyAppearance(_appearance);
+            _appearanceStore.Save(_appearance);
         };
         window.OffsetAdjustmentRequested += async delta =>
             await _coordinator.AdjustPlaybackOffsetAsync(delta);
@@ -457,8 +495,8 @@ public partial class MainWindow : Window
         object sender,
         System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
-        var store = new LyricsAppearanceSettingsStore();
-        store.Save(store.Load() with { OverlayWidth = Width });
+        _appearance = (_appearance with { OverlayWidth = Width }).Normalize();
+        _appearanceStore.Save(_appearance);
     }
 
     private void HideButton_OnClick(object sender, RoutedEventArgs e) => Hide();
@@ -517,6 +555,9 @@ public partial class MainWindow : Window
         }
 
         _disposed = true;
+        _appearance = (_appearance with { OverlayWidth = Width }).Normalize();
+        _appearanceStore.Save(_appearance);
+        _trayMenuWindow?.Close();
         _lyricTimer.Stop();
         _lockedHoverTimer.Stop();
         _coordinator.SelectionChanged -= OnSelectionChanged;
