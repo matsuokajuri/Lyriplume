@@ -55,6 +55,12 @@ public sealed partial class TrackMatcher
             && !ExtractVersionTags(track.Title).Contains("伴奏")
                 ? -100
                 : 0;
+        var trustedSourceBonus = string.Equals(
+            candidate.Provider,
+            AppleMusicCatalogLyricsProvider.ProviderName,
+            StringComparison.Ordinal)
+                ? 8
+                : 0;
 
         var score =
             titleSimilarity * 45 +
@@ -62,6 +68,7 @@ public sealed partial class TrackMatcher
             albumSimilarity * 5 +
             durationScore +
             (candidate.IsSynced ? 5 : 0) +
+            trustedSourceBonus +
             versionPenalty +
             instrumentalPenalty;
 
@@ -143,8 +150,7 @@ public sealed partial class TrackMatcher
     {
         var leftTags = ExtractVersionTags(left);
         var rightTags = ExtractVersionTags(right);
-        return leftTags.Count != 0
-            && rightTags.Count != 0
+        return (leftTags.Count != 0 || rightTags.Count != 0)
             && !leftTags.SetEquals(rightTags);
     }
 

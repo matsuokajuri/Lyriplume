@@ -17,12 +17,18 @@ public sealed class RetainedLyricsControl : Grid
     private const double LineSlotHeight = 52;
     private const double FutureLineScale = 18d / 32d;
     private const double FutureLineOpacity = 0.78;
-    private static readonly Duration TransitionDuration =
-        new(TimeSpan.FromMilliseconds(800));
+    private static readonly Duration OpacityDuration =
+        new(TimeSpan.FromMilliseconds(400));
 
     private readonly Canvas _lineCanvas = new();
     private readonly TranslateTransform _scrollTransform = new();
+    private readonly SpringValue _scrollSpring = new(
+        0,
+        0.9,
+        Math.Sqrt(170) * 2.2,
+        170);
     private readonly List<LineVisual> _lines = [];
+    private TimeSpan? _lastRenderingTime;
     private int _activeIndex = -1;
 
     public RetainedLyricsControl()
@@ -32,6 +38,8 @@ public sealed class RetainedLyricsControl : Grid
         _lineCanvas.RenderTransform = _scrollTransform;
         Children.Add(_lineCanvas);
         SizeChanged += (_, _) => UpdateLineWidths();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
     public MediaBrush HighlightBrush { get; set; } = MediaBrushes.HotPink;
@@ -45,6 +53,7 @@ public sealed class RetainedLyricsControl : Grid
         _lines.Clear();
         _activeIndex = -1;
         _scrollTransform.Y = 0;
+        _scrollSpring.SetPosition(0);
 
         foreach (var text in lines)
         {
@@ -71,24 +80,25 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
-        AnimateScrollTo(-index * LineSlotHeight, animate && _activeIndex >= 0);
+        var shouldAnimate = animate && _activeIndex >= 0;
+        AnimateScrollTo(-index * LineSlotHeight, shouldAnimate);
         for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
         {
             var isCurrent = lineIndex == index;
             var isNext = lineIndex == index + 1;
             var visual = _lines[lineIndex];
             AnimateScale(
-                visual.Scale,
+                visual,
                 isCurrent ? 1 : isNext ? FutureLineScale : 0.96,
-                animate && _activeIndex >= 0);
+                shouldAnimate);
             AnimateOpacity(
                 visual.Highlight,
                 isCurrent ? 1 : 0,
-                animate && _activeIndex >= 0);
+                shouldAnimate);
             AnimateOpacity(
                 visual.Secondary,
                 isNext ? FutureLineOpacity : 0,
-                animate && _activeIndex >= 0);
+                shouldAnimate);
         }
 
         _activeIndex = index;
@@ -110,7 +120,12 @@ public sealed class RetainedLyricsControl : Grid
         highlight.Opacity = 0;
         container.Children.Add(secondary);
         container.Children.Add(highlight);
-        return new LineVisual(container, highlight, secondary, scale);
+        return new LineVisual(
+            container,
+            highlight,
+            secondary,
+            scale,
+            new SpringValue(0.96, 2, 25, 100));
     }
 
     private KaraokeTextControl CreateTextLayer(
@@ -138,45 +153,27 @@ public sealed class RetainedLyricsControl : Grid
 
     private void AnimateScrollTo(double target, bool animate)
     {
-        var current = _scrollTransform.Y;
-        _scrollTransform.BeginAnimation(TranslateTransform.YProperty, null);
-        _scrollTransform.Y = target;
-        if (!animate || Math.Abs(current - target) < 0.01)
-        {
-            return;
-        }
-
-        _scrollTransform.BeginAnimation(
-            TranslateTransform.YProperty,
-            CreateAnimation(current, target));
-    }
-
-    private static void AnimateScale(ScaleTransform scale, double target, bool animate)
-    {
-        var currentX = scale.ScaleX;
-        var currentY = scale.ScaleY;
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        scale.ScaleX = target;
-        scale.ScaleY = target;
         if (!animate)
         {
+            _scrollSpring.SetPosition(target);
+            _scrollTransform.Y = target;
             return;
         }
 
-        if (Math.Abs(currentX - target) >= 0.001)
+        _scrollSpring.SetTargetPosition(target);
+    }
+
+    private static void AnimateScale(LineVisual visual, double target, bool animate)
+    {
+        if (!animate)
         {
-            scale.BeginAnimation(
-                ScaleTransform.ScaleXProperty,
-                CreateAnimation(currentX, target));
+            visual.ScaleSpring.SetPosition(target);
+            visual.Scale.ScaleX = target;
+            visual.Scale.ScaleY = target;
+            return;
         }
 
-        if (Math.Abs(currentY - target) >= 0.001)
-        {
-            scale.BeginAnimation(
-                ScaleTransform.ScaleYProperty,
-                CreateAnimation(currentY, target));
-        }
+        visual.ScaleSpring.SetTargetPosition(target);
     }
 
     private static void AnimateOpacity(UIElement element, double target, bool animate)
@@ -189,22 +186,75 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
-        element.BeginAnimation(OpacityProperty, CreateAnimation(current, target));
+        element.BeginAnimation(OpacityProperty, CreateOpacityAnimation(current, target));
     }
 
-    private static DoubleAnimation CreateAnimation(double from, double to) => new(from, to, TransitionDuration)
+    private static DoubleAnimationUsingKeyFrames CreateOpacityAnimation(double from, double to)
     {
-        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        FillBehavior = FillBehavior.Stop
-    };
+        // AMLL uses the CSS default "ease" curve for lyric-line opacity.
+        // KeySpline is the WPF equivalent of cubic-bezier(.25, .1, .25, 1).
+        var animation = new DoubleAnimationUsingKeyFrames
+        {
+            FillBehavior = FillBehavior.Stop
+        };
+        animation.KeyFrames.Add(new DiscreteDoubleKeyFrame(
+            from,
+            KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        animation.KeyFrames.Add(new SplineDoubleKeyFrame(
+            to,
+            KeyTime.FromTimeSpan(OpacityDuration.TimeSpan),
+            new KeySpline(0.25, 0.1, 0.25, 1)));
+        return animation;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        _lastRenderingTime = null;
+        CompositionTarget.Rendering -= OnRendering;
+        CompositionTarget.Rendering += OnRendering;
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        CompositionTarget.Rendering -= OnRendering;
+        _lastRenderingTime = null;
+    }
+
+    private void OnRendering(object? sender, EventArgs e)
+    {
+        if (e is not RenderingEventArgs renderingArgs)
+        {
+            return;
+        }
+
+        if (_lastRenderingTime is null)
+        {
+            _lastRenderingTime = renderingArgs.RenderingTime;
+            return;
+        }
+
+        var delta = (renderingArgs.RenderingTime - _lastRenderingTime.Value).TotalSeconds;
+        _lastRenderingTime = renderingArgs.RenderingTime;
+        if (delta <= 0)
+        {
+            return;
+        }
+
+        _scrollSpring.Update(delta);
+        _scrollTransform.Y = _scrollSpring.CurrentPosition;
+        foreach (var visual in _lines)
+        {
+            visual.ScaleSpring.Update(delta);
+            var scale = visual.ScaleSpring.CurrentPosition;
+            visual.Scale.ScaleX = scale;
+            visual.Scale.ScaleY = scale;
+        }
+    }
 
     private void StopAnimations()
     {
-        _scrollTransform.BeginAnimation(TranslateTransform.YProperty, null);
         foreach (var visual in _lines)
         {
-            visual.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            visual.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
             visual.Highlight.BeginAnimation(OpacityProperty, null);
             visual.Secondary.BeginAnimation(OpacityProperty, null);
         }
@@ -214,5 +264,86 @@ public sealed class RetainedLyricsControl : Grid
         Grid Container,
         KaraokeTextControl Highlight,
         KaraokeTextControl Secondary,
-        ScaleTransform Scale);
+        ScaleTransform Scale,
+        SpringValue ScaleSpring);
+
+    /// <summary>
+    /// Analytic damped spring that preserves velocity when its target changes.
+    /// Its solver and parameter behavior mirror AMLL's lyric transform spring.
+    /// </summary>
+    private sealed class SpringValue(
+        double currentPosition,
+        double mass,
+        double damping,
+        double stiffness)
+    {
+        public double CurrentPosition { get; private set; } = currentPosition;
+        private double TargetPosition { get; set; } = currentPosition;
+        private double Velocity { get; set; }
+        private double Mass { get; set; } = mass;
+        private double Damping { get; set; } = damping;
+        private double Stiffness { get; set; } = stiffness;
+
+        public void SetPosition(double position)
+        {
+            CurrentPosition = position;
+            TargetPosition = position;
+            Velocity = 0;
+        }
+
+        public void SetTargetPosition(double position) => TargetPosition = position;
+
+        public void Update(double delta)
+        {
+            if (Math.Abs(TargetPosition - CurrentPosition) < 0.0001
+                && Math.Abs(Velocity) < 0.0001)
+            {
+                CurrentPosition = TargetPosition;
+                Velocity = 0;
+                return;
+            }
+
+            var distance = TargetPosition - CurrentPosition;
+            var dampingRatio = Damping / (2 * Math.Sqrt(Stiffness * Mass));
+            if (dampingRatio >= 1)
+            {
+                UpdateStableSpring(distance, delta);
+            }
+            else
+            {
+                UpdateUnderdampedSpring(distance, delta);
+            }
+        }
+
+        private void UpdateStableSpring(double distance, double delta)
+        {
+            // AMLL intentionally uses this critically damped response for both
+            // critically damped and overdamped parameter sets.
+            var angularFrequency = Math.Sqrt(Stiffness / Mass);
+            var leftover = angularFrequency * distance - Velocity;
+            var decay = Math.Exp(-angularFrequency * delta);
+            var decayingDistance = distance + delta * leftover;
+            CurrentPosition = TargetPosition - decayingDistance * decay;
+            Velocity = (angularFrequency * decayingDistance - leftover) * decay;
+        }
+
+        private void UpdateUnderdampedSpring(double distance, double delta)
+        {
+            var dampingFrequency = Math.Sqrt(
+                4 * Mass * Stiffness - Damping * Damping);
+            var leftover =
+                (Damping * distance - 2 * Mass * Velocity) / dampingFrequency;
+            var oscillation = 0.5 * dampingFrequency / Mass;
+            var decayRate = -0.5 * Damping / Mass;
+            var angle = delta * oscillation;
+            var cosine = Math.Cos(angle);
+            var sine = Math.Sin(angle);
+            var decayingDistance = distance * cosine + leftover * sine;
+            var derivative =
+                -distance * oscillation * sine + leftover * oscillation * cosine;
+            var decay = Math.Exp(delta * decayRate);
+            CurrentPosition = TargetPosition - decayingDistance * decay;
+            Velocity = -(derivative + decayRate * decayingDistance) * decay;
+        }
+    }
 }

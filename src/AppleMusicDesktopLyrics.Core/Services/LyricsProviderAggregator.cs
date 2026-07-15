@@ -10,6 +10,7 @@ public sealed class LyricsProviderAggregator : IDisposable
     {
         _providers = providers?.ToArray()
             ?? [
+                new AppleMusicCatalogLyricsProvider(),
                 new LrclibLyricsProvider(),
                 new QqMusicLyricsProvider(),
                 new KugouLyricsProvider(),
@@ -19,6 +20,11 @@ public sealed class LyricsProviderAggregator : IDisposable
     }
 
     public IReadOnlyList<string> ProviderNames => _providers.Select(provider => provider.Name).ToArray();
+
+    public string ProviderSignature => "v2|" + string.Join('|', _providers.Select(provider =>
+        provider is AppleMusicCatalogLyricsProvider appleMusic
+            ? $"{provider.Name}:{(appleMusic.IsConfigured ? "configured" : "disabled")}"
+            : provider.Name));
 
     public async Task<IReadOnlyList<LyricsCandidate>> SearchAsync(
         TrackMetadata track,

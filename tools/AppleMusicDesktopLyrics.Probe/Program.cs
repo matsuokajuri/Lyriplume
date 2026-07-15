@@ -6,6 +6,85 @@ using Microsoft.Data.Sqlite;
 
 Console.OutputEncoding = Encoding.UTF8;
 
+if (args.Contains("--verify-ttml-clock", StringComparer.OrdinalIgnoreCase))
+{
+    const string clockTtml = """
+        <tt xmlns="http://www.w3.org/ns/ttml">
+          <body><div>
+            <p begin="59.500" end="1:00.000">before minute</p>
+            <p begin="1:00.250" end="1:02.000">one minute</p>
+            <p begin="01:02.750" end="01:03.000">compact clock</p>
+            <p begin="00:01:03.125" end="00:01:04.000">full clock</p>
+          </div></body>
+        </tt>
+        """;
+    var parsedLines = new LrcParser().ParseSynced(clockTtml);
+    TimeSpan[] expectedStarts =
+    [
+        TimeSpan.FromSeconds(59.5),
+        TimeSpan.FromSeconds(60.25),
+        TimeSpan.FromSeconds(62.75),
+        TimeSpan.FromSeconds(63.125)
+    ];
+    if (parsedLines.Count != expectedStarts.Length
+        || !parsedLines.Select(line => line.Start).SequenceEqual(expectedStarts)
+        || parsedLines[0].End != TimeSpan.FromSeconds(60))
+    {
+        throw new InvalidOperationException(
+            "Apple TTML 分钟时钟格式解析验证失败。实际时间：" +
+            string.Join(", ", parsedLines.Select(line => line.Start.TotalSeconds)));
+    }
+
+    Console.WriteLine("TTML_CLOCK_OK " +
+        string.Join(", ", parsedLines.Select(line => line.Start.TotalSeconds)));
+    return;
+}
+
+if (args.Contains("--verify-cached-apple-ttml", StringComparer.OrdinalIgnoreCase))
+{
+    var databasePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "AppleMusicDesktopLyrics",
+        "lyrics.db");
+    using var connection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly");
+    connection.Open();
+    using var command = connection.CreateCommand();
+    command.CommandText =
+        """
+        SELECT CAST(matches.provider_id AS TEXT), cache.synced_lyrics
+        FROM track_matches AS matches
+        INNER JOIN lyrics_cache AS cache
+            ON cache.provider = matches.provider
+           AND cache.provider_id = matches.provider_id
+        WHERE matches.provider = 'applemusic'
+          AND matches.is_selected = 1
+          AND cache.synced_lyrics IS NOT NULL
+        ORDER BY matches.matched_at DESC
+        LIMIT 1;
+        """;
+    using var reader = command.ExecuteReader();
+    if (!reader.Read())
+    {
+        throw new InvalidOperationException("缓存中没有已选中的 Apple 同步歌词。");
+    }
+
+    var providerId = reader.GetString(0);
+    var cachedLines = new LrcParser().ParseSynced(reader.GetString(1));
+    if (cachedLines.Count == 0 || cachedLines[^1].Start < TimeSpan.FromMinutes(1))
+    {
+        throw new InvalidOperationException("Apple 缓存歌词未能解析到一分钟以后。");
+    }
+
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        providerId,
+        lineCount = cachedLines.Count,
+        lastStartSeconds = cachedLines[^1].Start.TotalSeconds,
+        lastEndSeconds = cachedLines[^1].End?.TotalSeconds
+    }));
+    return;
+}
+
 using var coordinator = new LyricsCoordinator();
 await coordinator.InitializeAsync();
 var selection = coordinator.CurrentSelection;
@@ -40,18 +119,14 @@ if (args.Contains("--verify-preference-store", StringComparer.OrdinalIgnoreCase)
         var restoredCandidate = await store.GetCachedCandidateAsync(
             candidate.Provider,
             candidate.ProviderId);
-        var testOffset = TimeSpan.FromMilliseconds(1500);
-        await store.SavePlaybackOffsetAsync(fingerprint, testOffset);
-        var restoredOffset = await store.GetPlaybackOffsetAsync(fingerprint);
         if (restoredAutomaticChoice?.ProviderId != candidate.ProviderId
             || restoredAutomaticCandidates.Count != selection.Candidates.Count
             || restoredAutomaticCandidates.FirstOrDefault()?.ProviderId
                 != selection.Candidates.FirstOrDefault()?.ProviderId
             || restoredChoice?.ProviderId != candidate.ProviderId
-            || restoredCandidate?.ProviderId != candidate.ProviderId
-            || restoredOffset != testOffset)
+            || restoredCandidate?.ProviderId != candidate.ProviderId)
         {
-            throw new InvalidOperationException("SQLite 选择或时间偏移记忆往返验证失败。");
+            throw new InvalidOperationException("SQLite 歌词选择记忆往返验证失败。");
         }
 
         Console.Error.WriteLine("PREFERENCE_STORE_OK");
@@ -94,10 +169,8 @@ var result = new
             selection.Selected.DurationSeconds,
             selection.Selected.Score,
             selection.Selected.IsSynced
-        },
+    },
     remembered = selection.IsRememberedChoice,
-    defaultPlaybackOffsetSeconds = coordinator.DefaultPlaybackOffset.TotalSeconds,
-    manualPlaybackOffsetSeconds = selection.PlaybackOffset.TotalSeconds,
     firstLine,
     status = selection.StatusMessage
 };

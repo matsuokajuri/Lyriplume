@@ -49,6 +49,11 @@ public sealed class LyricsPreferenceStore
             );
             CREATE INDEX IF NOT EXISTS ix_track_matches_fingerprint_rank
                 ON track_matches (fingerprint, rank);
+            CREATE TABLE IF NOT EXISTS track_match_state (
+                fingerprint TEXT PRIMARY KEY,
+                provider_signature TEXT NOT NULL,
+                matched_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS lyrics_cache (
                 provider TEXT NOT NULL,
                 provider_id TEXT NOT NULL,
@@ -62,12 +67,6 @@ public sealed class LyricsPreferenceStore
                 content_hash TEXT NOT NULL,
                 fetched_at TEXT NOT NULL,
                 PRIMARY KEY (provider, provider_id)
-            );
-
-            CREATE TABLE IF NOT EXISTS track_offsets (
-                fingerprint TEXT PRIMARY KEY,
-                offset_ms INTEGER NOT NULL,
-                updated_at TEXT NOT NULL
             );
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
@@ -138,6 +137,18 @@ public sealed class LyricsPreferenceStore
         }
 
         return candidates;
+    }
+
+    public async Task<string?> GetAutomaticMatchProviderSignatureAsync(
+        string fingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT provider_signature FROM track_match_state WHERE fingerprint = $fingerprint;";
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
     public async Task<LyricsChoice?> GetChoiceAsync(
@@ -302,6 +313,21 @@ public sealed class LyricsPreferenceStore
         LyricsCandidate? selected,
         CancellationToken cancellationToken = default)
     {
+        await SaveAutomaticMatchAsync(
+            fingerprint,
+            candidates,
+            selected,
+            string.Empty,
+            cancellationToken);
+    }
+
+    public async Task SaveAutomaticMatchAsync(
+        string fingerprint,
+        IReadOnlyList<LyricsCandidate> candidates,
+        LyricsCandidate? selected,
+        string providerSignature,
+        CancellationToken cancellationToken = default)
+    {
         var storedCandidates = candidates
             .Concat(selected is null ? [] : [selected])
             .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
@@ -349,55 +375,24 @@ public sealed class LyricsPreferenceStore
             await insertCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        await using (var stateCommand = connection.CreateCommand())
+        {
+            stateCommand.Transaction = transaction;
+            stateCommand.CommandText =
+                """
+                INSERT INTO track_match_state (fingerprint, provider_signature, matched_at)
+                VALUES ($fingerprint, $providerSignature, $matchedAt)
+                ON CONFLICT(fingerprint) DO UPDATE SET
+                    provider_signature = excluded.provider_signature,
+                    matched_at = excluded.matched_at;
+                """;
+            stateCommand.Parameters.AddWithValue("$fingerprint", fingerprint);
+            stateCommand.Parameters.AddWithValue("$providerSignature", providerSignature);
+            stateCommand.Parameters.AddWithValue("$matchedAt", matchedAt);
+            await stateCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
-    }
-
-    public async Task<TimeSpan> GetPlaybackOffsetAsync(
-        string fingerprint,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT offset_ms FROM track_offsets WHERE fingerprint = $fingerprint;";
-        command.Parameters.AddWithValue("$fingerprint", fingerprint);
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is null || result is DBNull
-            ? TimeSpan.Zero
-            : TimeSpan.FromMilliseconds(Convert.ToInt64(result, CultureInfo.InvariantCulture));
-    }
-
-    public async Task SavePlaybackOffsetAsync(
-        string fingerprint,
-        TimeSpan offset,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            """
-            INSERT INTO track_offsets (fingerprint, offset_ms, updated_at)
-            VALUES ($fingerprint, $offsetMs, $updatedAt)
-            ON CONFLICT(fingerprint) DO UPDATE SET
-                offset_ms = excluded.offset_ms,
-                updated_at = excluded.updated_at;
-            """;
-        command.Parameters.AddWithValue("$fingerprint", fingerprint);
-        command.Parameters.AddWithValue("$offsetMs", (long)Math.Round(offset.TotalMilliseconds));
-        command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task DeletePlaybackOffsetAsync(
-        string fingerprint,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText =
-            "DELETE FROM track_offsets WHERE fingerprint = $fingerprint;";
-        command.Parameters.AddWithValue("$fingerprint", fingerprint);
-        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private async Task<SqliteConnection> OpenAsync(

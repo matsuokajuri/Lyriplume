@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
 
     private readonly LyricsCoordinator _coordinator = new();
+    private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly Forms.ToolStripMenuItem _clickThroughItem;
@@ -31,9 +32,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        _lyricTimer = new DispatcherTimer(DispatcherPriority.Background)
+        _lyricTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
-            Interval = TimeSpan.FromMilliseconds(50)
+            Interval = TimeSpan.FromMilliseconds(16)
         };
         _lyricTimer.Tick += (_, _) => UpdateCurrentLine();
 
@@ -41,14 +42,10 @@ public partial class MainWindow : Window
         trayMenu.Items.Add("显示 / 隐藏", null, (_, _) => Dispatcher.Invoke(ToggleVisibility));
         trayMenu.Items.Add("切换歌词…", null, (_, _) => Dispatcher.Invoke(OpenCandidateWindow));
         trayMenu.Items.Add("恢复自动匹配", null, async (_, _) => await ResetToAutomaticAsync());
-        var timingMenu = new Forms.ToolStripMenuItem("歌词时间");
-        timingMenu.DropDownItems.Add("歌词提前 0.5 秒", null,
-            async (_, _) => await AdjustOffsetAsync(TimeSpan.FromMilliseconds(500)));
-        timingMenu.DropDownItems.Add("歌词延后 0.5 秒", null,
-            async (_, _) => await AdjustOffsetAsync(TimeSpan.FromMilliseconds(-500)));
-        timingMenu.DropDownItems.Add("重置时间偏移", null,
-            async (_, _) => await ResetOffsetAsync());
-        trayMenu.Items.Add(timingMenu);
+        trayMenu.Items.Add("重新查询全部歌词源", null,
+            async (_, _) => await RefreshFromProvidersAsync());
+        trayMenu.Items.Add("Apple Music 歌词授权…", null,
+            (_, _) => Dispatcher.Invoke(OpenAppleMusicAuthorization));
         trayMenu.Items.Add(new Forms.ToolStripSeparator());
         _clickThroughItem = new Forms.ToolStripMenuItem("鼠标穿透")
         {
@@ -108,11 +105,6 @@ public partial class MainWindow : Window
                 ? string.Empty
                 : $" · {selection.Selected.ProviderDisplayName}");
         ChooseButton.IsEnabled = selection.Candidates.Count > 0;
-        var effectiveOffset = _coordinator.DefaultPlaybackOffset + selection.PlaybackOffset;
-        DelayButton.ToolTip =
-            $"歌词延后 0.5 秒（当前 {effectiveOffset.TotalSeconds:+0.0;-0.0;0.0}s）";
-        AdvanceButton.ToolTip =
-            $"歌词提前 0.5 秒（当前 {effectiveOffset.TotalSeconds:+0.0;-0.0;0.0}s）";
         if (!string.IsNullOrWhiteSpace(selection.StatusMessage))
         {
             LyricsViewport.ShowMessage(selection.StatusMessage);
@@ -204,12 +196,6 @@ public partial class MainWindow : Window
 
     private void ChooseButton_OnClick(object sender, RoutedEventArgs e) => OpenCandidateWindow();
 
-    private async void DelayButton_OnClick(object sender, RoutedEventArgs e) =>
-        await AdjustOffsetAsync(TimeSpan.FromMilliseconds(-500));
-
-    private async void AdvanceButton_OnClick(object sender, RoutedEventArgs e) =>
-        await AdjustOffsetAsync(TimeSpan.FromMilliseconds(500));
-
     private async void PreviousButton_OnClick(object sender, RoutedEventArgs e) =>
         await RunPlaybackCommandAsync(_coordinator.Playback.SkipPreviousAsync);
 
@@ -228,32 +214,6 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             LyricsViewport.ShowMessage($"播放控制失败：{exception.Message}");
-        }
-    }
-
-    private async Task AdjustOffsetAsync(TimeSpan delta)
-    {
-        try
-        {
-            await _coordinator.AdjustPlaybackOffsetAsync(delta);
-        }
-        catch (Exception exception)
-        {
-            Dispatcher.Invoke(() =>
-                LyricsViewport.ShowMessage($"调整失败：{exception.Message}"));
-        }
-    }
-
-    private async Task ResetOffsetAsync()
-    {
-        try
-        {
-            await _coordinator.ResetPlaybackOffsetAsync();
-        }
-        catch (Exception exception)
-        {
-            Dispatcher.Invoke(() =>
-                LyricsViewport.ShowMessage($"重置失败：{exception.Message}"));
         }
     }
 
@@ -292,6 +252,64 @@ public partial class MainWindow : Window
         {
             Dispatcher.Invoke(() =>
                 LyricsViewport.ShowMessage($"恢复失败：{exception.Message}"));
+        }
+    }
+
+    private async Task RefreshFromProvidersAsync()
+    {
+        try
+        {
+            await _coordinator.RefreshFromProvidersAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            Dispatcher.Invoke(() =>
+                LyricsViewport.ShowMessage($"重新查询失败：{exception.Message}"));
+        }
+    }
+
+    private async void OpenAppleMusicAuthorization()
+    {
+        var dialog = new AppleMusicAuthorizationWindow(_appleMusicTokenStore.HasToken);
+        if (IsVisible)
+        {
+            dialog.Owner = this;
+        }
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            if (dialog.ClearRequested)
+            {
+                _appleMusicTokenStore.Clear();
+            }
+            else if (!string.IsNullOrWhiteSpace(dialog.Token))
+            {
+                LyricsViewport.ShowMessage("正在验证 Apple Music 登录令牌…");
+                using var validator = new AppleMusicCatalogLyricsProvider(
+                    tokenStore: _appleMusicTokenStore);
+                if (!await validator.ValidateAuthorizationAsync(dialog.Token))
+                {
+                    LyricsViewport.ShowMessage(
+                        "Apple Music 登录令牌验证失败，请重新复制 media-user-token");
+                    return;
+                }
+
+                _appleMusicTokenStore.Save(dialog.Token);
+            }
+
+            await RefreshFromProvidersAsync();
+        }
+        catch (Exception exception)
+        {
+            LyricsViewport.ShowMessage($"保存 Apple Music 授权失败：{exception.Message}");
         }
     }
 

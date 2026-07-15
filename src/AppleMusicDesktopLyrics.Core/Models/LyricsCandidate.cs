@@ -21,6 +21,8 @@ public sealed record LyricsCandidate(
         "kugou" => "酷狗音乐",
         "netease" => "网易云音乐",
         "musixmatch" => "Musixmatch",
+        "applemusic" => "Apple Music",
+        "apple-native" => "Apple Music",
         _ => Provider
     };
 

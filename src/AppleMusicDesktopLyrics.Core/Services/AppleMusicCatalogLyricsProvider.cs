@@ -1,0 +1,598 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using AppleMusicDesktopLyrics.Core.Models;
+
+namespace AppleMusicDesktopLyrics.Core.Services;
+
+public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
+{
+    public const string ProviderName = "applemusic";
+
+    private const string MusicOrigin = "https://music.apple.com";
+    private const string ApiOrigin = "https://amp-api.music.apple.com";
+    private const string ValidationSongId = "1450330685";
+    private readonly HttpClient _httpClient;
+    private readonly bool _ownsClient;
+    private readonly AppleMusicMediaUserTokenStore _tokenStore;
+    private readonly TrackMatcher _matcher;
+    private readonly SemaphoreSlim _developerTokenGate = new(1, 1);
+    private string? _developerToken;
+    private DateTimeOffset _developerTokenExpiresAt;
+    private string? _storefrontTokenFingerprint;
+    private StorefrontInfo? _storefront;
+
+    public AppleMusicCatalogLyricsProvider(
+        HttpClient? httpClient = null,
+        AppleMusicMediaUserTokenStore? tokenStore = null,
+        TrackMatcher? matcher = null)
+    {
+        _ownsClient = httpClient is null;
+        _httpClient = httpClient ?? new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+        _tokenStore = tokenStore ?? new AppleMusicMediaUserTokenStore();
+        _matcher = matcher ?? new TrackMatcher();
+    }
+
+    public string Name => ProviderName;
+    public bool IsConfigured => _tokenStore.HasToken;
+
+    public async Task<bool> ValidateAuthorizationAsync(
+        string mediaUserToken,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mediaUserToken);
+        try
+        {
+            var developerToken = await GetDeveloperTokenAsync(cancellationToken);
+            _ = await GetStorefrontAsync(
+                developerToken,
+                mediaUserToken.Trim(),
+                cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException
+            or JsonException
+            or FormatException
+            or CryptographicException)
+        {
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<LyricsCandidate>> SearchAsync(
+        TrackMetadata track,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(track.Title))
+        {
+            return [];
+        }
+
+        var mediaUserToken = _tokenStore.Load();
+        if (string.IsNullOrWhiteSpace(mediaUserToken))
+        {
+            return [];
+        }
+
+        try
+        {
+            var developerToken = await GetDeveloperTokenAsync(cancellationToken);
+            var storefront = await GetStorefrontAsync(
+                developerToken,
+                mediaUserToken,
+                cancellationToken);
+            var hits = await SearchCatalogAsync(
+                track,
+                storefront,
+                developerToken,
+                mediaUserToken,
+                cancellationToken);
+            var likelyHits = hits
+                .Select(hit => new
+                {
+                    Hit = hit,
+                    Candidate = _matcher.Score(track, hit.ToCandidate(null))
+                })
+                .Where(item => item.Candidate.Score >= 55)
+                .OrderByDescending(item => item.Candidate.Score)
+                .ThenBy(item => Math.Abs(
+                    item.Hit.DurationSeconds - track.Duration.TotalSeconds))
+                .Take(4)
+                .Select(item => item.Hit)
+                .ToArray();
+
+            var tasks = likelyHits.Select(hit => FetchLyricsAsync(
+                hit,
+                storefront,
+                developerToken,
+                mediaUserToken,
+                cancellationToken));
+            return (await Task.WhenAll(tasks))
+                .Where(candidate => candidate is not null)
+                .Cast<LyricsCandidate>()
+                .ToArray();
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException
+            or JsonException
+            or FormatException
+            or System.Xml.XmlException
+            or CryptographicException)
+        {
+            return [];
+        }
+    }
+
+    public async Task<LyricsCandidate?> GetByIdAsync(
+        string id,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        var mediaUserToken = _tokenStore.Load();
+        if (string.IsNullOrWhiteSpace(mediaUserToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            var developerToken = await GetDeveloperTokenAsync(cancellationToken);
+            var storefront = await GetStorefrontAsync(
+                developerToken,
+                mediaUserToken,
+                cancellationToken);
+            return await FetchLyricsByIdAsync(
+                id,
+                storefront,
+                developerToken,
+                mediaUserToken,
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is HttpRequestException
+            or JsonException
+            or FormatException
+            or System.Xml.XmlException
+            or CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<SongHit>> SearchCatalogAsync(
+        TrackMetadata track,
+        StorefrontInfo storefront,
+        string developerToken,
+        string mediaUserToken,
+        CancellationToken cancellationToken)
+    {
+        var query = string.Join(' ', new[] { track.Title, track.Artist }
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+        var url = ApiOrigin + "/v1/catalog/" + Uri.EscapeDataString(storefront.Id)
+            + "/search?types=songs&limit=10&term=" + Uri.EscapeDataString(query)
+            + "&l=" + Uri.EscapeDataString(storefront.Language);
+        using var document = await SendJsonAsync(
+            url,
+            developerToken,
+            mediaUserToken,
+            cancellationToken);
+        if (!document.RootElement.TryGetProperty("results", out var results)
+            || !results.TryGetProperty("songs", out var songs)
+            || !songs.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return data.EnumerateArray()
+            .Select(TryCreateSongHit)
+            .Where(hit => hit is not null)
+            .Cast<SongHit>()
+            .ToArray();
+    }
+
+    private async Task<LyricsCandidate?> FetchLyricsAsync(
+        SongHit hit,
+        StorefrontInfo storefront,
+        string developerToken,
+        string mediaUserToken,
+        CancellationToken cancellationToken)
+    {
+        var fetched = await FetchSongAsync(
+            hit.Id,
+            storefront,
+            developerToken,
+            mediaUserToken,
+            cancellationToken);
+        if (fetched is null || string.IsNullOrWhiteSpace(fetched.Value.Ttml))
+        {
+            return null;
+        }
+
+        var metadata = fetched.Value.Hit ?? hit;
+        return metadata.ToCandidate(fetched.Value.Ttml);
+    }
+
+    private async Task<LyricsCandidate?> FetchLyricsByIdAsync(
+        string id,
+        StorefrontInfo storefront,
+        string developerToken,
+        string mediaUserToken,
+        CancellationToken cancellationToken)
+    {
+        var fetched = await FetchSongAsync(
+            id,
+            storefront,
+            developerToken,
+            mediaUserToken,
+            cancellationToken);
+        return fetched is { Hit: not null, Ttml: not null }
+            ? fetched.Value.Hit.ToCandidate(fetched.Value.Ttml)
+            : null;
+    }
+
+    private async Task<FetchedSong?> FetchSongAsync(
+        string id,
+        StorefrontInfo storefront,
+        string developerToken,
+        string mediaUserToken,
+        CancellationToken cancellationToken)
+    {
+        var include = Uri.EscapeDataString("include[songs]");
+        var url = ApiOrigin + "/v1/catalog/" + Uri.EscapeDataString(storefront.Id)
+            + "/songs/" + Uri.EscapeDataString(id)
+            + "?" + include + "=" + Uri.EscapeDataString("albums,lyrics,syllable-lyrics")
+            + "&l=" + Uri.EscapeDataString(storefront.Language);
+        using var document = await SendJsonAsync(
+            url,
+            developerToken,
+            mediaUserToken,
+            cancellationToken);
+        if (!document.RootElement.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Array
+            || data.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        var song = data[0];
+        var hit = TryCreateSongHit(song);
+        if (!song.TryGetProperty("relationships", out var relationships))
+        {
+            return null;
+        }
+
+        var ttml = GetTtml(relationships, "lyrics")
+            ?? GetTtml(relationships, "syllable-lyrics");
+        return HasTimedLines(ttml)
+            ? new FetchedSong(hit, ttml)
+            : null;
+    }
+
+    private async Task<StorefrontInfo> GetStorefrontAsync(
+        string developerToken,
+        string mediaUserToken,
+        CancellationToken cancellationToken)
+    {
+        var tokenBytes = System.Text.Encoding.UTF8.GetBytes(mediaUserToken);
+        string tokenFingerprint;
+        try
+        {
+            tokenFingerprint = Convert.ToHexString(SHA256.HashData(tokenBytes));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(tokenBytes);
+        }
+        if (_storefront is not null
+            && string.Equals(
+                _storefrontTokenFingerprint,
+                tokenFingerprint,
+                StringComparison.Ordinal))
+        {
+            return _storefront;
+        }
+
+        using var document = await SendJsonAsync(
+            ApiOrigin + "/v1/me/storefront",
+            developerToken,
+            mediaUserToken,
+            cancellationToken);
+        var item = document.RootElement.GetProperty("data")[0];
+        var id = item.GetProperty("id").GetString();
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            throw new JsonException("Apple Music storefront 响应缺少 ID。");
+        }
+
+        var language = "en-US";
+        if (item.TryGetProperty("attributes", out var attributes)
+            && attributes.TryGetProperty("defaultLanguageTag", out var languageElement)
+            && !string.IsNullOrWhiteSpace(languageElement.GetString()))
+        {
+            language = languageElement.GetString()!;
+        }
+
+        _storefrontTokenFingerprint = tokenFingerprint;
+        _storefront = new StorefrontInfo(id, language);
+        return _storefront;
+    }
+
+    private async Task<string> GetDeveloperTokenAsync(CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(_developerToken)
+            && _developerTokenExpiresAt > DateTimeOffset.UtcNow.AddMinutes(5))
+        {
+            return _developerToken;
+        }
+
+        await _developerTokenGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_developerToken)
+                && _developerTokenExpiresAt > DateTimeOffset.UtcNow.AddMinutes(5))
+            {
+                return _developerToken;
+            }
+
+            var browseHtml = await GetStringAsync(MusicOrigin + "/us/browse", cancellationToken);
+            var assetPaths = IndexAssetRegex().Matches(browseHtml)
+                .Select(match => match.Groups["path"].Value)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            foreach (var assetPath in assetPaths)
+            {
+                var script = await GetStringAsync(
+                    new Uri(new Uri(MusicOrigin), assetPath).ToString(),
+                    cancellationToken);
+                var candidates = JwtRegex().Matches(script)
+                    .Select(match => match.Value)
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(token => new
+                    {
+                        Token = token,
+                        ExpiresAt = TryReadExpiration(token)
+                    })
+                    .Where(candidate => candidate.ExpiresAt > DateTimeOffset.UtcNow.AddMinutes(5))
+                    .OrderByDescending(candidate => candidate.ExpiresAt)
+                    .ToArray();
+                foreach (var candidate in candidates)
+                {
+                    if (!await IsDeveloperTokenAcceptedAsync(candidate.Token, cancellationToken))
+                    {
+                        continue;
+                    }
+
+                    _developerToken = candidate.Token;
+                    _developerTokenExpiresAt = candidate.ExpiresAt;
+                    return candidate.Token;
+                }
+            }
+
+            throw new HttpRequestException("无法从 Apple Music 网页资源取得可用访问令牌。");
+        }
+        finally
+        {
+            _developerTokenGate.Release();
+        }
+    }
+
+    private async Task<bool> IsDeveloperTokenAcceptedAsync(
+        string token,
+        CancellationToken cancellationToken)
+    {
+        using var request = CreateApiRequest(
+            ApiOrigin + "/v1/catalog/us/songs/" + ValidationSongId,
+            token,
+            null);
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode;
+    }
+
+    private async Task<JsonDocument> SendJsonAsync(
+        string url,
+        string developerToken,
+        string? mediaUserToken,
+        CancellationToken cancellationToken)
+    {
+        using var request = CreateApiRequest(url, developerToken, mediaUserToken);
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            throw new HttpRequestException(
+                "Apple Music 登录令牌无效或已过期。",
+                null,
+                response.StatusCode);
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(cancellationToken),
+            cancellationToken: cancellationToken);
+    }
+
+    private HttpRequestMessage CreateApiRequest(
+        string url,
+        string developerToken,
+        string? mediaUserToken)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", developerToken);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        request.Headers.Referrer = new Uri(MusicOrigin + "/");
+        request.Headers.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+        request.Headers.TryAddWithoutValidation("Origin", MusicOrigin);
+        if (!string.IsNullOrWhiteSpace(mediaUserToken))
+        {
+            request.Headers.TryAddWithoutValidation("media-user-token", mediaUserToken);
+        }
+
+        return request;
+    }
+
+    private async Task<string> GetStringAsync(string url, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(cancellationToken);
+    }
+
+    private static SongHit? TryCreateSongHit(JsonElement song)
+    {
+        var id = GetString(song, "id");
+        if (string.IsNullOrWhiteSpace(id)
+            || !song.TryGetProperty("attributes", out var attributes))
+        {
+            return null;
+        }
+
+        return new SongHit(
+            id,
+            GetString(attributes, "name"),
+            GetString(attributes, "artistName"),
+            GetString(attributes, "albumName"),
+            GetDouble(attributes, "durationInMillis") / 1000d);
+    }
+
+    private static string? GetTtml(JsonElement relationships, string relationshipName)
+    {
+        if (!relationships.TryGetProperty(relationshipName, out var relationship)
+            || !relationship.TryGetProperty("data", out var data)
+            || data.ValueKind != JsonValueKind.Array
+            || data.GetArrayLength() == 0
+            || !data[0].TryGetProperty("attributes", out var attributes)
+            || !attributes.TryGetProperty("ttml", out var ttml))
+        {
+            return null;
+        }
+
+        return ttml.GetString();
+    }
+
+    private static bool HasTimedLines(string? ttml)
+    {
+        if (string.IsNullOrWhiteSpace(ttml))
+        {
+            return false;
+        }
+
+        var document = XDocument.Parse(ttml);
+        return document.Descendants()
+            .Where(element => element.Name.LocalName == "p")
+            .Any(element => element.Attributes()
+                .Any(attribute => attribute.Name.LocalName == "begin"
+                    && !string.IsNullOrWhiteSpace(attribute.Value)));
+    }
+
+    private static DateTimeOffset TryReadExpiration(string token)
+    {
+        try
+        {
+            var parts = token.Split('.');
+            if (parts.Length != 3)
+            {
+                return DateTimeOffset.MinValue;
+            }
+
+            var payload = parts[1]
+                .Replace('-', '+')
+                .Replace('_', '/');
+            payload = payload.PadRight(payload.Length + (4 - payload.Length % 4) % 4, '=');
+            using var document = JsonDocument.Parse(Convert.FromBase64String(payload));
+            return document.RootElement.TryGetProperty("exp", out var expiration)
+                && expiration.TryGetInt64(out var unixSeconds)
+                    ? DateTimeOffset.FromUnixTimeSeconds(unixSeconds)
+                    : DateTimeOffset.MinValue;
+        }
+        catch (Exception exception) when (exception is FormatException
+            or JsonException
+            or ArgumentOutOfRangeException)
+        {
+            return DateTimeOffset.MinValue;
+        }
+    }
+
+    private static string GetString(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value))
+        {
+            return string.Empty;
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString() ?? string.Empty,
+            JsonValueKind.Number => value.GetRawText(),
+            _ => string.Empty
+        };
+    }
+
+    private static double GetDouble(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.TryGetDouble(out var number)
+            ? number
+            : 0;
+
+    public void Dispose()
+    {
+        _developerTokenGate.Dispose();
+        if (_ownsClient)
+        {
+            _httpClient.Dispose();
+        }
+    }
+
+    private sealed record StorefrontInfo(string Id, string Language);
+
+    private sealed record SongHit(
+        string Id,
+        string TrackName,
+        string ArtistName,
+        string AlbumName,
+        double DurationSeconds)
+    {
+        public LyricsCandidate ToCandidate(string? ttml) => new(
+            ProviderName,
+            Id,
+            TrackName,
+            ArtistName,
+            AlbumName,
+            DurationSeconds,
+            false,
+            null,
+            ttml);
+    }
+
+    private readonly record struct FetchedSong(SongHit? Hit, string? Ttml);
+
+    [GeneratedRegex("(?<path>/assets/index[^\\\"']+\\.js)", RegexOptions.IgnoreCase)]
+    private static partial Regex IndexAssetRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")]
+    private static partial Regex JwtRegex();
+}

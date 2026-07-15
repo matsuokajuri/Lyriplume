@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AppleMusicDesktopLyrics.Core.Models;
 using Windows.Media.Control;
 
@@ -6,9 +7,14 @@ namespace AppleMusicDesktopLyrics.Core.Services;
 public sealed class AppleMusicPlaybackSource : IDisposable
 {
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly object _positionGate = new();
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
     private string? _lastTrackIdentity;
+    private TimeSpan _positionAnchor;
+    private long _positionAnchorTimestamp;
+    private bool _positionAnchorPlaying;
+    private bool _hasPositionAnchor;
     private bool _disposed;
 
     public event EventHandler<TrackMetadata>? TrackChanged;
@@ -16,9 +22,16 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
     public TrackMetadata? CurrentTrack { get; private set; }
 
-    public bool IsPlaying =>
-        _session?.GetPlaybackInfo().PlaybackStatus
-        == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+    public bool IsPlaying
+    {
+        get
+        {
+            lock (_positionGate)
+            {
+                return _positionAnchorPlaying;
+            }
+        }
+    }
 
     public async Task InitializeAsync()
     {
@@ -39,23 +52,18 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
     public TimeSpan GetCurrentPosition()
     {
-        if (_session is null)
+        TimeSpan position;
+        lock (_positionGate)
         {
-            return TimeSpan.Zero;
-        }
-
-        var timeline = _session.GetTimelineProperties();
-        var position = timeline.Position;
-        if (IsPlaying)
-        {
-            var elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
-            if (elapsed > TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(1))
+            if (!_hasPositionAnchor)
             {
-                position += elapsed;
+                return TimeSpan.Zero;
             }
+
+            position = GetAnchoredPosition(Stopwatch.GetTimestamp());
         }
 
-        var duration = CurrentTrack?.Duration ?? timeline.EndTime;
+        var duration = CurrentTrack?.Duration ?? TimeSpan.Zero;
         if (position < TimeSpan.Zero)
         {
             return TimeSpan.Zero;
@@ -121,6 +129,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         _session.MediaPropertiesChanged += OnMediaPropertiesChanged;
         _session.PlaybackInfoChanged += OnPlaybackInfoChanged;
         _session.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
+        RefreshPositionAnchor(force: true);
         await RefreshTrackAsync(forceRaise: true);
     }
 
@@ -135,6 +144,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         GlobalSystemMediaTransportControlsSession sender,
         PlaybackInfoChangedEventArgs args)
     {
+        RefreshPositionAnchor(force: true);
         PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -142,6 +152,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         GlobalSystemMediaTransportControlsSession sender,
         TimelinePropertiesChangedEventArgs args)
     {
+        RefreshPositionAnchor(force: false);
         PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -187,6 +198,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                     StringComparison.Ordinal))
             {
                 _lastTrackIdentity = identity;
+                RefreshPositionAnchor(force: true);
                 TrackChanged?.Invoke(this, track);
             }
         }
@@ -216,6 +228,73 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         artist = artist[..separatorIndex].Trim();
     }
 
+    private void RefreshPositionAnchor(bool force)
+    {
+        var session = _session;
+        if (session is null)
+        {
+            return;
+        }
+
+        GlobalSystemMediaTransportControlsSessionTimelineProperties timeline;
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus playbackStatus;
+        try
+        {
+            timeline = session.GetTimelineProperties();
+            playbackStatus = session.GetPlaybackInfo().PlaybackStatus;
+        }
+        catch
+        {
+            return;
+        }
+
+        var isPlaying =
+            playbackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        var reportedPosition = timeline.Position;
+        if (isPlaying)
+        {
+            var elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
+            if (elapsed > TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(1))
+            {
+                reportedPosition += elapsed;
+            }
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        lock (_positionGate)
+        {
+            if (!force && _hasPositionAnchor && _positionAnchorPlaying && isPlaying)
+            {
+                var predictedPosition = GetAnchoredPosition(now);
+                var correction = reportedPosition - predictedPosition;
+                if (Math.Abs(correction.TotalSeconds) < 1.5)
+                {
+                    // Periodic GSMTC updates are not frame-accurate. Keep the
+                    // monotonic local clock unless this is a real seek.
+                    reportedPosition = predictedPosition;
+                }
+            }
+
+            _positionAnchor = reportedPosition < TimeSpan.Zero
+                ? TimeSpan.Zero
+                : reportedPosition;
+            _positionAnchorTimestamp = now;
+            _positionAnchorPlaying = isPlaying;
+            _hasPositionAnchor = true;
+        }
+    }
+
+    private TimeSpan GetAnchoredPosition(long timestamp)
+    {
+        if (!_positionAnchorPlaying)
+        {
+            return _positionAnchor;
+        }
+
+        return _positionAnchor
+            + Stopwatch.GetElapsedTime(_positionAnchorTimestamp, timestamp);
+    }
+
     private void DetachSession()
     {
         if (_session is null)
@@ -227,6 +306,13 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         _session.PlaybackInfoChanged -= OnPlaybackInfoChanged;
         _session.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
         _session = null;
+        lock (_positionGate)
+        {
+            _positionAnchor = TimeSpan.Zero;
+            _positionAnchorTimestamp = 0;
+            _positionAnchorPlaying = false;
+            _hasPositionAnchor = false;
+        }
     }
 
     public void Dispose()

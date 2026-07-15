@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using AppleMusicDesktopLyrics.Core.Models;
 
 namespace AppleMusicDesktopLyrics.Core.Services;
@@ -29,6 +30,11 @@ public sealed partial class LrcParser
 
     public IReadOnlyList<LyricLine> ParseSynced(string lrc)
     {
+        if (LooksLikeTtml(lrc))
+        {
+            return ParseTtml(lrc);
+        }
+
         var lines = new List<LyricLine>();
         var offsetMatch = OffsetRegex().Match(lrc);
         var embeddedOffset = offsetMatch.Success
@@ -72,6 +78,169 @@ public sealed partial class LrcParser
         return AssignEstimatedEndTimes(orderedLines);
     }
 
+    public IReadOnlyList<LyricLine> ParseTtml(string ttml)
+    {
+        try
+        {
+            var document = XDocument.Parse(ttml, LoadOptions.PreserveWhitespace);
+            var lines = document.Descendants()
+                .Where(element => element.Name.LocalName == "p")
+                .Select(ParseTtmlLine)
+                .Where(line => line is not null)
+                .Cast<LyricLine>()
+                .OrderBy(line => line.Start)
+                .ThenBy(line => line.Text, StringComparer.Ordinal)
+                .ToArray();
+            return AssignEstimatedEndTimes(lines);
+        }
+        catch (Exception exception) when (exception is System.Xml.XmlException
+            or FormatException
+            or OverflowException)
+        {
+            return [];
+        }
+    }
+
+    private static LyricLine? ParseTtmlLine(XElement element)
+    {
+        var beginText = element.Attributes()
+            .FirstOrDefault(attribute => attribute.Name.LocalName == "begin")?.Value;
+        if (!TryParseTtmlTime(beginText, out var start))
+        {
+            return null;
+        }
+
+        var text = CollapseWhitespaceRegex().Replace(
+            string.Concat(element.DescendantNodes().OfType<XText>().Select(node => node.Value)),
+            " ").Trim();
+        if (text.Length == 0)
+        {
+            return null;
+        }
+
+        TimeSpan? end = null;
+        var endText = element.Attributes()
+            .FirstOrDefault(attribute => attribute.Name.LocalName == "end")?.Value;
+        if (TryParseTtmlTime(endText, out var parsedEnd) && parsedEnd > start)
+        {
+            end = parsedEnd;
+        }
+        else
+        {
+            var durationText = element.Attributes()
+                .FirstOrDefault(attribute => attribute.Name.LocalName == "dur")?.Value;
+            if (TryParseTtmlTime(durationText, out var duration) && duration > TimeSpan.Zero)
+            {
+                end = start + duration;
+            }
+        }
+
+        return new LyricLine(start, text, end);
+    }
+
+    private static bool TryParseTtmlTime(string? value, out TimeSpan result)
+    {
+        result = TimeSpan.Zero;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var text = value.Trim();
+        if (text.EndsWith("ms", StringComparison.OrdinalIgnoreCase)
+            && double.TryParse(
+                text[..^2],
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var milliseconds))
+        {
+            return TryCreateTimeSpanFromSeconds(milliseconds / 1000d, out result);
+        }
+
+        if (text.EndsWith("s", StringComparison.OrdinalIgnoreCase)
+            && double.TryParse(
+                text[..^1],
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var seconds))
+        {
+            return TryCreateTimeSpanFromSeconds(seconds, out result);
+        }
+
+        // Apple line-timed TTML commonly represents seconds as a bare decimal,
+        // for example begin="22.914", rather than using the TTML "s" suffix.
+        if (!text.Contains(':')
+            && double.TryParse(
+                text,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var bareSeconds))
+        {
+            return TryCreateTimeSpanFromSeconds(bareSeconds, out result);
+        }
+
+        // Apple switches to a compact minutes:seconds clock once the timestamp
+        // reaches one minute (for example "1:08.049"). TimeSpan.TryParse does
+        // not define that two-part value as minutes:seconds, so parse TTML clock
+        // time explicitly. Three-part values are hours:minutes:seconds.
+        var clockParts = text.Split(':');
+        if (clockParts.Length is not (2 or 3)
+            || !double.TryParse(
+                clockParts[^1],
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var clockSeconds)
+            || !int.TryParse(
+                clockParts[^2],
+                System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var clockMinutes)
+            || clockMinutes < 0
+            || clockSeconds < 0
+            || clockSeconds >= 60)
+        {
+            return false;
+        }
+
+        var totalSeconds = (clockMinutes * 60d) + clockSeconds;
+        if (clockParts.Length == 3)
+        {
+            if (!int.TryParse(
+                    clockParts[0],
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var clockHours)
+                || clockHours < 0
+                || clockMinutes >= 60)
+            {
+                return false;
+            }
+
+            totalSeconds += clockHours * 3600d;
+        }
+
+        return TryCreateTimeSpanFromSeconds(totalSeconds, out result);
+    }
+
+    private static bool TryCreateTimeSpanFromSeconds(double seconds, out TimeSpan result)
+    {
+        result = TimeSpan.Zero;
+        if (!double.IsFinite(seconds)
+            || seconds < 0
+            || seconds > TimeSpan.MaxValue.TotalSeconds)
+        {
+            return false;
+        }
+
+        result = TimeSpan.FromSeconds(seconds);
+        return true;
+    }
+
+    private static bool LooksLikeTtml(string value) =>
+        value.AsSpan().TrimStart().StartsWith("<", StringComparison.Ordinal)
+        && (value.Contains("<tt", StringComparison.OrdinalIgnoreCase)
+            || value.Contains(":tt", StringComparison.OrdinalIgnoreCase));
+
     private static IReadOnlyList<LyricLine> AssignEstimatedEndTimes(
         IReadOnlyList<LyricLine> lines)
     {
@@ -79,7 +248,9 @@ public sealed partial class LrcParser
         for (var index = 0; index < lines.Count; index++)
         {
             var line = lines[index];
-            var estimatedEnd = line.Start + EstimateLineDuration(line.Text);
+            var estimatedEnd = line.End is not null && line.End > line.Start
+                ? line.End.Value
+                : line.Start + EstimateLineDuration(line.Text);
             var nextStart = lines
                 .Skip(index + 1)
                 .FirstOrDefault(candidate => candidate.Start > line.Start)?.Start;
@@ -143,4 +314,7 @@ public sealed partial class LrcParser
 
     [GeneratedRegex(@"[A-Za-z0-9]+")]
     private static partial Regex LatinWordRegex();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex CollapseWhitespaceRegex();
 }

@@ -9,7 +9,12 @@ public sealed class LyricsCoordinator : IDisposable
     private readonly LyricsPreferenceStore _store;
     private readonly TrackMatcher _matcher;
     private readonly LrcParser _parser;
+    private readonly INativeLyricsCandidateSource _nativeLyrics;
+    private readonly NativeLyricsCandidateValidator _nativeValidator;
     private CancellationTokenSource? _trackCancellation;
+    private long _trackGeneration;
+    private string? _lastNativeLyricsHash;
+    private string? _lastNativeLyricsFingerprint;
     private bool _disposed;
 
     public LyricsCoordinator(
@@ -17,13 +22,18 @@ public sealed class LyricsCoordinator : IDisposable
         LyricsProviderAggregator? providers = null,
         LyricsPreferenceStore? store = null,
         TrackMatcher? matcher = null,
-        LrcParser? parser = null)
+        LrcParser? parser = null,
+        INativeLyricsCandidateSource? nativeLyrics = null,
+        NativeLyricsCandidateValidator? nativeValidator = null)
     {
         _playback = playback ?? new AppleMusicPlaybackSource();
         _providers = providers ?? new LyricsProviderAggregator();
         _store = store ?? new LyricsPreferenceStore();
         _matcher = matcher ?? new TrackMatcher();
         _parser = parser ?? new LrcParser();
+        _nativeLyrics = nativeLyrics ?? new NativeLyricsCandidateFileSource();
+        _nativeValidator = nativeValidator
+            ?? new NativeLyricsCandidateValidator(_matcher, _parser);
     }
 
     public event EventHandler<LyricsSelection>? SelectionChanged;
@@ -31,13 +41,7 @@ public sealed class LyricsCoordinator : IDisposable
     public LyricsSelection? CurrentSelection { get; private set; }
     public AppleMusicPlaybackSource Playback => _playback;
     public LrcParser Parser => _parser;
-    public TimeSpan DefaultPlaybackOffset => TimeSpan.FromSeconds(1);
-
-    public TimeSpan GetLyricsPosition()
-    {
-        var manualOffset = CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero;
-        return _playback.GetCurrentPosition() + DefaultPlaybackOffset + manualOffset;
-    }
+    public TimeSpan GetLyricsPosition() => _playback.GetCurrentPosition();
 
     public async Task InitializeAsync()
     {
@@ -69,6 +73,8 @@ public sealed class LyricsCoordinator : IDisposable
         _trackCancellation?.Dispose();
         _trackCancellation = new CancellationTokenSource();
         var cancellationToken = _trackCancellation.Token;
+        var generation = Interlocked.Increment(ref _trackGeneration);
+        var trackChangedAt = DateTimeOffset.UtcNow;
         var fingerprint = _matcher.CreateFingerprint(track);
 
         Publish(new LyricsSelection(
@@ -89,26 +95,20 @@ public sealed class LyricsCoordinator : IDisposable
             var automaticCandidatesTask = _store.GetAutomaticCandidatesAsync(
                 fingerprint,
                 cancellationToken);
-            var playbackOffsetTask = _store.GetPlaybackOffsetAsync(
+            var providerSignatureTask = _store.GetAutomaticMatchProviderSignatureAsync(
                 fingerprint,
                 cancellationToken);
             await Task.WhenAll(
                 manualChoiceTask,
                 automaticChoiceTask,
                 automaticCandidatesTask,
-                playbackOffsetTask);
+                providerSignatureTask);
 
             var manualChoice = await manualChoiceTask;
             var automaticChoice = await automaticChoiceTask;
             var automaticCandidates = await automaticCandidatesTask;
-            var playbackOffset = await playbackOffsetTask;
+            var cachedProviderSignature = await providerSignatureTask;
             var selected = await ResolveChoiceAsync(manualChoice, cancellationToken);
-            var isManualChoice = selected is not null && manualChoice is not null;
-            if (selected is null)
-            {
-                selected = await ResolveChoiceAsync(automaticChoice, cancellationToken);
-            }
-
             if (selected is not null)
             {
                 var rankedCached = _matcher.Rank(
@@ -123,10 +123,79 @@ public sealed class LyricsCoordinator : IDisposable
                     rankedCached,
                     scoredSelection,
                     _parser.Parse(scoredSelection),
-                    isManualChoice,
-                    null,
-                    playbackOffset));
+                    true,
+                    null));
                 return;
+            }
+
+            if (_nativeLyrics.IsAvailable)
+            {
+                Publish(new LyricsSelection(
+                    track,
+                    fingerprint,
+                    automaticCandidates,
+                    null,
+                    [],
+                    false,
+                    "正在验证 Apple Music 同步歌词…"));
+                var nativeSelection = await TryResolveNativeLyricsAsync(
+                    track,
+                    fingerprint,
+                    generation,
+                    trackChangedAt,
+                    cancellationToken);
+                if (nativeSelection is not null)
+                {
+                    Publish(new LyricsSelection(
+                        track,
+                        fingerprint,
+                        automaticCandidates,
+                        nativeSelection.Candidate,
+                        nativeSelection.Lines,
+                        false,
+                        null));
+                    return;
+                }
+            }
+
+            var providerSignatureMatches = string.Equals(
+                cachedProviderSignature,
+                _providers.ProviderSignature,
+                StringComparison.Ordinal);
+            if (providerSignatureMatches)
+            {
+                selected = await ResolveChoiceAsync(automaticChoice, cancellationToken);
+                if (selected is not null)
+                {
+                    var rankedCached = _matcher.Rank(
+                        track,
+                        automaticCandidates.Concat([selected])
+                            .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
+                            .Select(group => group.First()));
+                    var scoredSelection = _matcher.Score(track, selected);
+                    Publish(new LyricsSelection(
+                        track,
+                        fingerprint,
+                        rankedCached,
+                        scoredSelection,
+                        _parser.Parse(scoredSelection),
+                        false,
+                        null));
+                    return;
+                }
+
+                if (automaticChoice is null)
+                {
+                    Publish(new LyricsSelection(
+                        track,
+                        fingerprint,
+                        automaticCandidates,
+                        null,
+                        [],
+                        false,
+                        "没有找到匹配歌词"));
+                    return;
+                }
             }
 
             Publish(new LyricsSelection(
@@ -136,8 +205,7 @@ public sealed class LyricsCoordinator : IDisposable
                 null,
                 [],
                 false,
-                "正在并行查询 LRCLIB、QQ音乐、酷狗音乐、网易云音乐和 Musixmatch…",
-                playbackOffset));
+                "正在查询 Apple Music、LRCLIB、QQ音乐、酷狗音乐、网易云音乐和 Musixmatch…"));
 
             var searchResults = await _providers.SearchAsync(track, cancellationToken);
             var ranked = _matcher.Rank(track, searchResults);
@@ -146,6 +214,7 @@ public sealed class LyricsCoordinator : IDisposable
                 fingerprint,
                 ranked,
                 selected,
+                _providers.ProviderSignature,
                 cancellationToken);
             var lines = selected is null ? [] : _parser.Parse(selected);
             Publish(new LyricsSelection(
@@ -155,8 +224,7 @@ public sealed class LyricsCoordinator : IDisposable
                 selected,
                 lines,
                 false,
-                selected is null ? "没有找到匹配歌词" : null,
-                playbackOffset));
+                selected is null ? "没有找到匹配歌词" : null));
         }
         catch (OperationCanceledException)
         {
@@ -172,6 +240,82 @@ public sealed class LyricsCoordinator : IDisposable
                 [],
                 false,
                 $"歌词匹配失败：{exception.Message}"));
+        }
+    }
+
+    public async Task RefreshFromProvidersAsync()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var current = CurrentSelection;
+        if (current is null)
+        {
+            return;
+        }
+
+        _trackCancellation?.Cancel();
+        _trackCancellation?.Dispose();
+        _trackCancellation = new CancellationTokenSource();
+        var cancellationToken = _trackCancellation.Token;
+        var generation = Interlocked.Increment(ref _trackGeneration);
+        var track = current.Track;
+        var fingerprint = current.Fingerprint;
+
+        Publish(current with
+        {
+            StatusMessage = "正在重新查询全部歌词源…"
+        });
+
+        try
+        {
+            var manualChoice = await _store.GetChoiceAsync(
+                fingerprint,
+                cancellationToken);
+            var manualSelection = await ResolveChoiceAsync(
+                manualChoice,
+                cancellationToken);
+            var searchResults = await _providers.SearchAsync(track, cancellationToken);
+            var ranked = _matcher.Rank(track, searchResults);
+            var automaticSelection = ranked.FirstOrDefault();
+            await _store.SaveAutomaticMatchAsync(
+                fingerprint,
+                ranked,
+                automaticSelection,
+                _providers.ProviderSignature,
+                cancellationToken);
+            if (generation != Volatile.Read(ref _trackGeneration))
+            {
+                return;
+            }
+
+            var candidates = manualSelection is null
+                ? ranked
+                : _matcher.Rank(
+                    track,
+                    ranked.Concat([manualSelection])
+                        .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
+                        .Select(group => group.First()));
+            var selected = manualSelection is null
+                ? automaticSelection
+                : _matcher.Score(track, manualSelection);
+            Publish(new LyricsSelection(
+                track,
+                fingerprint,
+                candidates,
+                selected,
+                selected is null ? [] : _parser.Parse(selected),
+                manualSelection is not null,
+                selected is null ? "没有找到匹配歌词" : null));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            Publish(current with
+            {
+                StatusMessage = $"重新查询失败：{exception.Message}"
+            });
         }
     }
 
@@ -225,33 +369,69 @@ public sealed class LyricsCoordinator : IDisposable
                 cancellationToken);
     }
 
-    public async Task AdjustPlaybackOffsetAsync(TimeSpan delta)
+    private async Task<NativeLyricsValidationResult?> TryResolveNativeLyricsAsync(
+        TrackMetadata track,
+        string fingerprint,
+        long generation,
+        DateTimeOffset trackChangedAt,
+        CancellationToken cancellationToken)
     {
-        var current = CurrentSelection;
-        if (current is null)
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        NativeLyricsSnapshot? previous = null;
+
+        try
         {
-            return;
+            while (!timeout.IsCancellationRequested)
+            {
+                if (generation != Volatile.Read(ref _trackGeneration))
+                {
+                    return null;
+                }
+
+                var current = await _nativeLyrics.ReadAsync(
+                    track,
+                    generation,
+                    timeout.Token);
+                if (current is not null && previous is not null)
+                {
+                    var validation = _nativeValidator.ValidateStablePair(
+                        track,
+                        fingerprint,
+                        trackChangedAt,
+                        _playback.GetCurrentPosition(),
+                        previous,
+                        current,
+                        _lastNativeLyricsHash,
+                        _lastNativeLyricsFingerprint);
+                    if (validation.Accepted
+                        && validation.Candidate is not null
+                        && generation == Volatile.Read(ref _trackGeneration))
+                    {
+                        _lastNativeLyricsHash = validation.ContentHash;
+                        _lastNativeLyricsFingerprint = fingerprint;
+                        return validation;
+                    }
+                }
+
+                previous = current;
+                await Task.Delay(TimeSpan.FromMilliseconds(350), timeout.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
         }
 
-        var milliseconds = Math.Clamp(
-            current.PlaybackOffset.TotalMilliseconds + delta.TotalMilliseconds,
-            -5000,
-            5000);
-        var offset = TimeSpan.FromMilliseconds(milliseconds);
-        await _store.SavePlaybackOffsetAsync(current.Fingerprint, offset);
-        Publish(current with { PlaybackOffset = offset });
-    }
-
-    public async Task ResetPlaybackOffsetAsync()
-    {
-        var current = CurrentSelection;
-        if (current is null)
-        {
-            return;
-        }
-
-        await _store.DeletePlaybackOffsetAsync(current.Fingerprint);
-        Publish(current with { PlaybackOffset = TimeSpan.Zero });
+        return null;
     }
 
     private void Publish(LyricsSelection selection)
@@ -273,5 +453,6 @@ public sealed class LyricsCoordinator : IDisposable
         _playback.TrackChanged -= OnTrackChanged;
         _playback.Dispose();
         _providers.Dispose();
+        _nativeLyrics.Dispose();
     }
 }
