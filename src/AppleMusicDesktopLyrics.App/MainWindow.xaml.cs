@@ -39,6 +39,8 @@ public partial class MainWindow : Window
     private bool _disposed;
     private bool _exitRequested;
     private long _lastDiagnosticsSampleTimestamp;
+    private int _visualSyncPhase = -1;
+    private TimeSpan? _lastLyricsPosition;
 
     public MainWindow()
     {
@@ -86,6 +88,13 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         PositionAtBottomCenter();
+        if (PlaybackDiagnostics.Enabled)
+        {
+            VisualSyncMarker.Visibility = Visibility.Visible;
+            System.Windows.Media.CompositionTarget.Rendering += OnVisualTestRendering;
+            _ = Dispatcher.BeginInvoke(LogVisualBounds, DispatcherPriority.Loaded);
+        }
+
         LyricsViewport.ShowMessage("正在连接 Apple Music…");
         try
         {
@@ -103,6 +112,62 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnVisualTestRendering(object? sender, EventArgs e)
+    {
+        var timestamp = Stopwatch.GetTimestamp();
+        var phase = (int)(timestamp / Math.Max(1, Stopwatch.Frequency / 4) & 7);
+        if (phase == _visualSyncPhase)
+        {
+            return;
+        }
+
+        _visualSyncPhase = phase;
+        VisualSyncMarker.Background = phase switch
+        {
+            0 => System.Windows.Media.Brushes.Red,
+            1 => System.Windows.Media.Brushes.Lime,
+            2 => System.Windows.Media.Brushes.Blue,
+            3 => System.Windows.Media.Brushes.Cyan,
+            4 => System.Windows.Media.Brushes.Magenta,
+            5 => System.Windows.Media.Brushes.Yellow,
+            6 => System.Windows.Media.Brushes.White,
+            _ => System.Windows.Media.Brushes.Orange
+        };
+        PlaybackDiagnostics.Write("ui.visual-sync", new { phase });
+    }
+
+    private void LogVisualBounds()
+    {
+        if (!PlaybackDiagnostics.Enabled || !IsVisible)
+        {
+            return;
+        }
+
+        var viewportTopLeft = LyricsViewport.PointToScreen(new System.Windows.Point(0, 0));
+        var viewportBottomRight = LyricsViewport.PointToScreen(
+            new System.Windows.Point(LyricsViewport.ActualWidth, LyricsViewport.ActualHeight));
+        var markerTopLeft = VisualSyncMarker.PointToScreen(new System.Windows.Point(0, 0));
+        var markerBottomRight = VisualSyncMarker.PointToScreen(
+            new System.Windows.Point(VisualSyncMarker.ActualWidth, VisualSyncMarker.ActualHeight));
+        PlaybackDiagnostics.Write("ui.visual-bounds", new
+        {
+            viewport = new
+            {
+                left = viewportTopLeft.X,
+                top = viewportTopLeft.Y,
+                right = viewportBottomRight.X,
+                bottom = viewportBottomRight.Y
+            },
+            marker = new
+            {
+                left = markerTopLeft.X,
+                top = markerTopLeft.Y,
+                right = markerBottomRight.X,
+                bottom = markerBottomRight.Y
+            }
+        });
+    }
+
     private void OnSelectionChanged(object? sender, LyricsSelection selection)
     {
         Dispatcher.Invoke(() => ApplySelection(selection));
@@ -111,6 +176,7 @@ public partial class MainWindow : Window
     private void ApplySelection(LyricsSelection selection)
     {
         _displayedLyricIndex = int.MinValue;
+        _lastLyricsPosition = null;
         _displayEntries.Clear();
         Title = $"{selection.Track.Title} — {selection.Track.Artist}" +
             (selection.Selected is null
@@ -156,6 +222,8 @@ public partial class MainWindow : Window
         // 400 ms visual transition slightly early so its motion, rather than
         // its first frame, meets the timestamp.
         var lyricsPosition = _coordinator.GetLyricsPosition();
+        var previousLyricsPosition = _lastLyricsPosition;
+        _lastLyricsPosition = lyricsPosition;
         var position = lyricsPosition + LyricAnimationLead;
         var index = ResolveDisplayIndex(position);
         var now = Stopwatch.GetTimestamp();
@@ -181,6 +249,14 @@ public partial class MainWindow : Window
             return;
         }
 
+        var positionDelta = previousLyricsPosition is null
+            ? TimeSpan.Zero
+            : lyricsPosition - previousLyricsPosition.Value;
+        var isTimelineDiscontinuity = previousLyricsPosition is not null
+            && positionDelta.Duration() >= TimeSpan.FromSeconds(1.5);
+        var shouldAnimate = _displayedLyricIndex != int.MinValue
+            && !isTimelineDiscontinuity
+            && Math.Abs(index - _displayedLyricIndex) == 1;
         PlaybackDiagnostics.Write("ui.line-change", new
         {
             previousIndex = _displayedLyricIndex,
@@ -188,9 +264,11 @@ public partial class MainWindow : Window
             lyricsPositionMilliseconds = lyricsPosition.TotalMilliseconds,
             animationPositionMilliseconds = position.TotalMilliseconds,
             lineStartMilliseconds = _displayEntries[index].Start.TotalMilliseconds,
-            animate = _displayedLyricIndex != int.MinValue
+            positionDeltaMilliseconds = positionDelta.TotalMilliseconds,
+            isTimelineDiscontinuity,
+            animate = shouldAnimate
         });
-        LyricsViewport.ShowIndex(index, _displayedLyricIndex != int.MinValue);
+        LyricsViewport.ShowIndex(index, shouldAnimate);
         _displayedLyricIndex = index;
     }
 
@@ -632,6 +710,7 @@ public partial class MainWindow : Window
         }
 
         _disposed = true;
+        System.Windows.Media.CompositionTarget.Rendering -= OnVisualTestRendering;
         _appearance = (_appearance with { OverlayWidth = Width }).Normalize();
         _appearanceStore.Save(_appearance);
         _trayMenuWindow?.Close();

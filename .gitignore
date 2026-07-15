@@ -1,6 +1,8 @@
 bin/
 obj/
 artifacts/
+__pycache__/
+*.pyc
 .vs/
 *.user
 *.suo

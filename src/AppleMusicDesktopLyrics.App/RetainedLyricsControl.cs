@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using AppleMusicDesktopLyrics.Core.Services;
 using MediaBrush = System.Windows.Media.Brush;
 using MediaBrushes = System.Windows.Media.Brushes;
 using MediaFontFamily = System.Windows.Media.FontFamily;
@@ -32,6 +34,7 @@ public sealed class RetainedLyricsControl : Grid
         170);
     private readonly List<LineVisual> _lines = [];
     private TimeSpan? _lastRenderingTime;
+    private long _lastVisualDiagnosticsTimestamp;
     private int _activeIndex = -1;
     private double _futureLineScale = DefaultFutureLineScale;
     private double _currentOpacity = 1;
@@ -359,6 +362,42 @@ public sealed class RetainedLyricsControl : Grid
             visual.Scale.ScaleX = scale;
             visual.Scale.ScaleY = scale;
         }
+
+        WriteVisualDiagnostics();
+    }
+
+    private void WriteVisualDiagnostics()
+    {
+        if (!PlaybackDiagnostics.Enabled || _activeIndex < 0)
+        {
+            return;
+        }
+
+        var timestamp = Stopwatch.GetTimestamp();
+        if (_lastVisualDiagnosticsTimestamp != 0
+            && Stopwatch.GetElapsedTime(_lastVisualDiagnosticsTimestamp, timestamp)
+                < TimeSpan.FromMilliseconds(12))
+        {
+            return;
+        }
+
+        _lastVisualDiagnosticsTimestamp = timestamp;
+        var active = _lines[_activeIndex];
+        var previous = _activeIndex > 0 ? _lines[_activeIndex - 1] : null;
+        var next = _activeIndex + 1 < _lines.Count ? _lines[_activeIndex + 1] : null;
+        PlaybackDiagnostics.Write("ui.visual-frame", new
+        {
+            activeIndex = _activeIndex,
+            activeText = active.Highlight.Text,
+            scrollY = _scrollTransform.Y,
+            activeHighlightOpacity = active.Highlight.Opacity,
+            activeSecondaryOpacity = active.Secondary.Opacity,
+            activeScale = active.Scale.ScaleX,
+            previousHighlightOpacity = previous?.Highlight.Opacity ?? 0,
+            previousScale = previous?.Scale.ScaleX ?? 0,
+            nextSecondaryOpacity = next?.Secondary.Opacity ?? 0,
+            nextScale = next?.Scale.ScaleX ?? 0
+        });
     }
 
     private void StopAnimations()

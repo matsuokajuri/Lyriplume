@@ -155,5 +155,15 @@
                Visibility="Collapsed"
                DragDelta="RightResizeThumb_OnDragDelta"
                DragCompleted="ResizeThumb_OnDragCompleted" />
+
+        <Border x:Name="VisualSyncMarker"
+                Width="10"
+                Height="10"
+                Margin="2"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Background="#FFFF00FF"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
     </Grid>
 </Window>
