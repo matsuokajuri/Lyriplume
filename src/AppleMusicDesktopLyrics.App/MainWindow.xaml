@@ -138,36 +138,11 @@
                         Content="&#xE711;" />
             </StackPanel>
 
-            <Grid Grid.Row="1">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="34" />
-                </Grid.RowDefinitions>
-                <local:KaraokeTextControl x:Name="CurrentLyricText"
-                                           Margin="8,0"
-                                           FontSize="32"
-                                           BaseBrush="{StaticResource LyricBaseBrush}"
-                                           HighlightBrush="{StaticResource LyricHighlightBrush}"
-                                           StrokeBrush="{StaticResource LyricStrokeBrush}"
-                                           StrokeThickness="1.35">
-                    <local:KaraokeTextControl.RenderTransform>
-                        <TranslateTransform x:Name="CurrentLyricTransform" />
-                    </local:KaraokeTextControl.RenderTransform>
-                </local:KaraokeTextControl>
-                <local:KaraokeTextControl x:Name="NextLyricText"
-                                           Grid.Row="1"
-                                           Margin="24,0"
-                                           FontSize="18"
-                                           Opacity="0.78"
-                                           BaseBrush="{StaticResource LyricBaseBrush}"
-                                           HighlightBrush="{StaticResource LyricHighlightBrush}"
-                                           StrokeBrush="{StaticResource LyricStrokeBrush}"
-                                           StrokeThickness="0.9">
-                    <local:KaraokeTextControl.RenderTransform>
-                        <TranslateTransform x:Name="NextLyricTransform" />
-                    </local:KaraokeTextControl.RenderTransform>
-                </local:KaraokeTextControl>
-            </Grid>
+            <local:RetainedLyricsControl x:Name="LyricsViewport"
+                                         Grid.Row="1"
+                                         HighlightBrush="{StaticResource LyricHighlightBrush}"
+                                         SecondaryBrush="{StaticResource LyricBaseBrush}"
+                                         StrokeBrush="{StaticResource LyricStrokeBrush}" />
         </Grid>
     </Grid>
 </Window>

@@ -17,13 +17,14 @@ public sealed partial class LrcParser
             return [];
         }
 
-        return candidate.PlainLyrics
+        var plainLines = candidate.PlainLyrics
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select((text, index) => new LyricLine(
                 TimeSpan.FromSeconds(index * 5),
                 text.Trim()))
             .Where(line => line.Text.Length != 0)
             .ToArray();
+        return AssignEstimatedEndTimes(plainLines);
     }
 
     public IReadOnlyList<LyricLine> ParseSynced(string lrc)
@@ -64,11 +65,47 @@ public sealed partial class LrcParser
             }
         }
 
-        return lines
+        var orderedLines = lines
             .OrderBy(line => line.Start)
             .ThenBy(line => line.Text, StringComparer.Ordinal)
             .ToArray();
+        return AssignEstimatedEndTimes(orderedLines);
     }
+
+    private static IReadOnlyList<LyricLine> AssignEstimatedEndTimes(
+        IReadOnlyList<LyricLine> lines)
+    {
+        var result = new LyricLine[lines.Count];
+        for (var index = 0; index < lines.Count; index++)
+        {
+            var line = lines[index];
+            var estimatedEnd = line.Start + EstimateLineDuration(line.Text);
+            var nextStart = lines
+                .Skip(index + 1)
+                .FirstOrDefault(candidate => candidate.Start > line.Start)?.Start;
+            if (nextStart is not null && estimatedEnd > nextStart.Value)
+            {
+                estimatedEnd = nextStart.Value;
+            }
+
+            result[index] = line with { End = estimatedEnd };
+        }
+
+        return result;
+    }
+
+    private static TimeSpan EstimateLineDuration(string text)
+    {
+        var cjkCharacters = text.Count(IsCjkCharacter);
+        var latinWords = LatinWordRegex().Matches(text).Count;
+        var seconds = 1.4 + cjkCharacters * 0.28 + latinWords * 0.55;
+        return TimeSpan.FromSeconds(Math.Clamp(seconds, 1.8, 8));
+    }
+
+    private static bool IsCjkCharacter(char character) =>
+        character is >= '\u2E80' and <= '\u9FFF'
+        or >= '\u3040' and <= '\u30FF'
+        or >= '\uAC00' and <= '\uD7AF';
 
     public int FindCurrentLine(IReadOnlyList<LyricLine> lines, TimeSpan position)
     {
@@ -103,4 +140,7 @@ public sealed partial class LrcParser
 
     [GeneratedRegex(@"(?im)^\[offset:(?<milliseconds>[+-]?\d+)\]\s*$")]
     private static partial Regex OffsetRegex();
+
+    [GeneratedRegex(@"[A-Za-z0-9]+")]
+    private static partial Regex LatinWordRegex();
 }

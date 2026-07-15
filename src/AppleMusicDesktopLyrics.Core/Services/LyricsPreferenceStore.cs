@@ -38,6 +38,17 @@ public sealed class LyricsPreferenceStore
                 provider_id TEXT NOT NULL,
                 selected_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS track_matches (
+                fingerprint TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                rank INTEGER NOT NULL,
+                is_selected INTEGER NOT NULL,
+                matched_at TEXT NOT NULL,
+                PRIMARY KEY (fingerprint, provider, provider_id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_track_matches_fingerprint_rank
+                ON track_matches (fingerprint, rank);
             CREATE TABLE IF NOT EXISTS lyrics_cache (
                 provider TEXT NOT NULL,
                 provider_id TEXT NOT NULL,
@@ -60,6 +71,73 @@ public sealed class LyricsPreferenceStore
             );
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<LyricsChoice?> GetAutomaticChoiceAsync(
+        string fingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT provider, CAST(provider_id AS TEXT), matched_at
+            FROM track_matches
+            WHERE fingerprint = $fingerprint AND is_selected = 1
+            ORDER BY rank
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new LyricsChoice(
+            fingerprint,
+            reader.GetString(0),
+            Convert.ToString(reader.GetValue(1), CultureInfo.InvariantCulture) ?? string.Empty,
+            DateTimeOffset.Parse(reader.GetString(2)));
+    }
+
+    public async Task<IReadOnlyList<LyricsCandidate>> GetAutomaticCandidatesAsync(
+        string fingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        var candidates = new List<LyricsCandidate>();
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT matches.provider, CAST(matches.provider_id AS TEXT),
+                   cache.track_name, cache.artist_name, cache.album_name,
+                   cache.duration_seconds, cache.instrumental,
+                   cache.plain_lyrics, cache.synced_lyrics
+            FROM track_matches AS matches
+            INNER JOIN lyrics_cache AS cache
+                ON cache.provider = matches.provider
+               AND cache.provider_id = matches.provider_id
+            WHERE matches.fingerprint = $fingerprint
+            ORDER BY matches.rank;
+            """;
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            candidates.Add(new LyricsCandidate(
+                reader.GetString(0),
+                Convert.ToString(reader.GetValue(1), CultureInfo.InvariantCulture) ?? string.Empty,
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetString(4),
+                reader.GetDouble(5),
+                reader.GetInt64(6) != 0,
+                reader.IsDBNull(7) ? null : reader.GetString(7),
+                reader.IsDBNull(8) ? null : reader.GetString(8)));
+        }
+
+        return candidates;
     }
 
     public async Task<LyricsChoice?> GetChoiceAsync(
@@ -216,6 +294,62 @@ public sealed class LyricsPreferenceStore
         {
             await SaveCandidateAsync(candidate, cancellationToken);
         }
+    }
+
+    public async Task SaveAutomaticMatchAsync(
+        string fingerprint,
+        IReadOnlyList<LyricsCandidate> candidates,
+        LyricsCandidate? selected,
+        CancellationToken cancellationToken = default)
+    {
+        var storedCandidates = candidates
+            .Concat(selected is null ? [] : [selected])
+            .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
+            .Select(group => group.First())
+            .ToArray();
+        await SaveCandidatesAsync(storedCandidates, cancellationToken);
+
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var transaction =
+            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using (var deleteCommand = connection.CreateCommand())
+        {
+            deleteCommand.Transaction = transaction;
+            deleteCommand.CommandText =
+                "DELETE FROM track_matches WHERE fingerprint = $fingerprint;";
+            deleteCommand.Parameters.AddWithValue("$fingerprint", fingerprint);
+            await deleteCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var matchedAt = DateTimeOffset.UtcNow.ToString("O");
+        for (var rank = 0; rank < storedCandidates.Length; rank++)
+        {
+            var candidate = storedCandidates[rank];
+            await using var insertCommand = connection.CreateCommand();
+            insertCommand.Transaction = transaction;
+            insertCommand.CommandText =
+                """
+                INSERT INTO track_matches (
+                    fingerprint, provider, provider_id, rank, is_selected, matched_at)
+                VALUES (
+                    $fingerprint, $provider, $providerId, $rank, $isSelected, $matchedAt);
+                """;
+            insertCommand.Parameters.AddWithValue("$fingerprint", fingerprint);
+            insertCommand.Parameters.AddWithValue("$provider", candidate.Provider);
+            insertCommand.Parameters.AddWithValue("$providerId", candidate.ProviderId);
+            insertCommand.Parameters.AddWithValue("$rank", rank);
+            insertCommand.Parameters.AddWithValue(
+                "$isSelected",
+                selected is not null
+                && string.Equals(candidate.Provider, selected.Provider, StringComparison.Ordinal)
+                && string.Equals(candidate.ProviderId, selected.ProviderId, StringComparison.Ordinal)
+                    ? 1
+                    : 0);
+            insertCommand.Parameters.AddWithValue("$matchedAt", matchedAt);
+            await insertCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<TimeSpan> GetPlaybackOffsetAsync(

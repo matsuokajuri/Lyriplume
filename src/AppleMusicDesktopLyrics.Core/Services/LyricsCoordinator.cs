@@ -78,43 +78,75 @@ public sealed class LyricsCoordinator : IDisposable
             null,
             [],
             false,
-            "正在并行查询 LRCLIB、QQ音乐、酷狗音乐、网易云音乐和 Musixmatch…"));
+            "正在读取已保存的歌词匹配…"));
 
         try
         {
-            var rememberedChoice = await _store.GetChoiceAsync(
+            var manualChoiceTask = _store.GetChoiceAsync(fingerprint, cancellationToken);
+            var automaticChoiceTask = _store.GetAutomaticChoiceAsync(
                 fingerprint,
                 cancellationToken);
-            var playbackOffset = await _store.GetPlaybackOffsetAsync(
+            var automaticCandidatesTask = _store.GetAutomaticCandidatesAsync(
                 fingerprint,
                 cancellationToken);
-            LyricsCandidate? rememberedCandidate = null;
-            if (rememberedChoice is not null)
+            var playbackOffsetTask = _store.GetPlaybackOffsetAsync(
+                fingerprint,
+                cancellationToken);
+            await Task.WhenAll(
+                manualChoiceTask,
+                automaticChoiceTask,
+                automaticCandidatesTask,
+                playbackOffsetTask);
+
+            var manualChoice = await manualChoiceTask;
+            var automaticChoice = await automaticChoiceTask;
+            var automaticCandidates = await automaticCandidatesTask;
+            var playbackOffset = await playbackOffsetTask;
+            var selected = await ResolveChoiceAsync(manualChoice, cancellationToken);
+            var isManualChoice = selected is not null && manualChoice is not null;
+            if (selected is null)
             {
-                rememberedCandidate = await _store.GetCachedCandidateAsync(
-                    rememberedChoice.Provider,
-                    rememberedChoice.ProviderId,
-                    cancellationToken);
-                if (rememberedCandidate is null)
-                {
-                    rememberedCandidate = await _providers.GetByIdAsync(
-                        rememberedChoice.Provider,
-                        rememberedChoice.ProviderId,
-                        cancellationToken);
-                }
+                selected = await ResolveChoiceAsync(automaticChoice, cancellationToken);
             }
 
-            var searchResults = await _providers.SearchAsync(track, cancellationToken);
-            var allCandidates = searchResults
-                .Concat(rememberedCandidate is null ? [] : [rememberedCandidate])
-                .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
-                .Select(group => group.First());
-            var ranked = _matcher.Rank(track, allCandidates);
-            await _store.SaveCandidatesAsync(ranked, cancellationToken);
+            if (selected is not null)
+            {
+                var rankedCached = _matcher.Rank(
+                    track,
+                    automaticCandidates.Concat([selected])
+                        .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
+                        .Select(group => group.First()));
+                var scoredSelection = _matcher.Score(track, selected);
+                Publish(new LyricsSelection(
+                    track,
+                    fingerprint,
+                    rankedCached,
+                    scoredSelection,
+                    _parser.Parse(scoredSelection),
+                    isManualChoice,
+                    null,
+                    playbackOffset));
+                return;
+            }
 
-            var selected = rememberedCandidate is not null
-                ? _matcher.Score(track, rememberedCandidate)
-                : ranked.FirstOrDefault();
+            Publish(new LyricsSelection(
+                track,
+                fingerprint,
+                [],
+                null,
+                [],
+                false,
+                "正在并行查询 LRCLIB、QQ音乐、酷狗音乐、网易云音乐和 Musixmatch…",
+                playbackOffset));
+
+            var searchResults = await _providers.SearchAsync(track, cancellationToken);
+            var ranked = _matcher.Rank(track, searchResults);
+            selected = ranked.FirstOrDefault();
+            await _store.SaveAutomaticMatchAsync(
+                fingerprint,
+                ranked,
+                selected,
+                cancellationToken);
             var lines = selected is null ? [] : _parser.Parse(selected);
             Publish(new LyricsSelection(
                 track,
@@ -122,7 +154,7 @@ public sealed class LyricsCoordinator : IDisposable
                 ranked,
                 selected,
                 lines,
-                rememberedCandidate is not null,
+                false,
                 selected is null ? "没有找到匹配歌词" : null,
                 playbackOffset));
         }
@@ -171,14 +203,26 @@ public sealed class LyricsCoordinator : IDisposable
         }
 
         await _store.DeleteChoiceAsync(current.Fingerprint);
-        var selected = current.Candidates.FirstOrDefault();
-        Publish(current with
+        await LoadTrackAsync(current.Track);
+    }
+
+    private async Task<LyricsCandidate?> ResolveChoiceAsync(
+        LyricsChoice? choice,
+        CancellationToken cancellationToken)
+    {
+        if (choice is null)
         {
-            Selected = selected,
-            Lines = selected is null ? [] : _parser.Parse(selected),
-            IsRememberedChoice = false,
-            StatusMessage = selected is null ? "没有找到匹配歌词" : null
-        });
+            return null;
+        }
+
+        return await _store.GetCachedCandidateAsync(
+                choice.Provider,
+                choice.ProviderId,
+                cancellationToken)
+            ?? await _providers.GetByIdAsync(
+                choice.Provider,
+                choice.ProviderId,
+                cancellationToken);
     }
 
     public async Task AdjustPlaybackOffsetAsync(TimeSpan delta)

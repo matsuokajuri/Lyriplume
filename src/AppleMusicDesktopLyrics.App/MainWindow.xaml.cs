@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
@@ -16,15 +15,15 @@ public partial class MainWindow : Window
     private const int GwlExStyle = -20;
     private const long WsExTransparent = 0x20;
     private const long WsExLayered = 0x80000;
+    private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
 
     private readonly LyricsCoordinator _coordinator = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly Forms.ToolStripMenuItem _clickThroughItem;
+    private readonly List<LyricsDisplayEntry> _displayEntries = [];
     private CandidateWindow? _candidateWindow;
     private int _displayedLyricIndex = int.MinValue;
-    private int _transitionVersion;
-    private bool _isLineTransitioning;
     private bool _disposed;
     private bool _exitRequested;
 
@@ -34,7 +33,7 @@ public partial class MainWindow : Window
 
         _lyricTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(100)
+            Interval = TimeSpan.FromMilliseconds(50)
         };
         _lyricTimer.Tick += (_, _) => UpdateCurrentLine();
 
@@ -78,20 +77,20 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         PositionAtBottomCenter();
-        CurrentLyricText.Text = "正在连接 Apple Music…";
+        LyricsViewport.ShowMessage("正在连接 Apple Music…");
         try
         {
             await _coordinator.InitializeAsync();
             if (_coordinator.CurrentSelection is null)
             {
-                CurrentLyricText.Text = "请先在 Apple Music 中播放一首歌";
+                LyricsViewport.ShowMessage("请先在 Apple Music 中播放一首歌");
             }
 
             _lyricTimer.Start();
         }
         catch (Exception exception)
         {
-            CurrentLyricText.Text = $"连接失败：{exception.Message}";
+            LyricsViewport.ShowMessage($"连接失败：{exception.Message}");
         }
     }
 
@@ -102,8 +101,8 @@ public partial class MainWindow : Window
 
     private void ApplySelection(LyricsSelection selection)
     {
-        CancelLineTransition();
         _displayedLyricIndex = int.MinValue;
+        _displayEntries.Clear();
         Title = $"{selection.Track.Title} — {selection.Track.Artist}" +
             (selection.Selected is null
                 ? string.Empty
@@ -116,13 +115,12 @@ public partial class MainWindow : Window
             $"歌词提前 0.5 秒（当前 {effectiveOffset.TotalSeconds:+0.0;-0.0;0.0}s）";
         if (!string.IsNullOrWhiteSpace(selection.StatusMessage))
         {
-            CurrentLyricText.Text = selection.StatusMessage;
-            CurrentLyricText.Progress = 1;
-            NextLyricText.Text = string.Empty;
-            NextLyricText.Progress = 0;
+            LyricsViewport.ShowMessage(selection.StatusMessage);
         }
         else
         {
+            BuildDisplayEntries(selection);
+            LyricsViewport.SetLines(_displayEntries.Select(entry => entry.Text));
             UpdateCurrentLine();
         }
 
@@ -135,126 +133,73 @@ public partial class MainWindow : Window
             ? "\uE769"
             : "\uE768";
         var selection = _coordinator.CurrentSelection;
-        if (selection is null || selection.Lines.Count == 0)
+        if (selection is null || selection.Lines.Count == 0 || _displayEntries.Count == 0)
         {
             return;
         }
 
         var position = _coordinator.GetLyricsPosition();
-        var index = _coordinator.Parser.FindCurrentLine(selection.Lines, position);
-        if (_isLineTransitioning)
+        var index = ResolveDisplayIndex(position);
+        if (index == _displayedLyricIndex)
         {
             return;
         }
 
-        if (_displayedLyricIndex != int.MinValue && index != _displayedLyricIndex)
-        {
-            AnimateLineTransition(selection, index);
-            return;
-        }
-
-        ApplyLine(selection, position, index);
-    }
-
-    private void ApplyLine(LyricsSelection selection, TimeSpan position, int index)
-    {
+        LyricsViewport.ShowIndex(index, _displayedLyricIndex != int.MinValue);
         _displayedLyricIndex = index;
-        if (index < 0)
+    }
+
+    private void BuildDisplayEntries(LyricsSelection selection)
+    {
+        if (selection.Lines.Count == 0)
         {
-            CurrentLyricText.Text = "♪";
-            CurrentLyricText.Progress = 0;
-            NextLyricText.Text = selection.Lines[0].Text;
-            NextLyricText.Progress = 0;
             return;
         }
 
-        CurrentLyricText.Text = selection.Lines[index].Text;
-        var lineStart = selection.Lines[index].Start;
-        var lineEnd = index + 1 < selection.Lines.Count
-            ? selection.Lines[index + 1].Start
-            : selection.Track.Duration;
-        var lineDuration = lineEnd - lineStart;
-        CurrentLyricText.Progress = lineDuration > TimeSpan.Zero
-            ? Math.Clamp((position - lineStart).TotalMilliseconds
-                / lineDuration.TotalMilliseconds, 0, 1)
-            : 1;
-        NextLyricText.Text = index + 1 < selection.Lines.Count
-            ? selection.Lines[index + 1].Text
-            : string.Empty;
-        NextLyricText.Progress = 0;
-    }
-
-    private void AnimateLineTransition(LyricsSelection selection, int targetIndex)
-    {
-        _isLineTransitioning = true;
-        _displayedLyricIndex = targetIndex;
-        var version = ++_transitionVersion;
-        var duration = new Duration(TimeSpan.FromMilliseconds(280));
-        var easing = new QuadraticEase { EasingMode = EasingMode.EaseOut };
-
-        CurrentLyricTransform.BeginAnimation(
-            System.Windows.Media.TranslateTransform.YProperty,
-            new DoubleAnimation(0, -30, duration) { EasingFunction = easing });
-        CurrentLyricText.BeginAnimation(
-            OpacityProperty,
-            new DoubleAnimation(1, 0, duration) { EasingFunction = easing });
-
-        NextLyricTransform.BeginAnimation(
-            System.Windows.Media.TranslateTransform.YProperty,
-            new DoubleAnimation(0, -46, duration) { EasingFunction = easing });
-        NextLyricText.BeginAnimation(
-            OpacityProperty,
-            new DoubleAnimation(0.78, 1, duration) { EasingFunction = easing });
-        var growAnimation = new DoubleAnimation(18, 32, duration)
+        var firstStart = selection.Lines[0].Start;
+        if (firstStart > TimeSpan.Zero)
         {
-            EasingFunction = easing
-        };
-        growAnimation.Completed += (_, _) =>
+            _displayEntries.Add(new LyricsDisplayEntry(
+                TimeSpan.Zero,
+                firstStart > InterludeThreshold ? "•••" : "♪"));
+        }
+
+        for (var index = 0; index < selection.Lines.Count; index++)
         {
-            if (version != _transitionVersion)
-            {
-                return;
-            }
+            var line = selection.Lines[index];
+            _displayEntries.Add(new LyricsDisplayEntry(line.Start, line.Text));
 
-            ClearLineAnimations();
-            _isLineTransitioning = false;
-            var current = _coordinator.CurrentSelection;
-            if (current is null || !string.Equals(
-                    current.Fingerprint,
-                    selection.Fingerprint,
-                    StringComparison.Ordinal))
+            var nextStart = index + 1 < selection.Lines.Count
+                ? selection.Lines[index + 1].Start
+                : selection.Track.Duration;
+            var lineEnd = line.End ?? nextStart;
+            if (nextStart > lineEnd && nextStart - lineEnd > InterludeThreshold)
             {
-                return;
+                _displayEntries.Add(new LyricsDisplayEntry(lineEnd, "•••"));
             }
-
-            ApplyLine(current, _coordinator.GetLyricsPosition(), targetIndex);
-        };
-        NextLyricText.BeginAnimation(KaraokeTextControl.FontSizeProperty, growAnimation);
+        }
     }
 
-    private void CancelLineTransition()
+    private int ResolveDisplayIndex(TimeSpan position)
     {
-        _transitionVersion++;
-        _isLineTransitioning = false;
-        ClearLineAnimations();
-    }
+        var low = 0;
+        var high = _displayEntries.Count - 1;
+        var answer = 0;
+        while (low <= high)
+        {
+            var middle = low + (high - low) / 2;
+            if (_displayEntries[middle].Start <= position)
+            {
+                answer = middle;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
 
-    private void ClearLineAnimations()
-    {
-        CurrentLyricTransform.BeginAnimation(
-            System.Windows.Media.TranslateTransform.YProperty,
-            null);
-        NextLyricTransform.BeginAnimation(
-            System.Windows.Media.TranslateTransform.YProperty,
-            null);
-        CurrentLyricText.BeginAnimation(OpacityProperty, null);
-        NextLyricText.BeginAnimation(OpacityProperty, null);
-        NextLyricText.BeginAnimation(KaraokeTextControl.FontSizeProperty, null);
-        CurrentLyricTransform.Y = 0;
-        NextLyricTransform.Y = 0;
-        CurrentLyricText.Opacity = 1;
-        NextLyricText.Opacity = 0.78;
-        NextLyricText.FontSize = 18;
+        return answer;
     }
 
     private void ChooseButton_OnClick(object sender, RoutedEventArgs e) => OpenCandidateWindow();
@@ -282,9 +227,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            CurrentLyricText.Text = $"播放控制失败：{exception.Message}";
-            CurrentLyricText.Progress = 1;
-            NextLyricText.Text = string.Empty;
+            LyricsViewport.ShowMessage($"播放控制失败：{exception.Message}");
         }
     }
 
@@ -296,7 +239,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            Dispatcher.Invoke(() => CurrentLyricText.Text = $"调整失败：{exception.Message}");
+            Dispatcher.Invoke(() =>
+                LyricsViewport.ShowMessage($"调整失败：{exception.Message}"));
         }
     }
 
@@ -308,7 +252,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            Dispatcher.Invoke(() => CurrentLyricText.Text = $"重置失败：{exception.Message}");
+            Dispatcher.Invoke(() =>
+                LyricsViewport.ShowMessage($"重置失败：{exception.Message}"));
         }
     }
 
@@ -345,7 +290,8 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            Dispatcher.Invoke(() => CurrentLyricText.Text = $"恢复失败：{exception.Message}");
+            Dispatcher.Invoke(() =>
+                LyricsViewport.ShowMessage($"恢复失败：{exception.Message}"));
         }
     }
 
@@ -464,4 +410,6 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr newLong);
+
+    private sealed record LyricsDisplayEntry(TimeSpan Start, string Text);
 }

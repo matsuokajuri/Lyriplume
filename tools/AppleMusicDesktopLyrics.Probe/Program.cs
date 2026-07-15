@@ -29,6 +29,12 @@ if (args.Contains("--verify-preference-store", StringComparer.OrdinalIgnoreCase)
         var store = new LyricsPreferenceStore(temporaryDatabase);
         await store.InitializeAsync();
         var fingerprint = new TrackMatcher().CreateFingerprint(selection.Track);
+        await store.SaveAutomaticMatchAsync(
+            fingerprint,
+            selection.Candidates,
+            candidate);
+        var restoredAutomaticChoice = await store.GetAutomaticChoiceAsync(fingerprint);
+        var restoredAutomaticCandidates = await store.GetAutomaticCandidatesAsync(fingerprint);
         await store.SaveChoiceAsync(fingerprint, candidate);
         var restoredChoice = await store.GetChoiceAsync(fingerprint);
         var restoredCandidate = await store.GetCachedCandidateAsync(
@@ -37,7 +43,11 @@ if (args.Contains("--verify-preference-store", StringComparer.OrdinalIgnoreCase)
         var testOffset = TimeSpan.FromMilliseconds(1500);
         await store.SavePlaybackOffsetAsync(fingerprint, testOffset);
         var restoredOffset = await store.GetPlaybackOffsetAsync(fingerprint);
-        if (restoredChoice?.ProviderId != candidate.ProviderId
+        if (restoredAutomaticChoice?.ProviderId != candidate.ProviderId
+            || restoredAutomaticCandidates.Count != selection.Candidates.Count
+            || restoredAutomaticCandidates.FirstOrDefault()?.ProviderId
+                != selection.Candidates.FirstOrDefault()?.ProviderId
+            || restoredChoice?.ProviderId != candidate.ProviderId
             || restoredCandidate?.ProviderId != candidate.ProviderId
             || restoredOffset != testOffset)
         {

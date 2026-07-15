@@ -24,12 +24,6 @@ public sealed class KaraokeTextControl : FrameworkElement
             FrameworkPropertyMetadataOptions.AffectsMeasure
             | FrameworkPropertyMetadataOptions.AffectsRender));
 
-    public static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
-        nameof(Progress),
-        typeof(double),
-        typeof(KaraokeTextControl),
-        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
-
     public static readonly DependencyProperty FontSizeProperty = DependencyProperty.Register(
         nameof(FontSize),
         typeof(double),
@@ -65,14 +59,6 @@ public sealed class KaraokeTextControl : FrameworkElement
             Brushes.White,
             FrameworkPropertyMetadataOptions.AffectsRender));
 
-    public static readonly DependencyProperty HighlightBrushProperty = DependencyProperty.Register(
-        nameof(HighlightBrush),
-        typeof(Brush),
-        typeof(KaraokeTextControl),
-        new FrameworkPropertyMetadata(
-            Brushes.HotPink,
-            FrameworkPropertyMetadataOptions.AffectsRender));
-
     public static readonly DependencyProperty StrokeBrushProperty = DependencyProperty.Register(
         nameof(StrokeBrush),
         typeof(Brush),
@@ -91,12 +77,6 @@ public sealed class KaraokeTextControl : FrameworkElement
     {
         get => (string)GetValue(TextProperty);
         set => SetValue(TextProperty, value);
-    }
-
-    public double Progress
-    {
-        get => (double)GetValue(ProgressProperty);
-        set => SetValue(ProgressProperty, value);
     }
 
     public double FontSize
@@ -121,12 +101,6 @@ public sealed class KaraokeTextControl : FrameworkElement
     {
         get => (Brush)GetValue(BaseBrushProperty);
         set => SetValue(BaseBrushProperty, value);
-    }
-
-    public Brush HighlightBrush
-    {
-        get => (Brush)GetValue(HighlightBrushProperty);
-        set => SetValue(HighlightBrushProperty, value);
     }
 
     public Brush StrokeBrush
@@ -186,15 +160,5 @@ public sealed class KaraokeTextControl : FrameworkElement
             new Pen(StrokeBrush, StrokeThickness),
             geometry);
 
-        var progress = Math.Clamp(Progress, 0, 1);
-        if (progress <= 0)
-        {
-            return;
-        }
-
-        drawingContext.PushClip(new RectangleGeometry(
-            new Rect(0, 0, ActualWidth * progress, ActualHeight)));
-        drawingContext.DrawGeometry(HighlightBrush, null, geometry);
-        drawingContext.Pop();
     }
 }
