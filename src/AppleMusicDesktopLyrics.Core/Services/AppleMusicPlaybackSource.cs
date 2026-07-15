@@ -280,41 +280,41 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             var hasFreshTimeline = !_hasPositionAnchor
                 || !hasValidTimelineTimestamp
                 || timelineUpdatedTime > _lastTimelineUpdatedTime;
-            if (_hasPositionAnchor && !hasFreshTimeline)
+            var playbackStateChanged = _hasPositionAnchor
+                && _positionAnchorPlaying != isPlaying;
+            if (_hasPositionAnchor && !hasFreshTimeline && !playbackStateChanged)
             {
-                var playbackStateChanged = _positionAnchorPlaying != isPlaying;
-                if (!playbackStateChanged)
+                // Reading the session does not make Apple Music publish a
+                // newer timeline. Never let an old snapshot roll the local
+                // monotonic clock backwards.
+                PlaybackDiagnostics.Write("playback.anchor", new
                 {
-                    // Reading the session does not make Apple Music publish a
-                    // newer timeline. Never let an old snapshot roll the local
-                    // monotonic clock backwards.
-                    PlaybackDiagnostics.Write("playback.anchor", new
-                    {
-                        force,
-                        decision = "ignore-stale",
-                        isPlaying,
-                        rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
-                        rawPositionRepeated,
-                        rawPositionDeltaMilliseconds,
-                        projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
-                        localPositionMilliseconds = GetAnchoredPosition(now).TotalMilliseconds,
-                        timelineUpdatedTime
-                    });
-                    return;
-                }
-
-                // A pause/resume event can arrive just before the corresponding
-                // timeline event. Preserve the locally predicted position while
-                // adopting only the new playing state.
-                reportedPosition = GetAnchoredPosition(now);
+                    force,
+                    decision = "ignore-stale",
+                    isPlaying,
+                    rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
+                    rawPositionRepeated,
+                    rawPositionDeltaMilliseconds,
+                    projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
+                    localPositionMilliseconds = GetAnchoredPosition(now).TotalMilliseconds,
+                    timelineUpdatedTime
+                });
+                return;
             }
 
-            var decision = _hasPositionAnchor && !hasFreshTimeline
+            var decision = playbackStateChanged
                 ? "state-change-preserve"
                 : "accept";
             double? predictedPositionMilliseconds = null;
             double? correctionMilliseconds = null;
-            if (!force && _hasPositionAnchor && _positionAnchorPlaying && isPlaying)
+            if (playbackStateChanged)
+            {
+                // Playback-status and timeline events may arrive in either order.
+                // Changing only the playing state must never discard the
+                // fractional position kept by the local monotonic clock.
+                reportedPosition = GetAnchoredPosition(now);
+            }
+            else if (!force && _hasPositionAnchor && _positionAnchorPlaying && isPlaying)
             {
                 var predictedPosition = GetAnchoredPosition(now);
                 var correction = reportedPosition - predictedPosition;
@@ -331,6 +331,16 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                         ? "ignore-repeated-position"
                         : "ignore-coarse";
                 }
+            }
+            else if (_hasPositionAnchor && !isPlaying && rawPositionRepeated)
+            {
+                // Apple Music quantizes Position to whole seconds. After pausing,
+                // it can publish a fresh timestamp with the same integer Position.
+                // Preserve the fractional paused position instead of rolling it
+                // backwards by up to one second. A changed raw Position is still
+                // accepted so seeking while paused keeps working.
+                reportedPosition = GetAnchoredPosition(now);
+                decision = "ignore-repeated-paused-position";
             }
 
             _positionAnchor = reportedPosition < TimeSpan.Zero
