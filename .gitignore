@@ -1,0 +1,17 @@
+bin/
+obj/
+artifacts/
+.vs/
+*.user
+*.suo
+TestResults/
+*.db
+*.db-shm
+*.db-wal
+
+# Local agent metadata.
+.agents/
+.codex/
+
+# Preserved locally from the abandoned process-memory experiment.
+tools/memory_probe.py

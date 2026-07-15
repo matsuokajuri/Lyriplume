@@ -1,0 +1,200 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using AppleMusicDesktopLyrics.Core.Models;
+
+namespace AppleMusicDesktopLyrics.Core.Services;
+
+public sealed partial class TrackMatcher
+{
+    private static readonly string[] VersionKeywords =
+    [
+        "live", "remaster", "remastered", "acoustic", "instrumental",
+        "karaoke", "demo", "radio edit", "extended", "sped up", "slowed",
+        "现场", "重制", "伴奏", "纯音乐", "翻唱", "加速", "慢速"
+    ];
+
+    public string CreateFingerprint(TrackMetadata track)
+    {
+        var title = NormalizeTitle(track.Title);
+        var artist = NormalizeArtist(track.Artist);
+        var versions = string.Join(",", ExtractVersionTags(track.Title));
+        var durationBucket = Math.Round(track.Duration.TotalSeconds / 2d) * 2d;
+        var input = $"{title}\0{artist}\0{versions}\0{durationBucket:0}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+    }
+
+    public LyricsCandidate Score(TrackMetadata track, LyricsCandidate candidate)
+    {
+        var titleSimilarity = Similarity(
+            NormalizeTitle(track.Title),
+            NormalizeTitle(candidate.TrackName));
+        var artistSimilarity = Similarity(
+            NormalizeArtist(track.Artist),
+            NormalizeArtist(candidate.ArtistName));
+        var albumSimilarity = Similarity(
+            NormalizeText(track.Album),
+            NormalizeText(candidate.AlbumName));
+
+        var durationDifference = Math.Abs(
+            track.Duration.TotalSeconds - candidate.DurationSeconds);
+        var durationScore = durationDifference switch
+        {
+            <= 2 => 15,
+            <= 5 => 10,
+            <= 10 => 4,
+            _ => -25
+        };
+
+        var versionPenalty = HasVersionConflict(track.Title, candidate.TrackName)
+            ? -30
+            : 0;
+        var instrumentalPenalty = candidate.Instrumental
+            && !ExtractVersionTags(track.Title).Contains("instrumental")
+            && !ExtractVersionTags(track.Title).Contains("伴奏")
+                ? -100
+                : 0;
+
+        var score =
+            titleSimilarity * 45 +
+            artistSimilarity * 30 +
+            albumSimilarity * 5 +
+            durationScore +
+            (candidate.IsSynced ? 5 : 0) +
+            versionPenalty +
+            instrumentalPenalty;
+
+        return candidate with { Score = Math.Round(score, 2) };
+    }
+
+    public IReadOnlyList<LyricsCandidate> Rank(
+        TrackMetadata track,
+        IEnumerable<LyricsCandidate> candidates) =>
+        candidates
+            .Select(candidate => Score(track, candidate))
+            .OrderByDescending(candidate => candidate.Score)
+            .ThenBy(candidate => Math.Abs(
+                candidate.DurationSeconds - track.Duration.TotalSeconds))
+            .ToArray();
+
+    public string NormalizeTitle(string value)
+    {
+        var normalized = NormalizeText(value);
+        foreach (var keyword in VersionKeywords)
+        {
+            normalized = Regex.Replace(
+                normalized,
+                $@"[\(\[（【][^\)\]）】]*{Regex.Escape(keyword)}[^\)\]）】]*[\)\]）】]",
+                " ",
+                RegexOptions.IgnoreCase);
+        }
+
+        return CollapseWhitespaceRegex().Replace(normalized, " ").Trim();
+    }
+
+    public string NormalizeArtist(string value)
+    {
+        var normalized = NormalizeText(value);
+        normalized = FeaturingRegex().Replace(normalized, " ");
+        return CollapseWhitespaceRegex().Replace(normalized, " ").Trim();
+    }
+
+    private static string NormalizeText(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var normalized = value.Normalize(NormalizationForm.FormKC)
+            .ToLower(CultureInfo.InvariantCulture);
+        var builder = new StringBuilder(normalized.Length);
+        foreach (var character in normalized)
+        {
+            var category = CharUnicodeInfo.GetUnicodeCategory(character);
+            if (category is UnicodeCategory.DashPunctuation
+                or UnicodeCategory.ConnectorPunctuation
+                or UnicodeCategory.OtherPunctuation
+                or UnicodeCategory.InitialQuotePunctuation
+                or UnicodeCategory.FinalQuotePunctuation)
+            {
+                builder.Append(' ');
+            }
+            else
+            {
+                builder.Append(character);
+            }
+        }
+
+        return CollapseWhitespaceRegex().Replace(builder.ToString(), " ").Trim();
+    }
+
+    private static HashSet<string> ExtractVersionTags(string title)
+    {
+        var normalized = title.Normalize(NormalizationForm.FormKC)
+            .ToLowerInvariant();
+        return VersionKeywords
+            .Where(normalized.Contains)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    private static bool HasVersionConflict(string left, string right)
+    {
+        var leftTags = ExtractVersionTags(left);
+        var rightTags = ExtractVersionTags(right);
+        return leftTags.Count != 0
+            && rightTags.Count != 0
+            && !leftTags.SetEquals(rightTags);
+    }
+
+    private static double Similarity(string left, string right)
+    {
+        if (left == right)
+        {
+            return 1;
+        }
+
+        if (left.Length == 0 || right.Length == 0)
+        {
+            return 0;
+        }
+
+        if (left.Contains(right, StringComparison.Ordinal)
+            || right.Contains(left, StringComparison.Ordinal))
+        {
+            return 0.9;
+        }
+
+        var distance = LevenshteinDistance(left, right);
+        return Math.Max(0, 1d - (double)distance / Math.Max(left.Length, right.Length));
+    }
+
+    private static int LevenshteinDistance(string left, string right)
+    {
+        var previous = Enumerable.Range(0, right.Length + 1).ToArray();
+        var current = new int[right.Length + 1];
+
+        for (var i = 1; i <= left.Length; i++)
+        {
+            current[0] = i;
+            for (var j = 1; j <= right.Length; j++)
+            {
+                var cost = left[i - 1] == right[j - 1] ? 0 : 1;
+                current[j] = Math.Min(
+                    Math.Min(current[j - 1] + 1, previous[j] + 1),
+                    previous[j - 1] + cost);
+            }
+
+            (previous, current) = (current, previous);
+        }
+
+        return previous[right.Length];
+    }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex CollapseWhitespaceRegex();
+
+    [GeneratedRegex(@"(?i)\b(feat(?:uring)?|ft)\.?\s+.*$")]
+    private static partial Regex FeaturingRegex();
+}

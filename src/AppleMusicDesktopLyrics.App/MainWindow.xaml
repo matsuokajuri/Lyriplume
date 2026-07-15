@@ -1,0 +1,173 @@
+<Window x:Class="AppleMusicDesktopLyrics.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:AppleMusicDesktopLyrics.App"
+        Title="Apple Music 桌面歌词"
+        Width="720"
+        Height="150"
+        MinWidth="560"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        MouseEnter="Window_OnMouseEnter"
+        MouseLeave="Window_OnMouseLeave">
+    <Window.Resources>
+        <LinearGradientBrush x:Key="LyricBaseBrush" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Offset="0" Color="#FFFFFFFF" />
+            <GradientStop Offset="1" Color="#FFE9E9EB" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="LyricHighlightBrush" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Offset="0" Color="#FFFFA7B7" />
+            <GradientStop Offset="0.52" Color="#FFFF6F8E" />
+            <GradientStop Offset="1" Color="#FFFF476F" />
+        </LinearGradientBrush>
+        <SolidColorBrush x:Key="LyricStrokeBrush" Color="#D64B1C2A" />
+
+        <Style x:Key="ToolbarButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="34" />
+            <Setter Property="Margin" Value="1,0" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBackground"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="3">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBackground"
+                                        Property="Background"
+                                        Value="#28FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBackground"
+                                        Property="Background"
+                                        Value="#45FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="OverlayRoot"
+          Background="Transparent"
+          MouseLeftButtonDown="OverlayRoot_OnMouseLeftButtonDown">
+        <Border x:Name="HoverBackground"
+                Margin="4"
+                Background="#AA595959"
+                CornerRadius="3"
+                Opacity="0" />
+
+        <Grid Margin="16,5,16,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="42" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <StackPanel x:Name="ToolbarPanel"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Orientation="Horizontal"
+                        Opacity="0">
+                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        ToolTip="上一首"
+                        Click="PreviousButton_OnClick"
+                        Content="&#xE892;" />
+                <Button x:Name="DelayButton"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        MinWidth="58"
+                        FontFamily="Segoe UI"
+                        FontSize="13"
+                        ToolTip="歌词延后 0.5 秒"
+                        Click="DelayButton_OnClick"
+                        Content="−0.5s" />
+                <Button x:Name="AdvanceButton"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        MinWidth="58"
+                        FontFamily="Segoe UI"
+                        FontSize="13"
+                        ToolTip="歌词提前 0.5 秒"
+                        Click="AdvanceButton_OnClick"
+                        Content="+0.5s" />
+                <Button x:Name="PlayPauseButton"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        ToolTip="播放 / 暂停"
+                        Click="PlayPauseButton_OnClick"
+                        Content="&#xE768;" />
+                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        ToolTip="下一首"
+                        Click="NextButton_OnClick"
+                        Content="&#xE893;" />
+                <Button x:Name="ChooseButton"
+                        Style="{StaticResource ToolbarButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        ToolTip="切换歌词"
+                        Click="ChooseButton_OnClick"
+                        Content="&#xE713;" />
+                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        ToolTip="锁定歌词（从托盘解除）"
+                        Click="LockButton_OnClick"
+                        Content="&#xE72E;" />
+                <Button Style="{StaticResource ToolbarButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        ToolTip="隐藏桌面歌词"
+                        Click="HideButton_OnClick"
+                        Content="&#xE711;" />
+            </StackPanel>
+
+            <Grid Grid.Row="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="34" />
+                </Grid.RowDefinitions>
+                <local:KaraokeTextControl x:Name="CurrentLyricText"
+                                           Margin="8,0"
+                                           FontSize="32"
+                                           BaseBrush="{StaticResource LyricBaseBrush}"
+                                           HighlightBrush="{StaticResource LyricHighlightBrush}"
+                                           StrokeBrush="{StaticResource LyricStrokeBrush}"
+                                           StrokeThickness="1.35">
+                    <local:KaraokeTextControl.RenderTransform>
+                        <TranslateTransform x:Name="CurrentLyricTransform" />
+                    </local:KaraokeTextControl.RenderTransform>
+                </local:KaraokeTextControl>
+                <local:KaraokeTextControl x:Name="NextLyricText"
+                                           Grid.Row="1"
+                                           Margin="24,0"
+                                           FontSize="18"
+                                           Opacity="0.78"
+                                           BaseBrush="{StaticResource LyricBaseBrush}"
+                                           HighlightBrush="{StaticResource LyricHighlightBrush}"
+                                           StrokeBrush="{StaticResource LyricStrokeBrush}"
+                                           StrokeThickness="0.9">
+                    <local:KaraokeTextControl.RenderTransform>
+                        <TranslateTransform x:Name="NextLyricTransform" />
+                    </local:KaraokeTextControl.RenderTransform>
+                </local:KaraokeTextControl>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

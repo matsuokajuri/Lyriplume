@@ -1,0 +1,3 @@
+namespace AppleMusicDesktopLyrics.Core.Models;
+
+public sealed record LyricLine(TimeSpan Start, string Text);
