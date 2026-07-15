@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.ComponentModel;
 using System.Windows;
@@ -16,6 +17,8 @@ public partial class MainWindow : Window
     private const long WsExTransparent = 0x20;
     private const long WsExLayered = 0x80000;
     private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan LyricAnimationLead =
+        TimeSpan.FromMilliseconds(180);
 
     private readonly LyricsCoordinator _coordinator = new();
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
@@ -33,9 +36,12 @@ public partial class MainWindow : Window
     private bool _clickThroughEnabled;
     private bool _disposed;
     private bool _exitRequested;
+    private long _lastDiagnosticsSampleTimestamp;
 
     public MainWindow()
     {
+        PlaybackDiagnostics.StartFromEnvironment();
+        PlaybackDiagnostics.Write("app.start", new { frontend = "wpf" });
         InitializeComponent();
         _appearance = _appearanceStore.Load();
         Width = _appearance.OverlayWidth;
@@ -121,6 +127,16 @@ public partial class MainWindow : Window
         }
 
         _candidateWindow?.Refresh(selection);
+        PlaybackDiagnostics.Write("lyrics.selection", new
+        {
+            selection.Track.Title,
+            selection.Track.Artist,
+            durationMilliseconds = selection.Track.Duration.TotalMilliseconds,
+            provider = selection.Selected?.Provider,
+            providerId = selection.Selected?.ProviderId,
+            lineCount = selection.Lines.Count,
+            selection.StatusMessage
+        });
     }
 
     private void UpdateCurrentLine()
@@ -134,13 +150,44 @@ public partial class MainWindow : Window
             return;
         }
 
-        var position = _coordinator.GetLyricsPosition();
+        // Keep the lyric timeline tied to the track clock. Only begin the
+        // 400 ms visual transition slightly early so its motion, rather than
+        // its first frame, meets the timestamp.
+        var lyricsPosition = _coordinator.GetLyricsPosition();
+        var position = lyricsPosition + LyricAnimationLead;
         var index = ResolveDisplayIndex(position);
+        var now = Stopwatch.GetTimestamp();
+        if (PlaybackDiagnostics.Enabled
+            && (_lastDiagnosticsSampleTimestamp == 0
+                || Stopwatch.GetElapsedTime(_lastDiagnosticsSampleTimestamp, now)
+                    >= TimeSpan.FromMilliseconds(100)))
+        {
+            _lastDiagnosticsSampleTimestamp = now;
+            PlaybackDiagnostics.Write("ui.clock-sample", new
+            {
+                isPlaying = _coordinator.Playback.IsPlaying,
+                lyricsPositionMilliseconds = lyricsPosition.TotalMilliseconds,
+                animationPositionMilliseconds = position.TotalMilliseconds,
+                resolvedIndex = index,
+                displayedIndex = _displayedLyricIndex,
+                resolvedLineStartMilliseconds = _displayEntries[index].Start.TotalMilliseconds
+            });
+        }
+
         if (index == _displayedLyricIndex)
         {
             return;
         }
 
+        PlaybackDiagnostics.Write("ui.line-change", new
+        {
+            previousIndex = _displayedLyricIndex,
+            index,
+            lyricsPositionMilliseconds = lyricsPosition.TotalMilliseconds,
+            animationPositionMilliseconds = position.TotalMilliseconds,
+            lineStartMilliseconds = _displayEntries[index].Start.TotalMilliseconds,
+            animate = _displayedLyricIndex != int.MinValue
+        });
         LyricsViewport.ShowIndex(index, _displayedLyricIndex != int.MinValue);
         _displayedLyricIndex = index;
     }
@@ -579,6 +626,8 @@ public partial class MainWindow : Window
         _lockedHoverTimer.Stop();
         _coordinator.SelectionChanged -= OnSelectionChanged;
         _coordinator.Dispose();
+        PlaybackDiagnostics.Write("app.stop");
+        PlaybackDiagnostics.Stop();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
         _appIcon.Dispose();

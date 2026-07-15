@@ -43,7 +43,8 @@ public sealed class LyricsCoordinator : IDisposable
     public AppleMusicPlaybackSource Playback => _playback;
     public LrcParser Parser => _parser;
     public TimeSpan GetLyricsPosition() =>
-        _playback.GetCurrentPosition() + _currentPlaybackOffset;
+        _playback.GetCurrentPosition() + GetEffectivePlaybackOffset(
+            CurrentSelection?.Selected);
 
     public async Task InitializeAsync()
     {
@@ -225,7 +226,6 @@ public sealed class LyricsCoordinator : IDisposable
                 _providers.ProviderSignature,
                 cancellationToken);
             var lines = selected is null ? [] : _parser.Parse(selected);
-            _playback.AlignTimeline();
             Publish(new LyricsSelection(
                 track,
                 fingerprint,
@@ -306,7 +306,6 @@ public sealed class LyricsCoordinator : IDisposable
             var selected = manualSelection is null
                 ? automaticSelection
                 : _matcher.Score(track, manualSelection);
-            _playback.AlignTimeline();
             Publish(new LyricsSelection(
                 track,
                 fingerprint,
@@ -368,13 +367,21 @@ public sealed class LyricsCoordinator : IDisposable
             return;
         }
 
+        if (UsesAuthoritativeAppleTimeline(current.Selected))
+        {
+            return;
+        }
+
         var milliseconds = Math.Clamp(
             (_currentPlaybackOffset + delta).TotalMilliseconds,
             -5000,
             5000);
         _currentPlaybackOffset = TimeSpan.FromMilliseconds(milliseconds);
         await _store.SavePlaybackOffsetAsync(current.Fingerprint, _currentPlaybackOffset);
-        CurrentSelection = current with { PlaybackOffset = _currentPlaybackOffset };
+        CurrentSelection = current with
+        {
+            PlaybackOffset = GetEffectivePlaybackOffset(current.Selected)
+        };
     }
 
     public async Task ResetPlaybackOffsetAsync()
@@ -476,10 +483,29 @@ public sealed class LyricsCoordinator : IDisposable
 
     private void Publish(LyricsSelection selection)
     {
-        selection = selection with { PlaybackOffset = _currentPlaybackOffset };
+        selection = selection with
+        {
+            PlaybackOffset = GetEffectivePlaybackOffset(selection.Selected)
+        };
         CurrentSelection = selection;
         SelectionChanged?.Invoke(this, selection);
     }
+
+    private TimeSpan GetEffectivePlaybackOffset(LyricsCandidate? candidate) =>
+        UsesAuthoritativeAppleTimeline(candidate)
+            ? TimeSpan.Zero
+            : _currentPlaybackOffset;
+
+    private static bool UsesAuthoritativeAppleTimeline(LyricsCandidate? candidate) =>
+        candidate is { IsSynced: true }
+        && (string.Equals(
+                candidate.Provider,
+                AppleMusicCatalogLyricsProvider.ProviderName,
+                StringComparison.OrdinalIgnoreCase)
+            || string.Equals(
+                candidate.Provider,
+                "apple-native",
+                StringComparison.OrdinalIgnoreCase));
 
     public void Dispose()
     {

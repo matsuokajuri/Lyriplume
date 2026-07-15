@@ -15,6 +15,9 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private long _positionAnchorTimestamp;
     private bool _positionAnchorPlaying;
     private bool _hasPositionAnchor;
+    private DateTimeOffset _lastTimelineUpdatedTime;
+    private TimeSpan _lastReportedTimelinePosition;
+    private bool _hasReportedTimelinePosition;
     private bool _disposed;
 
     public event EventHandler<TrackMetadata>? TrackChanged;
@@ -73,8 +76,6 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             ? duration
             : position;
     }
-
-    public void AlignTimeline() => RefreshPositionAnchor(force: true);
 
     public async Task<bool> TogglePlayPauseAsync() =>
         _session is not null && await _session.TryTogglePlayPauseAsync();
@@ -200,6 +201,10 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                     StringComparison.Ordinal))
             {
                 _lastTrackIdentity = identity;
+                // Apple Music normally publishes the new timeline before its
+                // media metadata. Keep that already-running zero-based anchor;
+                // resetting it here would start the track clock again when the
+                // delayed metadata event arrives, making lyrics permanently late.
                 RefreshPositionAnchor(force: true);
                 TrackChanged?.Invoke(this, track);
             }
@@ -265,15 +270,66 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         var now = Stopwatch.GetTimestamp();
         lock (_positionGate)
         {
+            var timelineUpdatedTime = timeline.LastUpdatedTime;
+            var hasValidTimelineTimestamp = timelineUpdatedTime > DateTimeOffset.MinValue;
+            var rawPositionRepeated = _hasReportedTimelinePosition
+                && timeline.Position == _lastReportedTimelinePosition;
+            var rawPositionDeltaMilliseconds = _hasReportedTimelinePosition
+                ? (timeline.Position - _lastReportedTimelinePosition).TotalMilliseconds
+                : (double?)null;
+            var hasFreshTimeline = !_hasPositionAnchor
+                || !hasValidTimelineTimestamp
+                || timelineUpdatedTime > _lastTimelineUpdatedTime;
+            if (_hasPositionAnchor && !hasFreshTimeline)
+            {
+                var playbackStateChanged = _positionAnchorPlaying != isPlaying;
+                if (!playbackStateChanged)
+                {
+                    // Reading the session does not make Apple Music publish a
+                    // newer timeline. Never let an old snapshot roll the local
+                    // monotonic clock backwards.
+                    PlaybackDiagnostics.Write("playback.anchor", new
+                    {
+                        force,
+                        decision = "ignore-stale",
+                        isPlaying,
+                        rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
+                        rawPositionRepeated,
+                        rawPositionDeltaMilliseconds,
+                        projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
+                        localPositionMilliseconds = GetAnchoredPosition(now).TotalMilliseconds,
+                        timelineUpdatedTime
+                    });
+                    return;
+                }
+
+                // A pause/resume event can arrive just before the corresponding
+                // timeline event. Preserve the locally predicted position while
+                // adopting only the new playing state.
+                reportedPosition = GetAnchoredPosition(now);
+            }
+
+            var decision = _hasPositionAnchor && !hasFreshTimeline
+                ? "state-change-preserve"
+                : "accept";
+            double? predictedPositionMilliseconds = null;
+            double? correctionMilliseconds = null;
             if (!force && _hasPositionAnchor && _positionAnchorPlaying && isPlaying)
             {
                 var predictedPosition = GetAnchoredPosition(now);
                 var correction = reportedPosition - predictedPosition;
-                if (Math.Abs(correction.TotalSeconds) < 1.5)
+                predictedPositionMilliseconds = predictedPosition.TotalMilliseconds;
+                correctionMilliseconds = correction.TotalMilliseconds;
+                if (rawPositionRepeated || Math.Abs(correction.TotalSeconds) < 1.5)
                 {
-                    // Periodic GSMTC updates are not frame-accurate. Keep the
-                    // monotonic local clock unless this is a real seek.
+                    // Apple Music refreshes LastUpdatedTime several times per
+                    // second while Position remains quantized to whole seconds.
+                    // Keep the monotonic clock instead of snapping it back to
+                    // the same integer second on every coarse update.
                     reportedPosition = predictedPosition;
+                    decision = rawPositionRepeated
+                        ? "ignore-repeated-position"
+                        : "ignore-coarse";
                 }
             }
 
@@ -283,6 +339,31 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             _positionAnchorTimestamp = now;
             _positionAnchorPlaying = isPlaying;
             _hasPositionAnchor = true;
+            if (hasValidTimelineTimestamp && timelineUpdatedTime > _lastTimelineUpdatedTime)
+            {
+                _lastTimelineUpdatedTime = timelineUpdatedTime;
+            }
+            if (hasFreshTimeline)
+            {
+                _lastReportedTimelinePosition = timeline.Position;
+                _hasReportedTimelinePosition = true;
+            }
+
+            PlaybackDiagnostics.Write("playback.anchor", new
+            {
+                force,
+                decision,
+                isPlaying,
+                hasFreshTimeline,
+                rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
+                rawPositionRepeated,
+                rawPositionDeltaMilliseconds,
+                projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
+                predictedPositionMilliseconds,
+                correctionMilliseconds,
+                anchoredPositionMilliseconds = _positionAnchor.TotalMilliseconds,
+                timelineUpdatedTime
+            });
         }
     }
 
@@ -297,6 +378,20 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             + Stopwatch.GetElapsedTime(_positionAnchorTimestamp, timestamp);
     }
 
+    private void ResetPositionAnchor()
+    {
+        lock (_positionGate)
+        {
+            _positionAnchor = TimeSpan.Zero;
+            _positionAnchorTimestamp = 0;
+            _positionAnchorPlaying = false;
+            _hasPositionAnchor = false;
+            _lastTimelineUpdatedTime = DateTimeOffset.MinValue;
+            _lastReportedTimelinePosition = TimeSpan.Zero;
+            _hasReportedTimelinePosition = false;
+        }
+    }
+
     private void DetachSession()
     {
         if (_session is null)
@@ -308,13 +403,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         _session.PlaybackInfoChanged -= OnPlaybackInfoChanged;
         _session.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
         _session = null;
-        lock (_positionGate)
-        {
-            _positionAnchor = TimeSpan.Zero;
-            _positionAnchorTimestamp = 0;
-            _positionAnchorPlaying = false;
-            _hasPositionAnchor = false;
-        }
+        ResetPositionAnchor();
     }
 
     public void Dispose()
