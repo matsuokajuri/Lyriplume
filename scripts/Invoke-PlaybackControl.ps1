@@ -8,52 +8,14 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
 
-public static class DesktopLyricsWindowFinder
-{
-    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-
-    public static IntPtr Find(uint expectedProcessId)
-    {
-        IntPtr result = IntPtr.Zero;
-        EnumWindows((hwnd, _) =>
-        {
-            uint processId;
-            GetWindowThreadProcessId(hwnd, out processId);
-            if (processId == expectedProcessId)
-            {
-                result = hwnd;
-                return false;
-            }
-
-            return true;
-        }, IntPtr.Zero);
-        return result;
-    }
-}
-'@
-
-$process = Get-Process -Name 'AppleMusicDesktopLyrics.App' |
-    Select-Object -First 1
-if ($null -eq $process) {
-    throw 'Desktop lyrics window not found.'
+$process = Get-Process -Name 'AppleMusic' | Select-Object -First 1
+if ($null -eq $process -or $process.MainWindowHandle -eq [IntPtr]::Zero) {
+    throw 'Apple Music main window not found.'
 }
 
-$windowHandle = [DesktopLyricsWindowFinder]::Find($process.Id)
-if ($windowHandle -eq [IntPtr]::Zero) {
-    throw 'Desktop lyrics top-level window not found.'
-}
-
-$root = [System.Windows.Automation.AutomationElement]::FromHandle($windowHandle)
+$root = [System.Windows.Automation.AutomationElement]::FromHandle(
+    $process.MainWindowHandle)
 $condition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
     [System.Windows.Automation.ControlType]::Button)
@@ -76,7 +38,9 @@ if ($Action -eq 'List') {
     return
 }
 
-$playPause = $items | Where-Object AutomationId -EQ 'PlayPauseButton' | Select-Object -First 1
+$playPause = $items |
+    Where-Object AutomationId -EQ 'TransportControl_PlayPauseStop' |
+    Select-Object -First 1
 if ($null -eq $playPause) {
     throw 'Play/pause automation element not found.'
 }
@@ -84,15 +48,11 @@ if ($null -eq $playPause) {
 $target = switch ($Action) {
     'Toggle' { $playPause }
     'Previous' {
-        $items |
-            Where-Object { $_.Top -eq $playPause.Top -and $_.Left -lt $playPause.Left } |
-            Sort-Object Left -Descending |
+        $items | Where-Object AutomationId -EQ 'TransportControl_SkipBack' |
             Select-Object -First 1
     }
     'Next' {
-        $items |
-            Where-Object { $_.Top -eq $playPause.Top -and $_.Left -gt $playPause.Left } |
-            Sort-Object Left |
+        $items | Where-Object AutomationId -EQ 'TransportControl_SkipForward' |
             Select-Object -First 1
     }
 }

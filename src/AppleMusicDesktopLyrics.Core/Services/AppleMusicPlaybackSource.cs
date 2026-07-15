@@ -6,8 +6,15 @@ namespace AppleMusicDesktopLyrics.Core.Services;
 
 public sealed class AppleMusicPlaybackSource : IDisposable
 {
+    private static readonly TimeSpan DiscontinuityThreshold = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan DiscontinuityEchoWindow = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan DiscontinuityEchoTolerance = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan PlaybackAdvanceThreshold = TimeSpan.FromSeconds(0.5);
+    private static readonly TimeSpan PlaybackAdvanceMaximumStep = TimeSpan.FromSeconds(2);
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly object _positionGate = new();
+    private readonly Queue<RecentDiscontinuityPosition> _recentDiscontinuityPositions = [];
+    private readonly IPlaybackPositionObserver? _positionObserver;
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
     private string? _lastTrackIdentity;
@@ -18,12 +25,21 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private DateTimeOffset _lastTimelineUpdatedTime;
     private TimeSpan _lastReportedTimelinePosition;
     private bool _hasReportedTimelinePosition;
+    private TimeSpan? _pendingDiscontinuityEchoPosition;
+    private DateTimeOffset _pendingDiscontinuityEchoUpdatedTime;
+    private bool _waitingForPlaybackAdvance;
+    private TimeSpan _playbackAdvanceBaseline;
     private bool _disposed;
 
     public event EventHandler<TrackMetadata>? TrackChanged;
     public event EventHandler? PlaybackStateChanged;
 
     public TrackMetadata? CurrentTrack { get; private set; }
+
+    public AppleMusicPlaybackSource(IPlaybackPositionObserver? positionObserver = null)
+    {
+        _positionObserver = positionObserver;
+    }
 
     public bool IsPlaying
     {
@@ -193,19 +209,24 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
             CurrentTrack = track;
             var identity =
-                $"{track.Title}\0{track.Artist}\0{track.Album}\0" +
-                $"{Math.Round(track.Duration.TotalSeconds)}";
-            if (forceRaise || !string.Equals(
-                    identity,
-                    _lastTrackIdentity,
-                    StringComparison.Ordinal))
+                $"{track.Title}\0{track.Artist}\0{track.Album}";
+            var identityChanged = !string.Equals(
+                identity,
+                _lastTrackIdentity,
+                StringComparison.Ordinal);
+            if (forceRaise || identityChanged)
             {
+                var isConfirmedTrackChange =
+                    _lastTrackIdentity is not null && identityChanged;
                 _lastTrackIdentity = identity;
-                // Apple Music normally publishes the new timeline before its
-                // media metadata. Keep that already-running zero-based anchor;
-                // resetting it here would start the track clock again when the
-                // delayed metadata event arrives, making lyrics permanently late.
-                RefreshPositionAnchor(force: true);
+                if (isConfirmedTrackChange)
+                {
+                    RebasePositionForTrackChange();
+                }
+                else
+                {
+                    RefreshPositionAnchor(force: true);
+                }
                 TrackChanged?.Invoke(this, track);
             }
         }
@@ -233,6 +254,76 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
         album = artist[(separatorIndex + separator.Length)..].Trim();
         artist = artist[..separatorIndex].Trim();
+    }
+
+    private void RebasePositionForTrackChange()
+    {
+        var session = _session;
+        if (session is null)
+        {
+            return;
+        }
+
+        GlobalSystemMediaTransportControlsSessionTimelineProperties timeline;
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus playbackStatus;
+        try
+        {
+            timeline = session.GetTimelineProperties();
+            playbackStatus = session.GetPlaybackInfo().PlaybackStatus;
+        }
+        catch
+        {
+            return;
+        }
+
+        var isPlaying =
+            playbackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        var position = timeline.Position;
+        double? observedPositionMilliseconds = null;
+        if (_positionObserver?.TryGetPosition(out var observedPosition) == true)
+        {
+            position = observedPosition;
+            observedPositionMilliseconds = observedPosition.TotalMilliseconds;
+        }
+        else if (isPlaying)
+        {
+            var elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
+            if (elapsed > TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(1))
+            {
+                position += elapsed;
+            }
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        lock (_positionGate)
+        {
+            _positionAnchor = position < TimeSpan.Zero ? TimeSpan.Zero : position;
+            _positionAnchorTimestamp = now;
+            _positionAnchorPlaying = isPlaying;
+            _hasPositionAnchor = true;
+            _lastTimelineUpdatedTime = timeline.LastUpdatedTime;
+            _lastReportedTimelinePosition = timeline.Position;
+            _hasReportedTimelinePosition = true;
+            _recentDiscontinuityPositions.Clear();
+            _pendingDiscontinuityEchoPosition = null;
+            _pendingDiscontinuityEchoUpdatedTime = DateTimeOffset.MinValue;
+            _playbackAdvanceBaseline = _positionAnchor;
+            _waitingForPlaybackAdvance = true;
+
+            PlaybackDiagnostics.Write("playback.anchor", new
+            {
+                force = true,
+                decision = "track-change-rebase",
+                isPlaying,
+                rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
+                observedPositionMilliseconds,
+                waitingForPlaybackAdvance = true,
+                playbackAdvanceBaselineMilliseconds =
+                    _playbackAdvanceBaseline.TotalMilliseconds,
+                anchoredPositionMilliseconds = _positionAnchor.TotalMilliseconds,
+                timelineUpdatedTime = timeline.LastUpdatedTime
+            });
+        }
     }
 
     private void RefreshPositionAnchor(bool force)
@@ -274,6 +365,10 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             var hasValidTimelineTimestamp = timelineUpdatedTime > DateTimeOffset.MinValue;
             var rawPositionRepeated = _hasReportedTimelinePosition
                 && timeline.Position == _lastReportedTimelinePosition;
+            if (rawPositionRepeated)
+            {
+                _pendingDiscontinuityEchoPosition = null;
+            }
             var rawPositionDeltaMilliseconds = _hasReportedTimelinePosition
                 ? (timeline.Position - _lastReportedTimelinePosition).TotalMilliseconds
                 : (double?)null;
@@ -307,6 +402,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 : "accept";
             double? predictedPositionMilliseconds = null;
             double? correctionMilliseconds = null;
+            double? observedPositionMilliseconds = null;
             if (playbackStateChanged)
             {
                 // Playback-status and timeline events may arrive in either order.
@@ -314,13 +410,49 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 // fractional position kept by the local monotonic clock.
                 reportedPosition = GetAnchoredPosition(now);
             }
-            else if (!force && _hasPositionAnchor && _positionAnchorPlaying && isPlaying)
+            else if (_waitingForPlaybackAdvance && isPlaying)
+            {
+                var actualPosition = timeline.Position;
+                if (_positionObserver?.TryGetPosition(out var observedPosition) == true)
+                {
+                    actualPosition = observedPosition;
+                    observedPositionMilliseconds = observedPosition.TotalMilliseconds;
+                }
+
+                var advance = actualPosition - _playbackAdvanceBaseline;
+                if (advance.Duration() < PlaybackAdvanceThreshold)
+                {
+                    // Apple Music reports Playing before audio necessarily starts
+                    // moving after a track switch or seek. Hold the requested
+                    // position until its own progress control actually advances.
+                    reportedPosition = _playbackAdvanceBaseline;
+                    decision = "wait-for-playback-advance";
+                }
+                else if (advance > TimeSpan.Zero
+                    && advance <= PlaybackAdvanceMaximumStep)
+                {
+                    reportedPosition = actualPosition;
+                    _waitingForPlaybackAdvance = false;
+                    decision = "playback-advance-started";
+                }
+                else
+                {
+                    // A large movement while waiting is another seek or track
+                    // switch, not normal playback. Adopt it but keep waiting for
+                    // the first real forward tick from the new position.
+                    reportedPosition = actualPosition;
+                    _playbackAdvanceBaseline = actualPosition;
+                    decision = "retarget-playback-advance";
+                }
+            }
+            else if (_hasPositionAnchor && _positionAnchorPlaying && isPlaying)
             {
                 var predictedPosition = GetAnchoredPosition(now);
                 var correction = reportedPosition - predictedPosition;
                 predictedPositionMilliseconds = predictedPosition.TotalMilliseconds;
                 correctionMilliseconds = correction.TotalMilliseconds;
-                if (rawPositionRepeated || Math.Abs(correction.TotalSeconds) < 1.5)
+                if (rawPositionRepeated
+                    || correction.Duration() < DiscontinuityThreshold)
                 {
                     // Apple Music refreshes LastUpdatedTime several times per
                     // second while Position remains quantized to whole seconds.
@@ -332,15 +464,107 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                         : "ignore-coarse";
                 }
             }
-            else if (_hasPositionAnchor && !isPlaying && rawPositionRepeated)
+            else if (_hasPositionAnchor && !isPlaying)
             {
-                // Apple Music quantizes Position to whole seconds. After pausing,
-                // it can publish a fresh timestamp with the same integer Position.
-                // Preserve the fractional paused position instead of rolling it
-                // backwards by up to one second. A changed raw Position is still
-                // accepted so seeking while paused keeps working.
-                reportedPosition = GetAnchoredPosition(now);
-                decision = "ignore-repeated-paused-position";
+                var pausedPosition = GetAnchoredPosition(now);
+                var pausedCorrection = reportedPosition - pausedPosition;
+                predictedPositionMilliseconds = pausedPosition.TotalMilliseconds;
+                correctionMilliseconds = pausedCorrection.TotalMilliseconds;
+                if (!rawPositionRepeated
+                    && pausedCorrection.Duration() >= DiscontinuityThreshold)
+                {
+                    // A material paused movement is a seek and must continue to
+                    // discontinuity validation below.
+                }
+                else
+                {
+                    // Apple Music quantizes Position to whole seconds. After pausing,
+                    // it can publish either the same integer or the adjacent one.
+                    // Preserve the fractional paused position instead of rolling it
+                    // by up to one second. Material paused seeks still pass through.
+                    reportedPosition = pausedPosition;
+                    decision = rawPositionRepeated
+                        ? "ignore-repeated-paused-position"
+                        : "ignore-coarse-paused-position";
+                }
+            }
+
+            if (decision == "accept" && _hasPositionAnchor && !playbackStateChanged)
+            {
+                var predictedPosition = GetAnchoredPosition(now);
+                var correction = reportedPosition - predictedPosition;
+                predictedPositionMilliseconds ??= predictedPosition.TotalMilliseconds;
+                correctionMilliseconds ??= correction.TotalMilliseconds;
+                if (correction.Duration() >= DiscontinuityThreshold)
+                {
+                    if (ShouldIgnoreDiscontinuityEcho(
+                            reportedPosition,
+                            timelineUpdatedTime,
+                            now))
+                    {
+                        PlaybackDiagnostics.Write("playback.anchor", new
+                        {
+                            force,
+                            decision = "ignore-discontinuity-echo",
+                            isPlaying,
+                            hasFreshTimeline,
+                            rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
+                            rawPositionRepeated,
+                            rawPositionDeltaMilliseconds,
+                            projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
+                            predictedPositionMilliseconds,
+                            correctionMilliseconds,
+                            localPositionMilliseconds = predictedPosition.TotalMilliseconds,
+                            timelineUpdatedTime
+                        });
+                        return;
+                    }
+
+                    if (_positionObserver?.TryGetPosition(out var observedPosition) == true)
+                    {
+                        observedPositionMilliseconds = observedPosition.TotalMilliseconds;
+                        if ((timeline.Position - observedPosition).Duration()
+                            <= DiscontinuityEchoTolerance)
+                        {
+                            RememberDiscontinuityPosition(predictedPosition, now);
+                            _pendingDiscontinuityEchoPosition = null;
+                            decision = "accept-observed-discontinuity";
+                        }
+                        else
+                        {
+                            PlaybackDiagnostics.Write("playback.anchor", new
+                            {
+                                force,
+                                decision = "ignore-observer-mismatch",
+                                isPlaying,
+                                hasFreshTimeline,
+                                rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
+                                observedPositionMilliseconds,
+                                rawPositionRepeated,
+                                rawPositionDeltaMilliseconds,
+                                projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
+                                predictedPositionMilliseconds,
+                                correctionMilliseconds,
+                                localPositionMilliseconds = predictedPosition.TotalMilliseconds,
+                                timelineUpdatedTime
+                            });
+                            return;
+                        }
+                    }
+                    else
+                    {
+                        RememberDiscontinuityPosition(predictedPosition, now);
+                        decision = "accept-discontinuity";
+                    }
+                }
+            }
+
+            if (decision is "accept-observed-discontinuity" or "accept-discontinuity")
+            {
+                _playbackAdvanceBaseline = TimeSpan.FromMilliseconds(
+                    observedPositionMilliseconds
+                    ?? timeline.Position.TotalMilliseconds);
+                _waitingForPlaybackAdvance = true;
             }
 
             _positionAnchor = reportedPosition < TimeSpan.Zero
@@ -371,6 +595,10 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
                 predictedPositionMilliseconds,
                 correctionMilliseconds,
+                observedPositionMilliseconds,
+                waitingForPlaybackAdvance = _waitingForPlaybackAdvance,
+                playbackAdvanceBaselineMilliseconds =
+                    _playbackAdvanceBaseline.TotalMilliseconds,
                 anchoredPositionMilliseconds = _positionAnchor.TotalMilliseconds,
                 timelineUpdatedTime
             });
@@ -379,13 +607,62 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
     private TimeSpan GetAnchoredPosition(long timestamp)
     {
-        if (!_positionAnchorPlaying)
+        if (!_positionAnchorPlaying || _waitingForPlaybackAdvance)
         {
             return _positionAnchor;
         }
 
         return _positionAnchor
             + Stopwatch.GetElapsedTime(_positionAnchorTimestamp, timestamp);
+    }
+
+    private bool ShouldIgnoreDiscontinuityEcho(
+        TimeSpan candidate,
+        DateTimeOffset timelineUpdatedTime,
+        long timestamp)
+    {
+        PruneRecentDiscontinuityPositions(timestamp);
+        var matchesRecentPosition = _recentDiscontinuityPositions.Any(position =>
+            (candidate - position.Position).Duration() <= DiscontinuityEchoTolerance);
+        if (!matchesRecentPosition)
+        {
+            _pendingDiscontinuityEchoPosition = null;
+            return false;
+        }
+
+        if (_pendingDiscontinuityEchoPosition is { } pending
+            && (candidate - pending).Duration() <= DiscontinuityEchoTolerance
+            && timelineUpdatedTime > _pendingDiscontinuityEchoUpdatedTime)
+        {
+            _pendingDiscontinuityEchoPosition = null;
+            return false;
+        }
+
+        _pendingDiscontinuityEchoPosition = candidate;
+        _pendingDiscontinuityEchoUpdatedTime = timelineUpdatedTime;
+        return true;
+    }
+
+    private void RememberDiscontinuityPosition(TimeSpan position, long timestamp)
+    {
+        PruneRecentDiscontinuityPositions(timestamp);
+        _recentDiscontinuityPositions.Enqueue(new RecentDiscontinuityPosition(
+            position,
+            timestamp));
+        while (_recentDiscontinuityPositions.Count > 6)
+        {
+            _recentDiscontinuityPositions.Dequeue();
+        }
+    }
+
+    private void PruneRecentDiscontinuityPositions(long timestamp)
+    {
+        while (_recentDiscontinuityPositions.TryPeek(out var position)
+            && Stopwatch.GetElapsedTime(position.Timestamp, timestamp)
+                > DiscontinuityEchoWindow)
+        {
+            _recentDiscontinuityPositions.Dequeue();
+        }
     }
 
     private void ResetPositionAnchor()
@@ -399,6 +676,11 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             _lastTimelineUpdatedTime = DateTimeOffset.MinValue;
             _lastReportedTimelinePosition = TimeSpan.Zero;
             _hasReportedTimelinePosition = false;
+            _recentDiscontinuityPositions.Clear();
+            _pendingDiscontinuityEchoPosition = null;
+            _pendingDiscontinuityEchoUpdatedTime = DateTimeOffset.MinValue;
+            _waitingForPlaybackAdvance = false;
+            _playbackAdvanceBaseline = TimeSpan.Zero;
         }
     }
 
@@ -433,4 +715,8 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
         _refreshGate.Dispose();
     }
+
+    private readonly record struct RecentDiscontinuityPosition(
+        TimeSpan Position,
+        long Timestamp);
 }

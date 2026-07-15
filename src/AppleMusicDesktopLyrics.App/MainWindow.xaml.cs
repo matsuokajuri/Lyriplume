@@ -21,7 +21,8 @@ public partial class MainWindow : Window
     private static readonly TimeSpan LyricAnimationLead =
         TimeSpan.FromMilliseconds(180);
 
-    private readonly LyricsCoordinator _coordinator = new();
+    private readonly LyricsCoordinator _coordinator = new(
+        new AppleMusicPlaybackSource(new AppleMusicProgressPositionObserver()));
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
     private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
     private readonly DispatcherTimer _lyricTimer;

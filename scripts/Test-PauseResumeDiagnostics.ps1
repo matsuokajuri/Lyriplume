@@ -17,7 +17,19 @@ Get-Content -LiteralPath $Path | ForEach-Object {
         return
     }
     if ($event.eventName -ne 'playback.anchor' -or
-        $event.data.decision -ne 'state-change-preserve') {
+        $null -eq $event.data.decision) {
+        return
+    }
+
+    if ($null -ne $pendingPause -and $event.data.decision -in @(
+        'accept-observed-discontinuity',
+        'accept-discontinuity',
+        'retarget-playback-advance',
+        'track-change-rebase')) {
+        $pendingPause = $null
+        return
+    }
+    if ($event.data.decision -ne 'state-change-preserve') {
         return
     }
 
