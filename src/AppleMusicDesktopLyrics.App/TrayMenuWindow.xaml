@@ -12,7 +12,7 @@
             <Setter Property="Height" Value="30" />
             <Setter Property="Margin" Value="3,1" />
             <Setter Property="Padding" Value="9,0" />
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -28,10 +28,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ItemBackground" Property="Background" Value="#FF3A3A3A" />
+                                <Setter TargetName="ItemBackground" Property="Background" Value="{DynamicResource AppleItemHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ItemBackground" Property="Background" Value="#FF484848" />
+                                <Setter TargetName="ItemBackground" Property="Background" Value="{DynamicResource ApplePressedBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -39,7 +39,7 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <Border Margin="4" Background="#FA282828" BorderBrush="#FF505050"
+    <Border Margin="4" Background="{DynamicResource AppleMenuBrush}" BorderBrush="{DynamicResource AppleToolTipBorderBrush}"
             BorderThickness="1" CornerRadius="8">
         <Border.Effect>
             <DropShadowEffect Color="Black" BlurRadius="12" ShadowDepth="4" Opacity="0.42" />
@@ -48,7 +48,7 @@
             <Button Style="{StaticResource TrayMenuButtonStyle}" Click="OpenLyricsButton_OnClick">
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <TextBlock VerticalAlignment="Center" Foreground="{StaticResource AppleTextBrush}"
+                    <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AppleTextBrush}"
                                FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Text="&#xE8A7;" />
                     <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Text="打开桌面歌词" />
                 </Grid>
@@ -56,7 +56,7 @@
             <Button Style="{StaticResource TrayMenuButtonStyle}" Click="SettingsButton_OnClick">
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <TextBlock VerticalAlignment="Center" Foreground="{StaticResource AppleTextBrush}"
+                    <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AppleTextBrush}"
                                FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Text="&#xE713;" />
                     <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Text="设置" />
                 </Grid>
@@ -64,7 +64,7 @@
             <Button Style="{StaticResource TrayMenuButtonStyle}" Click="ExitButton_OnClick">
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <TextBlock VerticalAlignment="Center" Foreground="{StaticResource AppleTextBrush}"
+                    <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AppleTextBrush}"
                                FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Text="&#xE7E8;" />
                     <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Text="退出" />
                 </Grid>

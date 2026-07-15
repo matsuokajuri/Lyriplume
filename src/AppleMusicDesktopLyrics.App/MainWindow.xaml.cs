@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly DispatcherTimer _lockedHoverTimer;
+    private readonly System.Drawing.Icon _appIcon;
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly List<LyricsDisplayEntry> _displayEntries = [];
     private CandidateWindow? _candidateWindow;
@@ -52,10 +53,11 @@ public partial class MainWindow : Window
         };
         _lockedHoverTimer.Tick += (_, _) => UpdateLockedHover();
 
+        _appIcon = LoadApplicationIcon();
         _trayIcon = new Forms.NotifyIcon
         {
             Text = "Apple Music 桌面歌词",
-            Icon = System.Drawing.SystemIcons.Information,
+            Icon = _appIcon,
             Visible = true
         };
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ToggleVisibility);
@@ -252,6 +254,7 @@ public partial class MainWindow : Window
         window.SettingsChanged += settings =>
         {
             _appearance = settings.Normalize();
+            AppThemeManager.SetMode(_appearance.ThemeMode);
             LyricsViewport.ApplyAppearance(_appearance);
             _appearanceStore.Save(_appearance);
         };
@@ -527,6 +530,20 @@ public partial class MainWindow : Window
         _clickThroughEnabled = enabled;
     }
 
+    private static System.Drawing.Icon LoadApplicationIcon()
+    {
+        var resource = System.Windows.Application.GetResourceStream(
+            new Uri("pack://application:,,,/Assets/AppIcon.ico", UriKind.Absolute));
+        if (resource is null)
+        {
+            return (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
+        }
+
+        using var stream = resource.Stream;
+        using var icon = new System.Drawing.Icon(stream);
+        return (System.Drawing.Icon)icon.Clone();
+    }
+
     private void ExitApplication()
     {
         _exitRequested = true;
@@ -564,6 +581,7 @@ public partial class MainWindow : Window
         _coordinator.Dispose();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        _appIcon.Dispose();
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]

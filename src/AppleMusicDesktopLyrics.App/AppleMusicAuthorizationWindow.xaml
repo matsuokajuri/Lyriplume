@@ -2,79 +2,185 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Apple Music 歌词授权"
-        Width="650"
-        Height="470"
-        MinWidth="560"
-        MinHeight="360"
+        Width="720"
+        Height="560"
+        MinWidth="640"
+        MinHeight="500"
         WindowStartupLocation="CenterOwner"
-        ResizeMode="CanResizeWithGrip"
-        Background="#FF111318">
-    <DockPanel Margin="24">
-        <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0">
-            <Button DockPanel.Dock="Left"
-                    Padding="14,7"
-                    Click="ClearButton_OnClick"
-                    Content="清除已保存令牌" />
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button Margin="0,0,10,0"
-                        Padding="14,7"
-                        Click="CancelButton_OnClick"
-                        Content="取消" />
-                <Button Padding="18,7"
-                        Background="#FF0EA5E9"
-                        Foreground="White"
-                        Click="SaveButton_OnClick"
-                        Content="加密保存并重新查询" />
-            </StackPanel>
-        </DockPanel>
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="CanResize"
+        FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
+    <Window.Resources>
+        <Style x:Key="ApplePasswordBoxStyle" TargetType="{x:Type PasswordBox}">
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppleControlBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppleBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type PasswordBox}">
+                        <Border x:Name="PasswordBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="PasswordBorder"
+                                        Property="BorderBrush"
+                                        Value="{DynamicResource AppleControlBorderHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="PasswordBorder"
+                                        Property="BorderBrush"
+                                        Value="{DynamicResource AppleAccentBrush}" />
+                                <Setter TargetName="PasswordBorder"
+                                        Property="BorderThickness"
+                                        Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="0,0,8,0">
-                <TextBlock Foreground="White"
-                           FontSize="21"
-                           FontWeight="SemiBold"
-                           Text="启用 Apple Music 原始时间轴歌词" />
-                <TextBlock Margin="0,8,0,0"
-                           Foreground="#B8C1CC"
-                           TextWrapping="Wrap"
-                           Text="程序使用你自己的 Apple Music 网页登录令牌请求歌词。令牌只会经 Windows DPAPI 加密后保存在当前 Windows 账户中，不会写入日志或上传到其他服务。" />
+    <Border x:Name="AnimatedRoot"
+            Background="{DynamicResource AppleBackgroundBrush}"
+            BorderBrush="{DynamicResource AppleWindowBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="10">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="46" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
 
-                <Border Margin="0,16,0,0"
-                        Padding="12"
-                        Background="#FF191C23"
-                        BorderBrush="#333B4250"
-                        BorderThickness="1"
-                        CornerRadius="4">
-                    <StackPanel>
-                        <TextBlock Foreground="#DDE4EC"
+            <Grid Margin="12,0,8,0"
+                  MouseLeftButtonDown="TitleBar_OnMouseLeftButtonDown">
+                <TextBlock VerticalAlignment="Center"
+                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
+                           FontSize="13"
+                           Text="Apple Music 桌面歌词" />
+                <Button Width="34"
+                        Height="30"
+                        HorizontalAlignment="Right"
+                        Style="{StaticResource AppleWindowTitleButtonStyle}"
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        FontSize="13"
+                        Click="CloseButton_OnClick"
+                        Content="&#xE711;" />
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="32,12,32,28">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer.Resources>
+                        <Style TargetType="ScrollBar"
+                               BasedOn="{StaticResource WinUIScrollBarStyle}" />
+                    </ScrollViewer.Resources>
+                    <StackPanel Margin="0,0,10,0">
+                        <TextBlock Style="{StaticResource AppleTitleStyle}"
+                                   Text="Apple Music 歌词授权" />
+                        <TextBlock Margin="2,8,2,0"
+                                   Foreground="{DynamicResource AppleSecondaryTextBrush}"
+                                   FontSize="13"
+                                   LineHeight="20"
                                    TextWrapping="Wrap"
-                                   Text="1. 在浏览器登录 music.apple.com。&#x0a;2. 打开开发者工具 → Application（应用）→ Cookies → https://music.apple.com。&#x0a;3. 复制名为 media-user-token 的值并粘贴到下面。" />
-                        <Button Margin="0,10,0,0"
-                                HorizontalAlignment="Left"
-                                Padding="12,6"
-                                Click="OpenAppleMusicButton_OnClick"
-                                Content="打开 Apple Music 网页" />
-                    </StackPanel>
-                </Border>
+                                   Text="启用 Apple Music 原始时间轴歌词。令牌只会经过 Windows DPAPI 加密后保存在当前 Windows 账户中，不会写入日志或上传到其他服务。" />
 
-                <StackPanel Margin="0,16,0,0">
-                    <TextBlock x:Name="StoredStatusText"
-                               Margin="0,0,0,7"
-                               Foreground="#FF7DD3FC" />
-                    <PasswordBox x:Name="TokenBox"
-                                 Height="34"
-                                 Padding="8,5"
-                                 Background="#FF191C23"
-                                 BorderBrush="#4B5563"
-                                 Foreground="White"
-                                 PasswordChar="●"
-                                 ToolTip="media-user-token" />
-                    <TextBlock x:Name="ValidationText"
-                               Margin="0,6,0,0"
-                               Foreground="#FFFF8A8A" />
-                </StackPanel>
-            </StackPanel>
-        </ScrollViewer>
-    </DockPanel>
+                        <Border Margin="0,18,0,0"
+                                Style="{StaticResource AppleCardStyle}">
+                            <StackPanel>
+                                <TextBlock Foreground="{DynamicResource AppleTextBrush}"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           Text="获取 media-user-token" />
+                                <TextBlock Margin="0,8,0,0"
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
+                                           FontSize="12"
+                                           LineHeight="19"
+                                           TextWrapping="Wrap"
+                                           Text="1. 在浏览器登录 music.apple.com。&#x0a;2. 打开开发者工具 → Application（应用）→ Cookies → https://music.apple.com。&#x0a;3. 复制名为 media-user-token 的值并粘贴到下方。" />
+                                <Button Margin="0,12,0,0"
+                                        HorizontalAlignment="Left"
+                                        Style="{StaticResource AppleSecondaryButtonStyle}"
+                                        Click="OpenAppleMusicButton_OnClick"
+                                        Content="打开 Apple Music 网页" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Margin="0,7,0,0"
+                                Style="{StaticResource AppleCardStyle}">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Foreground="{DynamicResource AppleTextBrush}"
+                                               FontSize="14"
+                                               FontWeight="SemiBold"
+                                               Text="登录令牌" />
+                                    <TextBlock x:Name="StoredStatusText"
+                                               Grid.Column="1"
+                                               Margin="16,0,0,0"
+                                               Foreground="{DynamicResource AppleAccentBrush}"
+                                               FontSize="12"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                                <PasswordBox x:Name="TokenBox"
+                                             Margin="0,10,0,0"
+                                             Style="{StaticResource ApplePasswordBoxStyle}"
+                                             PasswordChar="●"
+                                             ToolTip="media-user-token" />
+                                <TextBlock Margin="0,7,0,0"
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
+                                           FontSize="11"
+                                           Text="粘贴完整的 media-user-token；界面不会显示令牌内容。" />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock x:Name="ValidationText"
+                                   MinHeight="20"
+                                   Margin="2,7,2,0"
+                                   Foreground="#FFFF8A8A"
+                                   FontSize="12"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <Grid Grid.Row="1" Margin="0,18,0,0">
+                    <Button HorizontalAlignment="Left"
+                            Style="{StaticResource AppleSecondaryButtonStyle}"
+                            Click="ClearButton_OnClick"
+                            Content="清除已保存令牌" />
+                    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+                        <Button Margin="0,0,10,0"
+                                Style="{StaticResource AppleSecondaryButtonStyle}"
+                                Click="CancelButton_OnClick"
+                                Content="取消" />
+                        <Button Style="{StaticResource ApplePrimaryButtonStyle}"
+                                Click="SaveButton_OnClick"
+                                Content="加密保存并重新查询" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
 </Window>

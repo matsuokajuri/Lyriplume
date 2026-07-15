@@ -3,6 +3,13 @@ using System.IO;
 
 namespace AppleMusicDesktopLyrics.App;
 
+public enum ApplicationThemeMode
+{
+    System,
+    Light,
+    Dark
+}
+
 public sealed record LyricsAppearanceSettings
 {
     public double CurrentFontSize { get; init; } = 32;
@@ -17,6 +24,7 @@ public sealed record LyricsAppearanceSettings
     public string StrokeColor { get; init; } = "#D64B1C2A";
     public bool ShadowEnabled { get; init; } = true;
     public double OverlayWidth { get; init; } = 720;
+    public ApplicationThemeMode ThemeMode { get; init; } = ApplicationThemeMode.System;
 
     public LyricsAppearanceSettings Normalize() => this with
     {
@@ -26,6 +34,9 @@ public sealed record LyricsAppearanceSettings
         NextOpacity = Math.Clamp(NextOpacity, 0.1, 1),
         StrokeThickness = Math.Clamp(StrokeThickness, 0.25, 5),
         OverlayWidth = Math.Clamp(OverlayWidth, 560, 1600),
+        ThemeMode = Enum.IsDefined(typeof(ApplicationThemeMode), ThemeMode)
+            ? ThemeMode
+            : ApplicationThemeMode.System,
         FontFamily = string.IsNullOrWhiteSpace(FontFamily)
             ? "Microsoft YaHei UI"
             : FontFamily.Trim(),

@@ -12,36 +12,64 @@
         <SolidColorBrush x:Key="AppleSecondaryTextBrush" Color="#FFA8A8AD" />
         <SolidColorBrush x:Key="AppleAccentBrush" Color="#FFFA2D55" />
         <SolidColorBrush x:Key="AppleAccentHoverBrush" Color="#FFFF466B" />
+        <SolidColorBrush x:Key="AppleCardBorderBrush" Color="#18000000" />
+        <SolidColorBrush x:Key="AppleControlBrush" Color="#FF1F1F1F" />
+        <SolidColorBrush x:Key="AppleControlHoverBrush" Color="#FF292929" />
+        <SolidColorBrush x:Key="ApplePopupBrush" Color="#FF282828" />
+        <SolidColorBrush x:Key="AppleSecondaryButtonBrush" Color="#FF3A3A3C" />
+        <SolidColorBrush x:Key="AppleSecondaryButtonHoverBrush" Color="#FF4A4A4D" />
+        <SolidColorBrush x:Key="ApplePressedBrush" Color="#FF555555" />
+        <SolidColorBrush x:Key="AppleControlBorderHoverBrush" Color="#FF606064" />
+        <SolidColorBrush x:Key="AppleItemHoverBrush" Color="#FF3A3A3A" />
+        <SolidColorBrush x:Key="AppleSelectionBrush" Color="#FF3A3033" />
+        <SolidColorBrush x:Key="AppleSelectedTextBrush" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="AppleSwatchBorderBrush" Color="#66FFFFFF" />
+        <SolidColorBrush x:Key="AppleSliderTrackBrush" Color="#FF5A5A5E" />
+        <SolidColorBrush x:Key="AppleScrollThumbBrush" Color="#70FFFFFF" />
+        <SolidColorBrush x:Key="AppleScrollThumbHoverBrush" Color="#B0FFFFFF" />
+        <SolidColorBrush x:Key="AppleToggleTrackBrush" Color="#FF555558" />
+        <SolidColorBrush x:Key="AppleToggleBorderBrush" Color="#FF89898E" />
+        <SolidColorBrush x:Key="AppleToolTipBrush" Color="#F22B2B2B" />
+        <SolidColorBrush x:Key="AppleToolTipBorderBrush" Color="#FF505050" />
+        <SolidColorBrush x:Key="AppleWindowBorderBrush" Color="#FF555555" />
+        <SolidColorBrush x:Key="AppleMenuBrush" Color="#FA282828" />
+        <SolidColorBrush x:Key="AppleScoreBadgeBrush" Color="#FF443238" />
+        <SolidColorBrush x:Key="AppleScoreTextBrush" Color="#FFFF8AA1" />
+        <SolidColorBrush x:Key="AppleOverlayBackgroundBrush" Color="#E6202020" />
+        <SolidColorBrush x:Key="AppleOverlayBorderBrush" Color="#B34D4D4D" />
+        <SolidColorBrush x:Key="AppleOverlayToolbarTextBrush" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="AppleOverlayToolbarHoverBrush" Color="#26FFFFFF" />
+        <SolidColorBrush x:Key="AppleOverlayToolbarPressedBrush" Color="#42FFFFFF" />
 
         <Style x:Key="AppleTitleStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
             <Setter Property="FontFamily" Value="Segoe UI Variable Display, Microsoft YaHei UI" />
             <Setter Property="FontSize" Value="28" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 
         <Style x:Key="AppleSectionTitleStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
             <Setter Property="FontSize" Value="16" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="2,18,2,8" />
         </Style>
 
         <Style x:Key="AppleCardStyle" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource AppleSurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="#18000000" />
+            <Setter Property="Background" Value="{DynamicResource AppleSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppleCardBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="16,13" />
             <Setter Property="Margin" Value="0,0,0,7" />
         </Style>
 
-        <Style x:Key="AppleToolbarButtonStyle" TargetType="Button">
+        <Style x:Key="AppleWindowTitleButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="32" />
             <Setter Property="MinWidth" Value="34" />
             <Setter Property="Margin" Value="2,0" />
             <Setter Property="Padding" Value="8,0" />
-            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
@@ -58,12 +86,47 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="BackgroundBorder"
                                         Property="Background"
-                                        Value="#26FFFFFF" />
+                                        Value="{DynamicResource AppleSurfaceHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="BackgroundBorder"
                                         Property="Background"
-                                        Value="#42FFFFFF" />
+                                        Value="{DynamicResource ApplePressedBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="AppleToolbarButtonStyle" TargetType="Button">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinWidth" Value="34" />
+            <Setter Property="Margin" Value="2,0" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleOverlayToolbarTextBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BackgroundBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BackgroundBorder"
+                                        Property="Background"
+                                        Value="{DynamicResource AppleOverlayToolbarHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BackgroundBorder"
+                                        Property="Background"
+                                        Value="{DynamicResource AppleOverlayToolbarPressedBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.35" />
@@ -75,8 +138,8 @@
         </Style>
 
         <Style x:Key="AppleSecondaryButtonStyle" TargetType="Button">
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
-            <Setter Property="Background" Value="#FF3A3A3C" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppleSecondaryButtonBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="14,8" />
             <Setter Property="FontSize" Value="13" />
@@ -95,7 +158,7 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="BackgroundBorder"
                                         Property="Background"
-                                        Value="#FF4A4A4D" />
+                                        Value="{DynamicResource AppleSecondaryButtonHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="BackgroundBorder"
@@ -111,11 +174,11 @@
         <Style x:Key="ApplePrimaryButtonStyle"
                TargetType="Button"
                BasedOn="{StaticResource AppleSecondaryButtonStyle}">
-            <Setter Property="Background" Value="{StaticResource AppleAccentBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppleAccentBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Style.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="{StaticResource AppleAccentHoverBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource AppleAccentHoverBrush}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -124,11 +187,11 @@
             <Setter Property="Height" Value="34" />
             <Setter Property="MinWidth" Value="108" />
             <Setter Property="Padding" Value="9,5" />
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
-            <Setter Property="Background" Value="#FF1F1F1F" />
-            <Setter Property="BorderBrush" Value="{StaticResource AppleBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppleControlBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppleBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CaretBrush" Value="{StaticResource AppleAccentBrush}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource AppleAccentBrush}" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -144,10 +207,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TextBoxBorder" Property="BorderBrush" Value="#FF606064" />
+                                <Setter TargetName="TextBoxBorder" Property="BorderBrush" Value="{DynamicResource AppleControlBorderHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="TextBoxBorder" Property="BorderBrush" Value="{StaticResource AppleAccentBrush}" />
+                                <Setter TargetName="TextBoxBorder" Property="BorderBrush" Value="{DynamicResource AppleAccentBrush}" />
                                 <Setter TargetName="TextBoxBorder" Property="BorderThickness" Value="2" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -163,9 +226,9 @@
             <Setter Property="Height" Value="34" />
             <Setter Property="MinWidth" Value="220" />
             <Setter Property="Padding" Value="10,0,34,0" />
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
-            <Setter Property="Background" Value="#FF1F1F1F" />
-            <Setter Property="BorderBrush" Value="{StaticResource AppleBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppleControlBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppleBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="SnapsToDevicePixels" Value="True" />
             <Setter Property="Template">
@@ -186,7 +249,7 @@
                             <TextBlock Margin="0,0,12,0"
                                        HorizontalAlignment="Right"
                                        VerticalAlignment="Center"
-                                       Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                       Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                        FontSize="11"
                                        Text="&#xE70D;" />
@@ -210,8 +273,8 @@
                                         MaxHeight="300"
                                         Margin="0,4,0,0"
                                         Padding="4"
-                                        Background="#FF282828"
-                                        BorderBrush="{StaticResource AppleBorderBrush}"
+                                        Background="{DynamicResource ApplePopupBrush}"
+                                        BorderBrush="{DynamicResource AppleBorderBrush}"
                                         BorderThickness="1"
                                         CornerRadius="6">
                                     <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -222,11 +285,11 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ComboBorder" Property="Background" Value="#FF292929" />
-                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="#FF606064" />
+                                <Setter TargetName="ComboBorder" Property="Background" Value="{DynamicResource AppleControlHoverBrush}" />
+                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{DynamicResource AppleControlBorderHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{StaticResource AppleAccentBrush}" />
+                                <Setter TargetName="ComboBorder" Property="BorderBrush" Value="{DynamicResource AppleAccentBrush}" />
                                 <Setter TargetName="ComboBorder" Property="BorderThickness" Value="2" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
@@ -239,7 +302,7 @@
         </Style>
 
         <Style x:Key="WinUIComboBoxItemStyle" TargetType="ComboBoxItem">
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Padding" Value="10,7" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -256,11 +319,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="#FF3A3A3A" />
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource AppleItemHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="ItemBorder" Property="Background" Value="#FF453439" />
-                                <Setter Property="Foreground" Value="White" />
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource AppleSelectionBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AppleSelectedTextBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -280,9 +343,9 @@
         <Style x:Key="WinUIStepperButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="32" />
             <Setter Property="Height" Value="34" />
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
-            <Setter Property="Background" Value="#FF383838" />
-            <Setter Property="BorderBrush" Value="{StaticResource AppleBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppleSurfaceHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppleBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="17" />
             <Setter Property="Cursor" Value="Hand" />
@@ -298,10 +361,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="#FF484848" />
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource AppleSecondaryButtonHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ButtonBorder" Property="Background" Value="#FF555555" />
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="{DynamicResource ApplePressedBrush}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.35" />
@@ -316,7 +379,7 @@
             <Setter Property="Width" Value="36" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="0" />
-            <Setter Property="BorderBrush" Value="#66FFFFFF" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppleSwatchBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -354,7 +417,7 @@
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
                                                 <Border Height="4"
-                                                        Background="{StaticResource AppleAccentBrush}"
+                                                        Background="{DynamicResource AppleAccentBrush}"
                                                         CornerRadius="2" />
                                             </ControlTemplate>
                                         </RepeatButton.Template>
@@ -381,7 +444,7 @@
                                     <RepeatButton Command="Slider.IncreaseLarge">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Height="4" Background="#FF5A5A5E" CornerRadius="2" />
+                                                <Border Height="4" Background="{DynamicResource AppleSliderTrackBrush}" CornerRadius="2" />
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -410,11 +473,11 @@
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
                                                 <Border x:Name="ScrollThumb"
-                                                        Background="#70FFFFFF"
+                                                        Background="{DynamicResource AppleScrollThumbBrush}"
                                                         CornerRadius="2" />
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ScrollThumb" Property="Background" Value="#B0FFFFFF" />
+                                                        <Setter TargetName="ScrollThumb" Property="Background" Value="{DynamicResource AppleScrollThumbHoverBrush}" />
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -442,8 +505,8 @@
                             <Border x:Name="Track"
                                     Width="40"
                                     Height="22"
-                                    Background="#FF555558"
-                                    BorderBrush="#FF89898E"
+                                    Background="{DynamicResource AppleToggleTrackBrush}"
+                                    BorderBrush="{DynamicResource AppleToggleBorderBrush}"
                                     BorderThickness="1"
                                     CornerRadius="11" />
                             <Ellipse x:Name="Knob"
@@ -457,10 +520,10 @@
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track"
                                         Property="Background"
-                                        Value="{StaticResource AppleAccentBrush}" />
+                                        Value="{DynamicResource AppleAccentBrush}" />
                                 <Setter TargetName="Track"
                                         Property="BorderBrush"
-                                        Value="{StaticResource AppleAccentBrush}" />
+                                        Value="{DynamicResource AppleAccentBrush}" />
                                 <Setter TargetName="Knob"
                                         Property="Margin"
                                         Value="21,0,3,0" />
@@ -472,8 +535,8 @@
         </Style>
 
         <Style x:Key="AppleListBoxItemStyle" TargetType="ListBoxItem">
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
-            <Setter Property="Background" Value="{StaticResource AppleSurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppleSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Margin" Value="0,0,0,7" />
@@ -493,15 +556,15 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Card"
                                         Property="Background"
-                                        Value="{StaticResource AppleSurfaceHoverBrush}" />
+                                        Value="{DynamicResource AppleSurfaceHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="Card"
                                         Property="BorderBrush"
-                                        Value="{StaticResource AppleAccentBrush}" />
+                                        Value="{DynamicResource AppleAccentBrush}" />
                                 <Setter TargetName="Card"
                                         Property="Background"
-                                        Value="#FF3A3033" />
+                                        Value="{DynamicResource AppleSelectionBrush}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -512,7 +575,7 @@
         <Style TargetType="ToolTip">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
             <Setter Property="Placement" Value="Top" />
             <Setter Property="HorizontalOffset" Value="0" />
             <Setter Property="VerticalOffset" Value="-6" />
@@ -522,8 +585,8 @@
                     <ControlTemplate TargetType="ToolTip">
                         <Border Margin="8"
                                 Padding="10,6"
-                                Background="#F22B2B2B"
-                                BorderBrush="#FF505050"
+                                Background="{DynamicResource AppleToolTipBrush}"
+                                BorderBrush="{DynamicResource AppleToolTipBorderBrush}"
                                 BorderThickness="1"
                                 CornerRadius="6">
                             <Border.Effect>

@@ -12,8 +12,9 @@
         Background="Transparent"
         ResizeMode="CanResize"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
-    <Border Background="{StaticResource AppleBackgroundBrush}"
-            BorderBrush="#FF555555"
+    <Border x:Name="AnimatedRoot"
+            Background="{DynamicResource AppleBackgroundBrush}"
+            BorderBrush="{DynamicResource AppleWindowBorderBrush}"
             BorderThickness="1"
             CornerRadius="10">
         <Grid>
@@ -23,10 +24,10 @@
             </Grid.RowDefinitions>
             <Grid Margin="12,0,8,0" MouseLeftButtonDown="TitleBar_OnMouseLeftButtonDown">
                 <TextBlock VerticalAlignment="Center"
-                           Foreground="{StaticResource AppleSecondaryTextBrush}"
+                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
                            FontSize="13" Text="Apple Music 桌面歌词" />
                 <Button Width="34" Height="30" HorizontalAlignment="Right"
-                        Style="{StaticResource AppleToolbarButtonStyle}"
+                        Style="{StaticResource AppleWindowTitleButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                         FontSize="13" Click="CloseButton_OnClick" Content="&#xE711;" />
             </Grid>
@@ -40,17 +41,17 @@
                 <TextBlock Text="选择歌词来源" Style="{StaticResource AppleTitleStyle}" />
                 <StackPanel Grid.Row="1" Margin="0,8,0,18">
                     <TextBlock x:Name="TrackText"
-                               Foreground="{StaticResource AppleTextBrush}"
+                               Foreground="{DynamicResource AppleTextBrush}"
                                FontSize="16" FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="HintText" Margin="0,4,0,0"
-                               Foreground="{StaticResource AppleSecondaryTextBrush}"
+                               Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                FontSize="12" TextWrapping="Wrap"
                                Text="选中的歌词版本会被记住。" />
                 </StackPanel>
                 <ListBox x:Name="CandidateList" Grid.Row="2"
                          Padding="0" Background="Transparent" BorderThickness="0"
-                         Foreground="{StaticResource AppleTextBrush}"
+                         Foreground="{DynamicResource AppleTextBrush}"
                          ItemContainerStyle="{StaticResource AppleListBoxItemStyle}"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -67,17 +68,17 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <TextBlock Text="{Binding DisplayName}"
-                                               Foreground="{StaticResource AppleTextBrush}"
+                                               Foreground="{DynamicResource AppleTextBrush}"
                                                FontSize="15" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding AlbumName}" Margin="0,5,0,0"
-                                               Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                               Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                                FontSize="12" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <Border Grid.Column="1" Margin="18,0,0,0" Padding="9,4"
-                                        VerticalAlignment="Center" Background="#FF443238"
+                                        VerticalAlignment="Center" Background="{DynamicResource AppleScoreBadgeBrush}"
                                         CornerRadius="10">
-                                    <TextBlock Foreground="#FFFF8AA1" FontSize="11"
+                                    <TextBlock Foreground="{DynamicResource AppleScoreTextBrush}" FontSize="11"
                                                Text="{Binding Score, StringFormat=匹配分 {0:0.0}}" />
                                 </Border>
                             </Grid>

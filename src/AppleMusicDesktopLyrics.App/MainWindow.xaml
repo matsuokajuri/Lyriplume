@@ -22,8 +22,8 @@
           MouseLeftButtonDown="OverlayRoot_OnMouseLeftButtonDown">
         <Border x:Name="HoverBackground"
                 Margin="4"
-                Background="#E6202020"
-                BorderBrush="#B34D4D4D"
+                Background="{DynamicResource AppleOverlayBackgroundBrush}"
+                BorderBrush="{DynamicResource AppleOverlayBorderBrush}"
                 BorderThickness="1"
                 CornerRadius="12"
                 Opacity="0" />
@@ -112,9 +112,19 @@
                 FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                 FontSize="22"
                 Cursor="Hand"
+                Focusable="False"
+                FocusVisualStyle="{x:Null}"
                 ToolTip="解锁歌词"
                 Click="UnlockButton_OnClick"
                 Content="&#xE785;">
+            <Button.Template>
+                <ControlTemplate TargetType="{x:Type Button}">
+                    <Border Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Button.Template>
             <Button.Effect>
                 <DropShadowEffect Color="Black"
                                   Direction="315"

@@ -14,26 +14,27 @@
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI">
     <Window.Resources>
         <Style x:Key="SettingNameStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource AppleTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
             <Setter Property="FontSize" Value="14" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style x:Key="SettingHintStyle" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource AppleSecondaryTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleSecondaryTextBrush}" />
             <Setter Property="FontSize" Value="11" />
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Margin" Value="0,3,0,0" />
         </Style>
         <Style x:Key="InlineValueStyle" TargetType="TextBlock">
             <Setter Property="Width" Value="48" />
-            <Setter Property="Foreground" Value="{StaticResource AppleSecondaryTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleSecondaryTextBrush}" />
             <Setter Property="TextAlignment" Value="Right" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
     </Window.Resources>
 
-    <Border Background="{StaticResource AppleBackgroundBrush}"
-            BorderBrush="#FF555555"
+    <Border x:Name="AnimatedRoot"
+            Background="{DynamicResource AppleBackgroundBrush}"
+            BorderBrush="{DynamicResource AppleWindowBorderBrush}"
             BorderThickness="1"
             CornerRadius="10">
         <Grid>
@@ -46,13 +47,13 @@
                   Margin="12,0,8,0"
                   MouseLeftButtonDown="TitleBar_OnMouseLeftButtonDown">
                 <TextBlock VerticalAlignment="Center"
-                           Foreground="{StaticResource AppleSecondaryTextBrush}"
+                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
                            FontSize="13"
                            Text="Apple Music 桌面歌词" />
                 <Button Width="34"
                         Height="30"
                         HorizontalAlignment="Right"
-                        Style="{StaticResource AppleToolbarButtonStyle}"
+                        Style="{StaticResource AppleWindowTitleButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                         FontSize="13"
                         Click="CloseButton_OnClick"
@@ -67,17 +68,17 @@
                 <Border Width="292"
                         Margin="0,6,0,0"
                         Padding="14"
-                        Background="#FF282828"
-                        BorderBrush="{StaticResource AppleBorderBrush}"
+                        Background="{DynamicResource ApplePopupBrush}"
+                        BorderBrush="{DynamicResource AppleBorderBrush}"
                         BorderThickness="1"
                         CornerRadius="8">
                     <StackPanel>
-                        <TextBlock Foreground="{StaticResource AppleTextBrush}"
+                        <TextBlock Foreground="{DynamicResource AppleTextBrush}"
                                    FontSize="14"
                                    FontWeight="SemiBold"
                                    Text="选择颜色" />
                         <TextBlock Margin="0,3,0,12"
-                                   Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                   Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                    FontSize="11"
                                    Text="选择色板颜色，或输入精确的十六进制值。" />
                         <UniformGrid x:Name="ColorPaletteGrid" Columns="8" />
@@ -116,7 +117,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock VerticalAlignment="Center"
-                                           Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                            Text="当前" />
                                 <StackPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal">
                                     <Button Style="{StaticResource WinUIStepperButtonStyle}"
@@ -130,7 +131,7 @@
                                             Click="CurrentFontIncrease_OnClick" Content="+" />
                                 </StackPanel>
                                 <TextBlock Grid.Row="1" VerticalAlignment="Center"
-                                           Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                            Text="下一句" />
                                 <StackPanel Grid.Row="1" Grid.Column="1"
                                             HorizontalAlignment="Right" Orientation="Horizontal">
@@ -167,7 +168,7 @@
                                         <ColumnDefinition Width="44" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock VerticalAlignment="Center"
-                                               Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                               Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                                Text="当前歌词" />
                                     <TextBox x:Name="CurrentColorBox" Grid.Column="1"
                                              Style="{StaticResource AppleTextBoxStyle}"
@@ -185,7 +186,7 @@
                                         <ColumnDefinition Width="44" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock VerticalAlignment="Center"
-                                               Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                               Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                                Text="下一句" />
                                     <TextBox x:Name="NextColorBox" Grid.Column="1"
                                              Style="{StaticResource AppleTextBoxStyle}"
@@ -222,7 +223,7 @@
                                     <ColumnDefinition Width="54" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock VerticalAlignment="Center"
-                                           Foreground="{StaticResource AppleSecondaryTextBrush}" Text="当前" />
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}" Text="当前" />
                                 <Slider x:Name="CurrentOpacitySlider" Grid.Column="1"
                                         Style="{StaticResource WinUISliderStyle}"
                                         Minimum="0.1" Maximum="1" TickFrequency="0.05"
@@ -231,7 +232,7 @@
                                            Style="{StaticResource InlineValueStyle}"
                                            Text="{Binding ElementName=CurrentOpacitySlider, Path=Value, StringFormat={}{0:P0}}" />
                                 <TextBlock Grid.Row="1" VerticalAlignment="Center"
-                                           Foreground="{StaticResource AppleSecondaryTextBrush}" Text="下一句" />
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}" Text="下一句" />
                                 <Slider x:Name="NextOpacitySlider" Grid.Row="1" Grid.Column="1"
                                         Style="{StaticResource WinUISliderStyle}"
                                         Minimum="0.1" Maximum="1" TickFrequency="0.05"
@@ -283,7 +284,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock VerticalAlignment="Center"
-                                           Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                            Text="描边粗细" />
                                 <StackPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal">
                                     <Button Style="{StaticResource WinUIStepperButtonStyle}"
@@ -305,7 +306,7 @@
                                     <ColumnDefinition Width="44" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock VerticalAlignment="Center"
-                                           Foreground="{StaticResource AppleSecondaryTextBrush}"
+                                           Foreground="{DynamicResource AppleSecondaryTextBrush}"
                                            Text="描边颜色" />
                                 <TextBox x:Name="StrokeColorBox" Grid.Column="1"
                                          Style="{StaticResource AppleTextBoxStyle}"
@@ -372,6 +373,26 @@
                     </Border>
 
                     <TextBlock Style="{StaticResource AppleSectionTitleStyle}" Text="应用" />
+                    <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}"
+                                           Text="应用主题" />
+                                <TextBlock Style="{StaticResource SettingHintStyle}"
+                                           Text="可跟随 Windows 应用主题，或固定使用浅色和深色。" />
+                            </StackPanel>
+                            <ComboBox x:Name="ThemeModeBox"
+                                      Grid.Column="1"
+                                      MinWidth="180"
+                                      Style="{StaticResource AppleComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                      SelectionChanged="AppearanceControl_OnChanged" />
+                        </Grid>
+                    </Border>
                     <Border Style="{StaticResource AppleCardStyle}">
                         <Grid>
                             <Grid.ColumnDefinitions>

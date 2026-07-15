@@ -35,6 +35,7 @@ public partial class SettingsWindow : Window
     {
         _settings = settings.Normalize();
         InitializeComponent();
+        _ = new WindowTransition(this, AnimatedRoot);
         BuildColorPalette();
 
         FontFamilyBox.ItemsSource = Fonts.SystemFontFamilies
@@ -42,6 +43,14 @@ public partial class SettingsWindow : Window
             .Distinct(StringComparer.CurrentCultureIgnoreCase)
             .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
+        ThemeModeBox.ItemsSource = new ThemeModeOption[]
+        {
+            new ThemeModeOption(ApplicationThemeMode.System, "跟随系统"),
+            new ThemeModeOption(ApplicationThemeMode.Light, "浅色"),
+            new ThemeModeOption(ApplicationThemeMode.Dark, "深色")
+        };
+        ThemeModeBox.DisplayMemberPath = nameof(ThemeModeOption.DisplayName);
+        ThemeModeBox.SelectedValuePath = nameof(ThemeModeOption.Mode);
         LoadSettingsIntoControls();
         _isLoading = false;
     }
@@ -78,6 +87,7 @@ public partial class SettingsWindow : Window
         StrokeToggle.IsChecked = _settings.StrokeEnabled;
         StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
         ShadowToggle.IsChecked = _settings.ShadowEnabled;
+        ThemeModeBox.SelectedValue = _settings.ThemeMode;
         UpdateColorPreviews();
     }
 
@@ -158,7 +168,10 @@ public partial class SettingsWindow : Window
             StrokeEnabled = StrokeToggle.IsChecked == true,
             StrokeThickness = ReadNumber(StrokeThicknessBox, _settings.StrokeThickness),
             StrokeColor = StrokeColorBox.Text,
-            ShadowEnabled = ShadowToggle.IsChecked == true
+            ShadowEnabled = ShadowToggle.IsChecked == true,
+            ThemeMode = ThemeModeBox.SelectedValue is ApplicationThemeMode themeMode
+                ? themeMode
+                : _settings.ThemeMode
         }).Normalize();
 
         _isLoading = true;
@@ -272,4 +285,11 @@ public partial class SettingsWindow : Window
         ToggleLyricsRequested?.Invoke();
     private void AuthorizationButton_OnClick(object sender, RoutedEventArgs e) =>
         AuthorizationRequested?.Invoke();
+
+    private sealed record ThemeModeOption(
+        ApplicationThemeMode Mode,
+        string DisplayName)
+    {
+        public override string ToString() => DisplayName;
+    }
 }

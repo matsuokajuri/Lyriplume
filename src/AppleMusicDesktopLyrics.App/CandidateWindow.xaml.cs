@@ -13,6 +13,7 @@ public partial class CandidateWindow : Window
     {
         _coordinator = coordinator;
         InitializeComponent();
+        _ = new WindowTransition(this, AnimatedRoot);
         Refresh(selection);
     }
 

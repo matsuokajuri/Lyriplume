@@ -7,6 +7,8 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var settings = new LyricsAppearanceSettingsStore().Load();
+        AppThemeManager.Initialize(settings.ThemeMode);
         DispatcherUnhandledException += (_, args) =>
         {
             System.Windows.MessageBox.Show(
