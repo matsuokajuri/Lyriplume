@@ -194,6 +194,75 @@ if (args.Contains("--verify-stable-track-cache", StringComparer.OrdinalIgnoreCas
     return;
 }
 
+if (args.Contains("--verify-furigana", StringComparer.OrdinalIgnoreCase))
+{
+    var service = new JapaneseFuriganaService();
+    const string sample = "割り切る人は黙った";
+    var segments = service.CreateSegments(sample);
+    var reconstructed = string.Concat(segments.Select(segment => segment.Text));
+    var kanaOnly = service.CreateSegments("きみのなは");
+    var celebration = service.CreateSegments("お祝い");
+    LyricLine[] mislabeledJapaneseLines =
+    [
+        new(
+            TimeSpan.Zero,
+            "静かな朝の駅前で 新しい傘を買う",
+            LanguageTag: "en"),
+        new(
+            TimeSpan.FromSeconds(4),
+            "図書館へ歩いて 午後の予定は未定",
+            LanguageTag: "en")
+    ];
+    var mislabeledProfile = new LyricsLanguageService().Analyze(mislabeledJapaneseLines);
+    var genuineEnglishProfile = new LyricsLanguageService().Analyze(
+    [
+        new LyricLine(
+            TimeSpan.Zero,
+            "I will always be with you",
+            LanguageTag: "en")
+    ]);
+    var hasKatakanaReading = segments
+        .Where(segment => segment.Reading is not null)
+        .SelectMany(segment => segment.Reading!.EnumerateRunes())
+        .Any(rune => rune.Value is >= 0x30a1 and <= 0x30f6);
+    if (reconstructed != sample
+        || !segments.Any(segment => segment is { Text: "割", Reading: "わ" })
+        || !segments.Any(segment => segment is { Text: "切", Reading: "き" })
+        || !segments.Any(segment => segment is { Text: "黙", Reading: "だま" })
+        || segments.Any(segment => segment.Text.Contains("割り切る", StringComparison.Ordinal)
+            && segment.HasReading)
+        || segments.Any(segment => segment.Text.Contains("黙っ", StringComparison.Ordinal)
+            && segment.HasReading)
+        || !celebration.Any(segment => segment is { Text: "祝", Reading: "いわ" })
+        || hasKatakanaReading
+        || kanaOnly.Any(segment => segment.HasReading)
+        || mislabeledProfile.OverallLanguage != LyricsLanguage.Japanese
+        || mislabeledProfile.LineLanguages.Any(language => language != LyricsLanguage.Japanese)
+        || genuineEnglishProfile.OverallLanguage != LyricsLanguage.English)
+    {
+        throw new InvalidOperationException("日语振假名生成验证失败。");
+    }
+
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        sample,
+        reconstructed,
+        segments = segments.Select(segment => new
+        {
+            segment.Text,
+            segment.Reading
+        }),
+        celebration = celebration.Select(segment => new
+        {
+            segment.Text,
+            segment.Reading
+        }),
+        mislabeledEnglishTagResolvedAs = mislabeledProfile.OverallLanguage,
+        genuineEnglishResolvedAs = genuineEnglishProfile.OverallLanguage
+    }, new JsonSerializerOptions { WriteIndented = true }));
+    return;
+}
+
 using var coordinator = new LyricsCoordinator();
 await coordinator.InitializeAsync();
 var selection = coordinator.CurrentSelection;

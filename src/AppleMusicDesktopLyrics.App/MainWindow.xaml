@@ -72,6 +72,15 @@
                         ToolTip="歌词提前 0.5 秒"
                         Click="AdvanceButton_OnClick"
                         Content="+0.5s" />
+                <Button x:Name="FuriganaButton"
+                        Style="{StaticResource AppleToolbarButtonStyle}"
+                        FontFamily="Yu Gothic UI, Meiryo UI"
+                        FontSize="15"
+                        FontWeight="SemiBold"
+                        IsEnabled="False"
+                        ToolTip="仅在日语歌词中可用"
+                        Click="FuriganaButton_OnClick"
+                        Content="あ" />
                 <Button x:Name="ChooseButton"
                         Style="{StaticResource AppleToolbarButtonStyle}"
                         FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
@@ -128,9 +137,9 @@
             <Button.Effect>
                 <DropShadowEffect Color="Black"
                                   Direction="315"
-                                  BlurRadius="14"
-                                  ShadowDepth="7"
-                                  Opacity="0.58"
+                                  BlurRadius="8"
+                                  ShadowDepth="4"
+                                  Opacity="0.4"
                                   RenderingBias="Quality" />
             </Button.Effect>
         </Button>

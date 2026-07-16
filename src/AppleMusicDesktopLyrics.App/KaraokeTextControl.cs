@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using AppleMusicDesktopLyrics.Core.Models;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
@@ -14,6 +15,9 @@ namespace AppleMusicDesktopLyrics.App;
 
 public sealed class KaraokeTextControl : FrameworkElement
 {
+    private const double RubyFontScale = 0.42;
+    private IReadOnlyList<FuriganaSegment>? _furiganaSegments;
+
     public static readonly DependencyProperty TextProperty = DependencyProperty.Register(
         nameof(Text),
         typeof(string),
@@ -129,6 +133,17 @@ public sealed class KaraokeTextControl : FrameworkElement
         set => SetValue(StrokeThicknessProperty, value);
     }
 
+    public IReadOnlyList<FuriganaSegment>? FuriganaSegments
+    {
+        get => _furiganaSegments;
+        set
+        {
+            _furiganaSegments = value;
+            InvalidateMeasure();
+            InvalidateVisual();
+        }
+    }
+
     protected override Size MeasureOverride(Size availableSize)
     {
         var width = double.IsInfinity(availableSize.Width) ? 340 : availableSize.Width;
@@ -145,27 +160,140 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var formattedText = new FormattedText(
+        var typeface = new Typeface(
+            FontFamily,
+            FontStyles.Normal,
+            FontWeight,
+            FontStretches.Normal);
+        if (FuriganaSegments is { Count: > 0 }
+            && FuriganaSegments.Any(segment => segment.HasReading))
+        {
+            DrawWithFurigana(drawingContext, pixelsPerDip, typeface);
+            return;
+        }
+
+        var formattedText = CreateFormattedText(
             Text,
+            typeface,
+            FontSize,
+            pixelsPerDip);
+        formattedText.MaxTextWidth = Math.Max(1, ActualWidth - 16);
+        formattedText.MaxTextHeight = Math.Max(1, ActualHeight - 4);
+        formattedText.TextAlignment = TextAlignment.Center;
+        formattedText.Trimming = TextTrimming.CharacterEllipsis;
+        var origin = new Point(8, Math.Max(1, (ActualHeight - formattedText.Height) / 2));
+        DrawTextGeometry(drawingContext, formattedText, origin, StrokeThickness);
+    }
+
+    private void DrawWithFurigana(
+        System.Windows.Media.DrawingContext drawingContext,
+        double pixelsPerDip,
+        Typeface typeface)
+    {
+        var rubyFontSize = Math.Max(8, FontSize * RubyFontScale);
+        var layouts = FuriganaSegments!
+            .Select(segment =>
+            {
+                var baseText = CreateFormattedText(
+                    segment.Text,
+                    typeface,
+                    FontSize,
+                    pixelsPerDip);
+                var rubyText = segment.HasReading
+                    ? CreateFormattedText(
+                        segment.Reading!,
+                        typeface,
+                        rubyFontSize,
+                        pixelsPerDip)
+                    : null;
+                return new RubyLayoutSegment(
+                    baseText,
+                    rubyText,
+                    Math.Max(
+                        baseText.WidthIncludingTrailingWhitespace,
+                        rubyText?.WidthIncludingTrailingWhitespace ?? 0));
+            })
+            .ToArray();
+        var totalWidth = layouts.Sum(layout => layout.Width);
+        if (totalWidth <= 0)
+        {
+            return;
+        }
+
+        var availableWidth = Math.Max(1, ActualWidth - 16);
+        var scale = Math.Min(1, availableWidth / totalWidth);
+        var baseHeight = layouts.Max(layout => layout.Base.Height);
+        var rubyHeight = layouts
+            .Where(layout => layout.Ruby is not null)
+            .Select(layout => layout.Ruby!.Height)
+            .DefaultIfEmpty(0)
+            .Max();
+        var gap = Math.Max(1, FontSize * 0.035);
+        var contentHeight = baseHeight + rubyHeight + gap;
+        var logicalWidth = ActualWidth / scale;
+        var logicalHeight = ActualHeight / scale;
+        var x = (logicalWidth - totalWidth) / 2;
+        var rubyY = Math.Max(0, (logicalHeight - contentHeight) / 2);
+        var baseY = rubyY + rubyHeight + gap;
+
+        drawingContext.PushTransform(new ScaleTransform(scale, scale));
+        foreach (var layout in layouts)
+        {
+            if (layout.Ruby is not null)
+            {
+                DrawTextGeometry(
+                    drawingContext,
+                    layout.Ruby,
+                    new Point(
+                        x + (layout.Width - layout.Ruby.WidthIncludingTrailingWhitespace) / 2,
+                        rubyY),
+                    StrokeThickness * 0.65);
+            }
+
+            DrawTextGeometry(
+                drawingContext,
+                layout.Base,
+                new Point(
+                    x + (layout.Width - layout.Base.WidthIncludingTrailingWhitespace) / 2,
+                    baseY),
+                StrokeThickness);
+            x += layout.Width;
+        }
+
+        drawingContext.Pop();
+    }
+
+    private FormattedText CreateFormattedText(
+        string text,
+        Typeface typeface,
+        double fontSize,
+        double pixelsPerDip) => new(
+            text,
             TextCulture,
             System.Windows.FlowDirection.LeftToRight,
-            new Typeface(FontFamily, FontStyles.Normal, FontWeight, FontStretches.Normal),
-            FontSize,
+            typeface,
+            fontSize,
             BaseBrush,
-            pixelsPerDip)
-        {
-            MaxTextWidth = Math.Max(1, ActualWidth - 16),
-            MaxTextHeight = Math.Max(1, ActualHeight - 4),
-            TextAlignment = TextAlignment.Center,
-            Trimming = TextTrimming.CharacterEllipsis
-        };
-        var origin = new Point(8, Math.Max(1, (ActualHeight - formattedText.Height) / 2));
+            pixelsPerDip);
+
+    private void DrawTextGeometry(
+        System.Windows.Media.DrawingContext drawingContext,
+        FormattedText formattedText,
+        Point origin,
+        double strokeThickness)
+    {
         var geometry = formattedText.BuildGeometry(origin);
 
         drawingContext.DrawGeometry(
             BaseBrush,
-            StrokeThickness > 0 ? new System.Windows.Media.Pen(StrokeBrush, StrokeThickness) : null,
+            strokeThickness > 0
+                ? new System.Windows.Media.Pen(StrokeBrush, strokeThickness)
+                : null,
             geometry);
-
     }
+
+    private sealed record RubyLayoutSegment(
+        FormattedText Base,
+        FormattedText? Ruby,
+        double Width);
 }

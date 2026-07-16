@@ -345,6 +345,23 @@
                     </Border>
 
                     <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}" Text="显示振假名" />
+                                <TextBlock Style="{StaticResource SettingHintStyle}"
+                                           Text="日语歌词中，在含汉字的词语上方显示平假名读音。" />
+                            </StackPanel>
+                            <CheckBox x:Name="FuriganaToggle" Grid.Column="1"
+                                      Style="{StaticResource AppleToggleStyle}"
+                                      Click="AppearanceControl_OnChanged" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource AppleCardStyle}">
                         <StackPanel>
                             <TextBlock Style="{StaticResource SettingNameStyle}" Text="按歌词语言选择字体" />
                             <TextBlock Margin="0,0,0,14" Style="{StaticResource SettingHintStyle}"

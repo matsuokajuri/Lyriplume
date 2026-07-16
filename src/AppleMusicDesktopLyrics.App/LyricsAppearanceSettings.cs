@@ -27,6 +27,7 @@ public sealed record LyricsAppearanceSettings
     public string KoreanFontFamily { get; init; } = "";
     public ChineseLyricsConversionMode ChineseConversionMode { get; init; } =
         ChineseLyricsConversionMode.Unchanged;
+    public bool FuriganaEnabled { get; init; }
     public bool StrokeEnabled { get; init; } = true;
     public double StrokeThickness { get; init; } = 1.35;
     public string StrokeColor { get; init; } = "#D64B1C2A";

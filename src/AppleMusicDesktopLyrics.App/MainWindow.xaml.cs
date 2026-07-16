@@ -28,12 +28,14 @@ public partial class MainWindow : Window
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
     private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
     private readonly LyricsLanguageService _lyricsLanguageService = new();
+    private readonly JapaneseFuriganaService _furiganaService = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly DispatcherTimer _lockedHoverTimer;
     private readonly System.Drawing.Icon _appIcon;
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly List<LyricsDisplayEntry> _displayEntries = [];
     private CandidateWindow? _candidateWindow;
+    private SettingsWindow? _settingsWindow;
     private TrayMenuWindow? _trayMenuWindow;
     private LyricsAppearanceSettings _appearance = new();
     private int _displayedLyricIndex = int.MinValue;
@@ -47,6 +49,7 @@ public partial class MainWindow : Window
     private HwndSource? _windowSource;
     private GlobalHotkeyGesture? _registeredShowLyricsHotkey;
     private string? _showLyricsHotkeyError;
+    private bool _hasJapaneseLyrics;
 
     public MainWindow()
     {
@@ -185,6 +188,7 @@ public partial class MainWindow : Window
         _displayedLyricIndex = int.MinValue;
         _lastLyricsPosition = null;
         _displayEntries.Clear();
+        _hasJapaneseLyrics = false;
         Title = $"{selection.Track.Title} — {selection.Track.Artist}" +
             (selection.Selected is null
                 ? string.Empty
@@ -198,10 +202,15 @@ public partial class MainWindow : Window
         {
             BuildDisplayEntries(selection);
             LyricsViewport.SetLines(_displayEntries.Select(entry =>
-                new LyricsDisplayLine(entry.Text, entry.Language)));
+                new LyricsDisplayLine(
+                    entry.Text,
+                    entry.Language,
+                    entry.FuriganaSegments)));
             UpdateCurrentLine();
         }
 
+        UpdateFuriganaButtonState();
+        ApplyLyricsAppearance(true);
         _candidateWindow?.Refresh(selection);
         PlaybackDiagnostics.Write("lyrics.selection", new
         {
@@ -288,6 +297,8 @@ public partial class MainWindow : Window
         }
 
         var languageProfile = _lyricsLanguageService.Analyze(selection.Lines);
+        _hasJapaneseLyrics = languageProfile.OverallLanguage == LyricsLanguage.Japanese
+            || languageProfile.LineLanguages.Contains(LyricsLanguage.Japanese);
         var interludeLanguage = LyricsLanguageService.ResolveDisplayLanguage(
             languageProfile.OverallLanguage,
             _appearance.ChineseConversionMode);
@@ -311,10 +322,22 @@ public partial class MainWindow : Window
                 line.Text,
                 detectedLanguage,
                 _appearance.ChineseConversionMode);
+            IReadOnlyList<FuriganaSegment>? furiganaSegments = null;
+            if (_appearance.FuriganaEnabled
+                && displayLanguage == LyricsLanguage.Japanese)
+            {
+                var generated = _furiganaService.CreateSegments(displayText);
+                if (generated.Any(segment => segment.HasReading))
+                {
+                    furiganaSegments = generated;
+                }
+            }
+
             _displayEntries.Add(new LyricsDisplayEntry(
                 line.Start,
                 displayText,
-                displayLanguage));
+                displayLanguage,
+                furiganaSegments));
 
             var nextStart = index + 1 < selection.Lines.Count
                 ? selection.Lines[index + 1].Start
@@ -362,6 +385,39 @@ public partial class MainWindow : Window
     }
 
     private void ChooseButton_OnClick(object sender, RoutedEventArgs e) => OpenCandidateWindow();
+
+    private void FuriganaButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!_hasJapaneseLyrics)
+        {
+            return;
+        }
+
+        _appearance = (_appearance with
+        {
+            FuriganaEnabled = !_appearance.FuriganaEnabled
+        }).Normalize();
+        RebuildDisplayedLyrics();
+        ApplyLyricsAppearance(true);
+        UpdateFuriganaButtonState();
+        _settingsWindow?.UpdateFuriganaEnabled(_appearance.FuriganaEnabled);
+        _appearanceStore.Save(_appearance);
+    }
+
+    private void UpdateFuriganaButtonState()
+    {
+        FuriganaButton.IsEnabled = _hasJapaneseLyrics;
+        FuriganaButton.ToolTip = !_hasJapaneseLyrics
+            ? "仅在日语歌词中可用"
+            : _appearance.FuriganaEnabled
+                ? "隐藏振假名"
+                : "显示振假名";
+        FuriganaButton.SetResourceReference(
+            System.Windows.Controls.Control.ForegroundProperty,
+            _hasJapaneseLyrics && _appearance.FuriganaEnabled
+                ? "AppleAccentBrush"
+                : "AppleOverlayToolbarTextBrush");
+    }
 
     private async void PreviousButton_OnClick(object sender, RoutedEventArgs e) =>
         await RunPlaybackCommandAsync(_coordinator.Playback.SkipPreviousAsync);
@@ -531,18 +587,29 @@ public partial class MainWindow : Window
 
     private void OpenSettingsWindow()
     {
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+
         var window = new SettingsWindow(_appearance) { Owner = this };
+        _settingsWindow = window;
         window.SettingsChanged += settings =>
         {
             var conversionChanged = _appearance.ChineseConversionMode
                 != settings.ChineseConversionMode;
+            var furiganaChanged = _appearance.FuriganaEnabled
+                != settings.FuriganaEnabled;
             _appearance = settings.Normalize();
             AppThemeManager.SetMode(_appearance.ThemeMode);
-            ApplyLyricsAppearance(true);
-            if (conversionChanged)
+            if (conversionChanged || furiganaChanged)
             {
                 RebuildDisplayedLyrics();
             }
+
+            ApplyLyricsAppearance(true);
+            UpdateFuriganaButtonState();
             _appearanceStore.Save(_appearance);
         };
         window.OffsetAdjustmentRequested += async delta =>
@@ -581,6 +648,7 @@ public partial class MainWindow : Window
         window.UpdateShowLyricsHotkey(
             _appearance.ShowLyricsHotkey,
             _showLyricsHotkeyError);
+        window.Closed += (_, _) => _settingsWindow = null;
         window.Show();
     }
 
@@ -598,7 +666,10 @@ public partial class MainWindow : Window
         _displayEntries.Clear();
         BuildDisplayEntries(selection);
         LyricsViewport.SetLines(_displayEntries.Select(entry =>
-            new LyricsDisplayLine(entry.Text, entry.Language)));
+            new LyricsDisplayLine(
+                entry.Text,
+                entry.Language,
+                entry.FuriganaSegments)));
         UpdateCurrentLine();
     }
 
@@ -952,5 +1023,6 @@ public partial class MainWindow : Window
     private sealed record LyricsDisplayEntry(
         TimeSpan Start,
         string Text,
-        LyricsLanguage Language);
+        LyricsLanguage Language,
+        IReadOnlyList<FuriganaSegment>? FuriganaSegments = null);
 }

@@ -13,7 +13,10 @@ using MediaFontFamily = System.Windows.Media.FontFamily;
 
 namespace AppleMusicDesktopLyrics.App;
 
-public sealed record LyricsDisplayLine(string Text, LyricsLanguage Language);
+public sealed record LyricsDisplayLine(
+    string Text,
+    LyricsLanguage Language,
+    IReadOnlyList<FuriganaSegment>? FuriganaSegments = null);
 
 /// <summary>
 /// Keeps every lyric line alive for the lifetime of the current selection and
@@ -48,6 +51,7 @@ public sealed class RetainedLyricsControl : Grid
     private double _currentFontSize = 32;
     private double _strokeThickness = 1.35;
     private double _lineSlotHeight = MinimumLineSlotHeight;
+    private bool _hasFurigana;
     private LyricsAppearanceSettings _appearance = new LyricsAppearanceSettings().Normalize();
     private Effect? _textEffect;
 
@@ -80,14 +84,7 @@ public sealed class RetainedLyricsControl : Grid
         _currentOpacity = settings.CurrentOpacity;
         _futureLineOpacity = settings.NextOpacity;
         _strokeThickness = settings.StrokeEnabled ? settings.StrokeThickness : 0;
-        var largestFontSize = Math.Max(settings.CurrentFontSize, settings.NextFontSize);
-        var largestScale = Math.Max(1, _futureLineScale);
-        _lineSlotHeight = Math.Max(
-            MinimumLineSlotHeight,
-            Math.Ceiling(
-                largestFontSize * 1.5
-                + TextRenderPadding
-                + _strokeThickness * 2 * largestScale));
+        RecalculateLineSlotHeight();
         HighlightBrush = CreateBrush(settings.CurrentColor);
         SecondaryBrush = CreateBrush(settings.NextColor);
         StrokeBrush = CreateBrush(settings.StrokeColor);
@@ -96,9 +93,9 @@ public sealed class RetainedLyricsControl : Grid
             {
                 Color = Colors.Black,
                 Direction = 315,
-                BlurRadius = 14,
-                ShadowDepth = 7,
-                Opacity = 0.58,
+                BlurRadius = 8,
+                ShadowDepth = 4,
+                Opacity = 0.4,
                 RenderingBias = RenderingBias.Quality
             }
             : null;
@@ -115,14 +112,18 @@ public sealed class RetainedLyricsControl : Grid
 
     public void SetLines(IEnumerable<LyricsDisplayLine> lines)
     {
+        var materializedLines = lines.ToArray();
         StopAnimations();
         _lineCanvas.Children.Clear();
         _lines.Clear();
         _activeIndex = -1;
         _scrollTransform.Y = 0;
         _scrollSpring.SetPosition(0);
+        _hasFurigana = materializedLines.Any(line =>
+            line.FuriganaSegments?.Any(segment => segment.HasReading) == true);
+        RecalculateLineSlotHeight();
 
-        foreach (var line in lines)
+        foreach (var line in materializedLines)
         {
             var visual = CreateLineVisual(line);
             Canvas.SetTop(visual.Container, _lines.Count * _lineSlotHeight);
@@ -181,8 +182,16 @@ public sealed class RetainedLyricsControl : Grid
             RenderTransformOrigin = new System.Windows.Point(0.5, 0.5),
             IsHitTestVisible = false
         };
-        var secondary = CreateTextLayer(line.Text, SecondaryBrush, line.Language);
-        var highlight = CreateTextLayer(line.Text, HighlightBrush, line.Language);
+        var secondary = CreateTextLayer(
+            line.Text,
+            SecondaryBrush,
+            line.Language,
+            line.FuriganaSegments);
+        var highlight = CreateTextLayer(
+            line.Text,
+            HighlightBrush,
+            line.Language,
+            line.FuriganaSegments);
         secondary.Opacity = 0;
         highlight.Opacity = 0;
         container.Children.Add(secondary);
@@ -199,9 +208,11 @@ public sealed class RetainedLyricsControl : Grid
     private KaraokeTextControl CreateTextLayer(
         string text,
         MediaBrush baseBrush,
-        LyricsLanguage language) => new()
+        LyricsLanguage language,
+        IReadOnlyList<FuriganaSegment>? furiganaSegments) => new()
     {
         Text = text,
+        FuriganaSegments = furiganaSegments,
         Margin = new Thickness(8, 0, 8, 0),
         FontSize = _currentFontSize,
         FontFamily = ResolveFontFamily(language),
@@ -239,6 +250,24 @@ public sealed class RetainedLyricsControl : Grid
         LyricsLanguage.English => CultureInfo.GetCultureInfo("en-US"),
         _ => CultureInfo.CurrentUICulture
     };
+
+    private void RecalculateLineSlotHeight()
+    {
+        var largestFontSize = Math.Max(
+            _appearance.CurrentFontSize,
+            _appearance.NextFontSize);
+        var largestScale = Math.Max(1, _futureLineScale);
+        var furiganaHeight = _hasFurigana
+            ? _appearance.CurrentFontSize * 0.5
+            : 0;
+        _lineSlotHeight = Math.Max(
+            MinimumLineSlotHeight,
+            Math.Ceiling(
+                largestFontSize * 1.5
+                + furiganaHeight
+                + TextRenderPadding
+                + _strokeThickness * 2 * largestScale));
+    }
 
     private void ApplyCurrentVisualState()
     {

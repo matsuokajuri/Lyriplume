@@ -99,6 +99,14 @@ public partial class SettingsWindow : Window
     public void UpdatePlaybackOffset(TimeSpan offset) =>
         OffsetText.Text = $"当前 {offset.TotalSeconds:+0.0;-0.0;0.0} 秒";
 
+    public void UpdateFuriganaEnabled(bool enabled)
+    {
+        _settings = _settings with { FuriganaEnabled = enabled };
+        _isLoading = true;
+        FuriganaToggle.IsChecked = enabled;
+        _isLoading = false;
+    }
+
     public void UpdateShowLyricsHotkey(string value, string? errorMessage = null)
     {
         _settings = (_settings with { ShowLyricsHotkey = value }).Normalize();
@@ -130,6 +138,7 @@ public partial class SettingsWindow : Window
         SelectFont(EnglishFontBox, _settings.EnglishFontFamily);
         SelectFont(KoreanFontBox, _settings.KoreanFontFamily);
         ChineseConversionBox.SelectedValue = _settings.ChineseConversionMode;
+        FuriganaToggle.IsChecked = _settings.FuriganaEnabled;
 
         StrokeToggle.IsChecked = _settings.StrokeEnabled;
         StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
@@ -308,6 +317,7 @@ public partial class SettingsWindow : Window
                 is ChineseLyricsConversionMode conversionMode
                     ? conversionMode
                     : _settings.ChineseConversionMode,
+            FuriganaEnabled = FuriganaToggle.IsChecked == true,
             StrokeEnabled = StrokeToggle.IsChecked == true,
             StrokeThickness = ReadNumber(StrokeThicknessBox, _settings.StrokeThickness),
             StrokeColor = StrokeColorBox.Text,

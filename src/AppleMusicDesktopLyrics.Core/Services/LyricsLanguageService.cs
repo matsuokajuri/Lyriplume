@@ -66,6 +66,20 @@ public sealed class LyricsLanguageService
 
     private static LyricsLanguage DetectOverallLanguage(IReadOnlyList<LyricLine> lines)
     {
+        var combined = string.Join('\n', lines.Select(line => line.Text));
+        var signals = TextSignals.From(combined);
+        // Kana and Hangul are stronger evidence than provider language tags.
+        // Some Apple Music TTML documents label Japanese text as English.
+        if (signals.Kana >= 2 && signals.Kana * 6 >= signals.Han)
+        {
+            return LyricsLanguage.Japanese;
+        }
+
+        if (signals.Hangul >= 2 && signals.Hangul * 4 >= signals.Han)
+        {
+            return LyricsLanguage.Korean;
+        }
+
         var explicitLanguages = lines
             .Select(line => FromLanguageTag(line.LanguageTag))
             .Where(language => language != LyricsLanguage.Unknown)
@@ -76,18 +90,6 @@ public sealed class LyricsLanguageService
         if (explicitLanguages.Length > 0)
         {
             return explicitLanguages[0];
-        }
-
-        var combined = string.Join('\n', lines.Select(line => line.Text));
-        var signals = TextSignals.From(combined);
-        if (signals.Kana >= 2 && signals.Kana * 4 >= signals.Han)
-        {
-            return LyricsLanguage.Japanese;
-        }
-
-        if (signals.Hangul >= 2 && signals.Hangul * 4 >= signals.Han)
-        {
-            return LyricsLanguage.Korean;
         }
 
         if (signals.Han > 0)
