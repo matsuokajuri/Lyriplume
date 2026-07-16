@@ -85,6 +85,115 @@ if (args.Contains("--verify-cached-apple-ttml", StringComparer.OrdinalIgnoreCase
     return;
 }
 
+if (args.Contains("--verify-stable-track-cache", StringComparer.OrdinalIgnoreCase))
+{
+    var matcher = new TrackMatcher();
+    var currentTrack = new TrackMetadata(
+        "僕らなら",
+        "ラブリーサマーちゃん",
+        "LSC",
+        TimeSpan.FromSeconds(375.866),
+        "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App");
+    var stableFingerprint = matcher.CreateFingerprint(currentTrack);
+    var zeroDurationFingerprint = matcher.CreateFingerprint(
+        currentTrack with { Duration = TimeSpan.Zero });
+    var staleDurationFingerprint = matcher.CreateFingerprint(
+        currentTrack with { Duration = TimeSpan.FromSeconds(240) });
+    if (stableFingerprint != zeroDurationFingerprint
+        || stableFingerprint != staleDurationFingerprint)
+    {
+        throw new InvalidOperationException("歌曲指纹仍会随播放时长变化。");
+    }
+
+    var candidate = new LyricsCandidate(
+        "netease",
+        "stable-cache-test",
+        currentTrack.Title,
+        currentTrack.Artist,
+        currentTrack.Album,
+        currentTrack.Duration.TotalSeconds,
+        false,
+        "第一句\n第二句",
+        "[00:01.00]第一句\n[00:04.00]第二句");
+    var temporaryDatabase = Path.Combine(
+        Path.GetTempPath(),
+        $"AppleMusicDesktopLyrics-stable-cache-{Guid.NewGuid():N}.db");
+    const string legacyFingerprint = "legacy-duration-dependent-fingerprint";
+    try
+    {
+        var store = new LyricsPreferenceStore(temporaryDatabase);
+        var providers = new LyricsProviderAggregator();
+        await store.InitializeAsync();
+        await store.SaveAutomaticMatchAsync(
+            legacyFingerprint,
+            [candidate],
+            candidate,
+            providers.ProviderSignature);
+        await store.SaveChoiceAsync(legacyFingerprint, candidate);
+        await store.SavePlaybackOffsetAsync(
+            legacyFingerprint,
+            TimeSpan.FromMilliseconds(500));
+
+        var legacyFingerprints = await store.FindLegacyFingerprintsAsync(
+            currentTrack,
+            matcher,
+            stableFingerprint);
+        if (!legacyFingerprints.Contains(legacyFingerprint, StringComparer.Ordinal))
+        {
+            throw new InvalidOperationException("未能按歌曲元数据找到旧版缓存指纹。");
+        }
+
+        using (var migrationCoordinator = new LyricsCoordinator(
+                   providers: providers,
+                   store: store,
+                   matcher: matcher))
+        {
+            var migrationMethod = typeof(LyricsCoordinator).GetMethod(
+                "TryMigrateLegacyPreferencesAsync",
+                System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("未找到旧版缓存迁移入口。");
+            var migrationTask = migrationMethod.Invoke(
+                migrationCoordinator,
+                [currentTrack, stableFingerprint, CancellationToken.None]) as Task<bool>
+                ?? throw new InvalidOperationException("旧版缓存迁移入口返回类型异常。");
+            if (!await migrationTask)
+            {
+                throw new InvalidOperationException("旧版缓存迁移没有写入任何数据。");
+            }
+        }
+
+        var migratedAutomaticChoice = await store.GetAutomaticChoiceAsync(stableFingerprint);
+        var migratedManualChoice = await store.GetChoiceAsync(stableFingerprint);
+        var migratedOffset = await store.GetPlaybackOffsetAsync(stableFingerprint);
+        if (migratedAutomaticChoice?.ProviderId != candidate.ProviderId
+            || migratedManualChoice?.ProviderId != candidate.ProviderId
+            || migratedOffset != TimeSpan.FromMilliseconds(500))
+        {
+            throw new InvalidOperationException("旧版自动匹配、用户选择或时间偏移迁移不完整。");
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            stableFingerprint,
+            durationInvariant = true,
+            legacyFingerprintFound = true,
+            automaticChoiceMigrated = true,
+            manualChoiceMigrated = true,
+            playbackOffsetMigrated = true
+        }));
+    }
+    finally
+    {
+        SqliteConnection.ClearAllPools();
+        File.Delete(temporaryDatabase);
+        File.Delete(temporaryDatabase + "-shm");
+        File.Delete(temporaryDatabase + "-wal");
+    }
+
+    return;
+}
+
 using var coordinator = new LyricsCoordinator();
 await coordinator.InitializeAsync();
 var selection = coordinator.CurrentSelection;

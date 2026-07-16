@@ -22,8 +22,10 @@ public sealed partial class TrackMatcher
         var title = NormalizeTitle(track.Title);
         var artist = NormalizeArtist(track.Artist);
         var versions = string.Join(",", ExtractVersionTags(track.Title));
-        var durationBucket = Math.Round(track.Duration.TotalSeconds / 2d) * 2d;
-        var input = $"{title}\0{artist}\0{versions}\0{durationBucket:0}";
+        // Apple Music can briefly report zero or the previous track's duration
+        // after a track change. Duration therefore cannot be part of the durable
+        // cache key; it remains a matching signal when candidates are rescored.
+        var input = $"v2\0{title}\0{artist}\0{versions}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     }
 

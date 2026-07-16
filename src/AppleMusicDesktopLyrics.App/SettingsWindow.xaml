@@ -30,6 +30,11 @@
             <Setter Property="TextAlignment" Value="Right" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <Style x:Key="LanguageLabelStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </Window.Resources>
 
     <Border x:Name="AnimatedRoot"
@@ -245,23 +250,6 @@
                     </Border>
 
                     <Border Style="{StaticResource AppleCardStyle}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="220" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Style="{StaticResource SettingNameStyle}" Text="字体" />
-                                <TextBlock Style="{StaticResource SettingHintStyle}" Text="使用系统已安装的字体。" />
-                            </StackPanel>
-                            <ComboBox x:Name="FontFamilyBox" Grid.Column="1"
-                                      Style="{StaticResource AppleComboBoxStyle}"
-                                      ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
-                                      SelectionChanged="AppearanceControl_OnChanged" />
-                        </Grid>
-                    </Border>
-
-                    <Border Style="{StaticResource AppleCardStyle}">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -337,6 +325,78 @@
                         </Grid>
                     </Border>
 
+                    <TextBlock Style="{StaticResource AppleSectionTitleStyle}" Text="歌词语言" />
+                    <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}" Text="中文简繁转换" />
+                                <TextBlock Style="{StaticResource SettingHintStyle}"
+                                           Text="仅改变悬浮显示，不修改原歌词和匹配缓存。" />
+                            </StackPanel>
+                            <ComboBox x:Name="ChineseConversionBox" Grid.Column="1"
+                                      Style="{StaticResource AppleComboBoxStyle}"
+                                      ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                      SelectionChanged="AppearanceControl_OnChanged" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource AppleCardStyle}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SettingNameStyle}" Text="按歌词语言选择字体" />
+                            <TextBlock Margin="0,0,0,14" Style="{StaticResource SettingHintStyle}"
+                                       Text="同时会设置对应语言标签，使多语言字体使用正确的本地化汉字字形。" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="42" />
+                                    <RowDefinition Height="42" />
+                                    <RowDefinition Height="42" />
+                                    <RowDefinition Height="42" />
+                                    <RowDefinition Height="42" />
+                                    <RowDefinition Height="42" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource LanguageLabelStyle}" Text="简体中文" />
+                                <ComboBox x:Name="SimplifiedChineseFontBox" Grid.Column="1"
+                                          Style="{StaticResource AppleComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                          SelectionChanged="AppearanceControl_OnChanged" />
+                                <TextBlock Grid.Row="1" Style="{StaticResource LanguageLabelStyle}" Text="繁体中文" />
+                                <ComboBox x:Name="TraditionalChineseFontBox" Grid.Row="1" Grid.Column="1"
+                                          Style="{StaticResource AppleComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                          SelectionChanged="AppearanceControl_OnChanged" />
+                                <TextBlock Grid.Row="2" Style="{StaticResource LanguageLabelStyle}" Text="日语" />
+                                <ComboBox x:Name="JapaneseFontBox" Grid.Row="2" Grid.Column="1"
+                                          Style="{StaticResource AppleComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                          SelectionChanged="AppearanceControl_OnChanged" />
+                                <TextBlock Grid.Row="3" Style="{StaticResource LanguageLabelStyle}" Text="英语" />
+                                <ComboBox x:Name="EnglishFontBox" Grid.Row="3" Grid.Column="1"
+                                          Style="{StaticResource AppleComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                          SelectionChanged="AppearanceControl_OnChanged" />
+                                <TextBlock Grid.Row="4" Style="{StaticResource LanguageLabelStyle}" Text="韩语" />
+                                <ComboBox x:Name="KoreanFontBox" Grid.Row="4" Grid.Column="1"
+                                          Style="{StaticResource AppleComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                          SelectionChanged="AppearanceControl_OnChanged" />
+                                <TextBlock Grid.Row="5" Style="{StaticResource LanguageLabelStyle}"
+                                           Text="其他/未识别" />
+                                <ComboBox x:Name="FontFamilyBox" Grid.Row="5" Grid.Column="1"
+                                          Style="{StaticResource AppleComboBoxStyle}"
+                                          ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
+                                          SelectionChanged="AppearanceControl_OnChanged" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock Style="{StaticResource AppleSectionTitleStyle}" Text="歌词时间" />
                     <Border Style="{StaticResource AppleCardStyle}">
                         <Grid>
@@ -391,6 +451,42 @@
                                       Style="{StaticResource AppleComboBoxStyle}"
                                       ItemContainerStyle="{StaticResource WinUIComboBoxItemStyle}"
                                       SelectionChanged="AppearanceControl_OnChanged" />
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}"
+                                           Text="显示桌面歌词快捷键" />
+                                <TextBlock x:Name="HotkeyStatusText"
+                                           Style="{StaticResource SettingHintStyle}"
+                                           Text="按下此快捷键可在歌词隐藏时重新显示。" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1"
+                                        Margin="18,0,0,0"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal">
+                                <TextBox x:Name="HotkeyBox"
+                                         Width="190"
+                                         Height="34"
+                                         Padding="10,5"
+                                         VerticalContentAlignment="Center"
+                                         TextAlignment="Center"
+                                         IsReadOnly="True"
+                                         Cursor="Hand"
+                                         Style="{StaticResource AppleTextBoxStyle}"
+                                         GotKeyboardFocus="HotkeyBox_OnGotKeyboardFocus"
+                                         LostKeyboardFocus="HotkeyBox_OnLostKeyboardFocus"
+                                         PreviewKeyDown="HotkeyBox_OnPreviewKeyDown" />
+                                <Button Margin="8,0,0,0"
+                                        Style="{StaticResource AppleSecondaryButtonStyle}"
+                                        Click="ResetHotkeyButton_OnClick"
+                                        Content="恢复默认" />
+                            </StackPanel>
                         </Grid>
                     </Border>
                     <Border Style="{StaticResource AppleCardStyle}">

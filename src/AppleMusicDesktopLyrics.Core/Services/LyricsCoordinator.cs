@@ -117,6 +117,31 @@ public sealed class LyricsCoordinator : IDisposable
             var automaticCandidates = await automaticCandidatesTask;
             var cachedProviderSignature = await providerSignatureTask;
             _currentPlaybackOffset = await playbackOffsetTask;
+            if (manualChoice is null
+                && automaticChoice is null
+                && automaticCandidates.Count == 0
+                && cachedProviderSignature is null
+                && await TryMigrateLegacyPreferencesAsync(
+                    track,
+                    fingerprint,
+                    cancellationToken))
+            {
+                manualChoice = await _store.GetChoiceAsync(fingerprint, cancellationToken);
+                automaticChoice = await _store.GetAutomaticChoiceAsync(
+                    fingerprint,
+                    cancellationToken);
+                automaticCandidates = await _store.GetAutomaticCandidatesAsync(
+                    fingerprint,
+                    cancellationToken);
+                cachedProviderSignature =
+                    await _store.GetAutomaticMatchProviderSignatureAsync(
+                        fingerprint,
+                        cancellationToken);
+                _currentPlaybackOffset = await _store.GetPlaybackOffsetAsync(
+                    fingerprint,
+                    cancellationToken);
+            }
+
             var selected = await ResolveChoiceAsync(manualChoice, cancellationToken);
             if (selected is not null)
             {
@@ -414,6 +439,117 @@ public sealed class LyricsCoordinator : IDisposable
                 choice.Provider,
                 choice.ProviderId,
                 cancellationToken);
+    }
+
+    private async Task<bool> TryMigrateLegacyPreferencesAsync(
+        TrackMetadata track,
+        string fingerprint,
+        CancellationToken cancellationToken)
+    {
+        var legacyFingerprints = await _store.FindLegacyFingerprintsAsync(
+            track,
+            _matcher,
+            fingerprint,
+            cancellationToken);
+        if (legacyFingerprints.Count == 0)
+        {
+            return false;
+        }
+
+        LyricsChoice? newestManualChoice = null;
+        var reusableAutomaticCandidates = new List<LyricsCandidate>();
+        var migratedOffset = TimeSpan.Zero;
+        foreach (var legacyFingerprint in legacyFingerprints)
+        {
+            var manualChoice = await _store.GetChoiceAsync(
+                legacyFingerprint,
+                cancellationToken);
+            if (manualChoice is not null
+                && (newestManualChoice is null
+                    || manualChoice.SelectedAt > newestManualChoice.SelectedAt))
+            {
+                newestManualChoice = manualChoice;
+            }
+
+            var providerSignature =
+                await _store.GetAutomaticMatchProviderSignatureAsync(
+                    legacyFingerprint,
+                    cancellationToken);
+            if (string.Equals(
+                    providerSignature,
+                    _providers.ProviderSignature,
+                    StringComparison.Ordinal))
+            {
+                reusableAutomaticCandidates.AddRange(
+                    await _store.GetAutomaticCandidatesAsync(
+                        legacyFingerprint,
+                        cancellationToken));
+            }
+
+            if (migratedOffset == TimeSpan.Zero)
+            {
+                migratedOffset = await _store.GetPlaybackOffsetAsync(
+                    legacyFingerprint,
+                    cancellationToken);
+            }
+        }
+
+        var migrated = false;
+        var rankedCandidates = _matcher.Rank(
+            track,
+            reusableAutomaticCandidates
+                .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
+                .Select(group => group.First()));
+        if (rankedCandidates.Count > 0)
+        {
+            await _store.SaveAutomaticMatchAsync(
+                fingerprint,
+                rankedCandidates,
+                rankedCandidates[0],
+                _providers.ProviderSignature,
+                cancellationToken);
+            migrated = true;
+        }
+
+        if (newestManualChoice is not null)
+        {
+            var manualCandidate = await ResolveChoiceAsync(
+                newestManualChoice,
+                cancellationToken);
+            if (manualCandidate is not null)
+            {
+                await _store.SaveChoiceAsync(
+                    fingerprint,
+                    manualCandidate,
+                    cancellationToken);
+                migrated = true;
+            }
+        }
+
+        if (migratedOffset != TimeSpan.Zero)
+        {
+            await _store.SavePlaybackOffsetAsync(
+                fingerprint,
+                migratedOffset,
+                cancellationToken);
+            migrated = true;
+        }
+
+        if (migrated)
+        {
+            PlaybackDiagnostics.Write("lyrics.cache-migrated", new
+            {
+                track.Title,
+                track.Artist,
+                fingerprint,
+                legacyFingerprints,
+                candidateCount = rankedCandidates.Count,
+                manualChoiceMigrated = newestManualChoice is not null,
+                offsetMilliseconds = migratedOffset.TotalMilliseconds
+            });
+        }
+
+        return migrated;
     }
 
     private async Task<NativeLyricsValidationResult?> TryResolveNativeLyricsAsync(

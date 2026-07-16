@@ -1,15 +1,19 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using AppleMusicDesktopLyrics.Core.Services;
+using AppleMusicDesktopLyrics.Core.Models;
 using MediaBrush = System.Windows.Media.Brush;
 using MediaBrushes = System.Windows.Media.Brushes;
 using MediaFontFamily = System.Windows.Media.FontFamily;
 
 namespace AppleMusicDesktopLyrics.App;
+
+public sealed record LyricsDisplayLine(string Text, LyricsLanguage Language);
 
 /// <summary>
 /// Keeps every lyric line alive for the lifetime of the current selection and
@@ -20,6 +24,8 @@ public sealed class RetainedLyricsControl : Grid
 {
     private const double MinimumLineSlotHeight = 52;
     private const double TextRenderPadding = 4;
+    private const double DefaultViewportBottomPadding = 6;
+    private const double AdditionalViewportBottomPadding = 15;
     private const double DefaultFutureLineScale = 18d / 32d;
     private const double DefaultFutureLineOpacity = 0.78;
     private static readonly Duration OpacityDuration =
@@ -42,7 +48,7 @@ public sealed class RetainedLyricsControl : Grid
     private double _currentFontSize = 32;
     private double _strokeThickness = 1.35;
     private double _lineSlotHeight = MinimumLineSlotHeight;
-    private MediaFontFamily _fontFamily = new("Microsoft YaHei UI");
+    private LyricsAppearanceSettings _appearance = new LyricsAppearanceSettings().Normalize();
     private Effect? _textEffect;
 
     public RetainedLyricsControl()
@@ -60,11 +66,15 @@ public sealed class RetainedLyricsControl : Grid
     public MediaBrush SecondaryBrush { get; set; } = MediaBrushes.White;
     public MediaBrush StrokeBrush { get; set; } = MediaBrushes.DarkRed;
 
-    public double PreferredViewportHeight => _lineSlotHeight * 2 + 6;
+    public double PreferredViewportHeight =>
+        _lineSlotHeight * 2
+        + DefaultViewportBottomPadding
+        + AdditionalViewportBottomPadding;
 
     public void ApplyAppearance(LyricsAppearanceSettings settings)
     {
         settings = settings.Normalize();
+        _appearance = settings;
         _currentFontSize = settings.CurrentFontSize;
         _futureLineScale = settings.NextFontSize / settings.CurrentFontSize;
         _currentOpacity = settings.CurrentOpacity;
@@ -78,7 +88,6 @@ public sealed class RetainedLyricsControl : Grid
                 largestFontSize * 1.5
                 + TextRenderPadding
                 + _strokeThickness * 2 * largestScale));
-        _fontFamily = new MediaFontFamily(settings.FontFamily);
         HighlightBrush = CreateBrush(settings.CurrentColor);
         SecondaryBrush = CreateBrush(settings.NextColor);
         StrokeBrush = CreateBrush(settings.StrokeColor);
@@ -96,15 +105,15 @@ public sealed class RetainedLyricsControl : Grid
 
         foreach (var visual in _lines)
         {
-            ApplyAppearance(visual.Highlight, HighlightBrush);
-            ApplyAppearance(visual.Secondary, SecondaryBrush);
+            ApplyAppearance(visual.Highlight, HighlightBrush, visual.Language);
+            ApplyAppearance(visual.Secondary, SecondaryBrush, visual.Language);
         }
 
         UpdateLineLayout();
         ApplyCurrentVisualState();
     }
 
-    public void SetLines(IEnumerable<string> lines)
+    public void SetLines(IEnumerable<LyricsDisplayLine> lines)
     {
         StopAnimations();
         _lineCanvas.Children.Clear();
@@ -113,9 +122,9 @@ public sealed class RetainedLyricsControl : Grid
         _scrollTransform.Y = 0;
         _scrollSpring.SetPosition(0);
 
-        foreach (var text in lines)
+        foreach (var line in lines)
         {
-            var visual = CreateLineVisual(text);
+            var visual = CreateLineVisual(line);
             Canvas.SetTop(visual.Container, _lines.Count * _lineSlotHeight);
             _lineCanvas.Children.Add(visual.Container);
             _lines.Add(visual);
@@ -127,7 +136,7 @@ public sealed class RetainedLyricsControl : Grid
 
     public void ShowMessage(string message)
     {
-        SetLines([message]);
+        SetLines([new LyricsDisplayLine(message, LyricsLanguage.Unknown)]);
         ShowIndex(0, false);
     }
 
@@ -162,7 +171,7 @@ public sealed class RetainedLyricsControl : Grid
         _activeIndex = index;
     }
 
-    private LineVisual CreateLineVisual(string text)
+    private LineVisual CreateLineVisual(LyricsDisplayLine line)
     {
         var scale = new ScaleTransform(0.96, 0.96);
         var container = new Grid
@@ -172,8 +181,8 @@ public sealed class RetainedLyricsControl : Grid
             RenderTransformOrigin = new System.Windows.Point(0.5, 0.5),
             IsHitTestVisible = false
         };
-        var secondary = CreateTextLayer(text, SecondaryBrush);
-        var highlight = CreateTextLayer(text, HighlightBrush);
+        var secondary = CreateTextLayer(line.Text, SecondaryBrush, line.Language);
+        var highlight = CreateTextLayer(line.Text, HighlightBrush, line.Language);
         secondary.Opacity = 0;
         highlight.Opacity = 0;
         container.Children.Add(secondary);
@@ -183,17 +192,20 @@ public sealed class RetainedLyricsControl : Grid
             highlight,
             secondary,
             scale,
-            new SpringValue(0.96, 2, 25, 100));
+            new SpringValue(0.96, 2, 25, 100),
+            line.Language);
     }
 
     private KaraokeTextControl CreateTextLayer(
         string text,
-        MediaBrush baseBrush) => new()
+        MediaBrush baseBrush,
+        LyricsLanguage language) => new()
     {
         Text = text,
         Margin = new Thickness(8, 0, 8, 0),
         FontSize = _currentFontSize,
-        FontFamily = _fontFamily,
+        FontFamily = ResolveFontFamily(language),
+        TextCulture = ResolveCulture(language),
         BaseBrush = baseBrush,
         StrokeBrush = StrokeBrush,
         StrokeThickness = _strokeThickness,
@@ -201,15 +213,32 @@ public sealed class RetainedLyricsControl : Grid
         IsHitTestVisible = false
     };
 
-    private void ApplyAppearance(KaraokeTextControl text, MediaBrush baseBrush)
+    private void ApplyAppearance(
+        KaraokeTextControl text,
+        MediaBrush baseBrush,
+        LyricsLanguage language)
     {
         text.FontSize = _currentFontSize;
-        text.FontFamily = _fontFamily;
+        text.FontFamily = ResolveFontFamily(language);
+        text.TextCulture = ResolveCulture(language);
         text.BaseBrush = baseBrush;
         text.StrokeBrush = StrokeBrush;
         text.StrokeThickness = _strokeThickness;
         text.Effect = _textEffect;
     }
+
+    private MediaFontFamily ResolveFontFamily(LyricsLanguage language) =>
+        new(_appearance.GetFontFamily(language));
+
+    private static CultureInfo ResolveCulture(LyricsLanguage language) => language switch
+    {
+        LyricsLanguage.ChineseSimplified => CultureInfo.GetCultureInfo("zh-CN"),
+        LyricsLanguage.ChineseTraditional => CultureInfo.GetCultureInfo("zh-TW"),
+        LyricsLanguage.Japanese => CultureInfo.GetCultureInfo("ja-JP"),
+        LyricsLanguage.Korean => CultureInfo.GetCultureInfo("ko-KR"),
+        LyricsLanguage.English => CultureInfo.GetCultureInfo("en-US"),
+        _ => CultureInfo.CurrentUICulture
+    };
 
     private void ApplyCurrentVisualState()
     {
@@ -414,7 +443,8 @@ public sealed class RetainedLyricsControl : Grid
         KaraokeTextControl Highlight,
         KaraokeTextControl Secondary,
         ScaleTransform Scale,
-        SpringValue ScaleSpring);
+        SpringValue ScaleSpring,
+        LyricsLanguage Language);
 
     /// <summary>
     /// Analytic damped spring that preserves velocity when its target changes.

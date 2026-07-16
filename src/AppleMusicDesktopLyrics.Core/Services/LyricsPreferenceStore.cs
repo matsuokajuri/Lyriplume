@@ -156,6 +156,76 @@ public sealed class LyricsPreferenceStore
         return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
+    public async Task<IReadOnlyList<string>> FindLegacyFingerprintsAsync(
+        TrackMetadata track,
+        TrackMatcher matcher,
+        string currentFingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        var targetTitle = matcher.NormalizeTitle(track.Title);
+        var targetArtist = matcher.NormalizeArtist(track.Artist);
+        var matches = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT fingerprint, track_name, artist_name, observed_at
+            FROM (
+                SELECT matches.fingerprint AS fingerprint,
+                       cache.track_name AS track_name,
+                       cache.artist_name AS artist_name,
+                       matches.matched_at AS observed_at
+                FROM track_matches AS matches
+                INNER JOIN lyrics_cache AS cache
+                    ON cache.provider = matches.provider
+                   AND cache.provider_id = matches.provider_id
+                UNION ALL
+                SELECT choices.fingerprint AS fingerprint,
+                       cache.track_name AS track_name,
+                       cache.artist_name AS artist_name,
+                       choices.selected_at AS observed_at
+                FROM track_choices AS choices
+                INNER JOIN lyrics_cache AS cache
+                    ON cache.provider = choices.provider
+                   AND cache.provider_id = choices.provider_id
+            )
+            WHERE fingerprint <> $currentFingerprint
+            ORDER BY observed_at DESC;
+            """;
+        command.Parameters.AddWithValue("$currentFingerprint", currentFingerprint);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            if (!string.Equals(
+                    matcher.NormalizeTitle(reader.GetString(1)),
+                    targetTitle,
+                    StringComparison.Ordinal)
+                || !string.Equals(
+                    matcher.NormalizeArtist(reader.GetString(2)),
+                    targetArtist,
+                    StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var fingerprint = reader.GetString(0);
+            var observedAt = DateTimeOffset.TryParse(reader.GetString(3), out var parsed)
+                ? parsed
+                : DateTimeOffset.MinValue;
+            if (!matches.TryGetValue(fingerprint, out var existing)
+                || observedAt > existing)
+            {
+                matches[fingerprint] = observedAt;
+            }
+        }
+
+        return matches
+            .OrderByDescending(pair => pair.Value)
+            .Select(pair => pair.Key)
+            .ToArray();
+    }
+
     public async Task<LyricsChoice?> GetChoiceAsync(
         string fingerprint,
         CancellationToken cancellationToken = default)

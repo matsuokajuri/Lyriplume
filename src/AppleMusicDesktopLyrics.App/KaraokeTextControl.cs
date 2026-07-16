@@ -50,6 +50,15 @@ public sealed class KaraokeTextControl : FrameworkElement
             FrameworkPropertyMetadataOptions.AffectsMeasure
             | FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty TextCultureProperty = DependencyProperty.Register(
+        nameof(TextCulture),
+        typeof(CultureInfo),
+        typeof(KaraokeTextControl),
+        new FrameworkPropertyMetadata(
+            CultureInfo.CurrentUICulture,
+            FrameworkPropertyMetadataOptions.AffectsMeasure
+            | FrameworkPropertyMetadataOptions.AffectsRender));
+
     public static readonly DependencyProperty BaseBrushProperty = DependencyProperty.Register(
         nameof(BaseBrush),
         typeof(Brush),
@@ -96,6 +105,12 @@ public sealed class KaraokeTextControl : FrameworkElement
         set => SetValue(FontWeightProperty, value);
     }
 
+    public CultureInfo TextCulture
+    {
+        get => (CultureInfo)GetValue(TextCultureProperty);
+        set => SetValue(TextCultureProperty, value);
+    }
+
     public Brush BaseBrush
     {
         get => (Brush)GetValue(BaseBrushProperty);
@@ -132,7 +147,7 @@ public sealed class KaraokeTextControl : FrameworkElement
         var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var formattedText = new FormattedText(
             Text,
-            CultureInfo.CurrentUICulture,
+            TextCulture,
             System.Windows.FlowDirection.LeftToRight,
             new Typeface(FontFamily, FontStyles.Normal, FontWeight, FontStretches.Normal),
             FontSize,

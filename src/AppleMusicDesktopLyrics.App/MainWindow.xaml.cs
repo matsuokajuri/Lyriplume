@@ -16,6 +16,8 @@ public partial class MainWindow : Window
     private const int GwlExStyle = -20;
     private const long WsExTransparent = 0x20;
     private const long WsExLayered = 0x80000;
+    private const int WmHotkey = 0x0312;
+    private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
     private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan LyricAnimationLead =
@@ -25,6 +27,7 @@ public partial class MainWindow : Window
         new AppleMusicPlaybackSource(new AppleMusicProgressPositionObserver()));
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
     private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
+    private readonly LyricsLanguageService _lyricsLanguageService = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly DispatcherTimer _lockedHoverTimer;
     private readonly System.Drawing.Icon _appIcon;
@@ -41,6 +44,9 @@ public partial class MainWindow : Window
     private long _lastDiagnosticsSampleTimestamp;
     private int _visualSyncPhase = -1;
     private TimeSpan? _lastLyricsPosition;
+    private HwndSource? _windowSource;
+    private GlobalHotkeyGesture? _registeredShowLyricsHotkey;
+    private string? _showLyricsHotkeyError;
 
     public MainWindow()
     {
@@ -80,6 +86,7 @@ public partial class MainWindow : Window
         };
 
         Loaded += OnLoaded;
+        SourceInitialized += OnSourceInitialized;
         Closing += OnClosing;
         Closed += OnClosed;
         _coordinator.SelectionChanged += OnSelectionChanged;
@@ -190,7 +197,8 @@ public partial class MainWindow : Window
         else
         {
             BuildDisplayEntries(selection);
-            LyricsViewport.SetLines(_displayEntries.Select(entry => entry.Text));
+            LyricsViewport.SetLines(_displayEntries.Select(entry =>
+                new LyricsDisplayLine(entry.Text, entry.Language)));
             UpdateCurrentLine();
         }
 
@@ -279,18 +287,34 @@ public partial class MainWindow : Window
             return;
         }
 
+        var languageProfile = _lyricsLanguageService.Analyze(selection.Lines);
+        var interludeLanguage = LyricsLanguageService.ResolveDisplayLanguage(
+            languageProfile.OverallLanguage,
+            _appearance.ChineseConversionMode);
         var firstStart = selection.Lines[0].Start;
         if (firstStart > TimeSpan.Zero)
         {
             _displayEntries.Add(new LyricsDisplayEntry(
                 TimeSpan.Zero,
-                firstStart > InterludeThreshold ? "•••" : "♪"));
+                firstStart > InterludeThreshold ? "•••" : "♪",
+                interludeLanguage));
         }
 
         for (var index = 0; index < selection.Lines.Count; index++)
         {
             var line = selection.Lines[index];
-            _displayEntries.Add(new LyricsDisplayEntry(line.Start, line.Text));
+            var detectedLanguage = languageProfile.LineLanguages[index];
+            var displayLanguage = LyricsLanguageService.ResolveDisplayLanguage(
+                detectedLanguage,
+                _appearance.ChineseConversionMode);
+            var displayText = _lyricsLanguageService.ConvertForDisplay(
+                line.Text,
+                detectedLanguage,
+                _appearance.ChineseConversionMode);
+            _displayEntries.Add(new LyricsDisplayEntry(
+                line.Start,
+                displayText,
+                displayLanguage));
 
             var nextStart = index + 1 < selection.Lines.Count
                 ? selection.Lines[index + 1].Start
@@ -298,9 +322,21 @@ public partial class MainWindow : Window
             var lineEnd = line.End ?? nextStart;
             if (nextStart > lineEnd && nextStart - lineEnd > InterludeThreshold)
             {
-                _displayEntries.Add(new LyricsDisplayEntry(lineEnd, "•••"));
+                _displayEntries.Add(new LyricsDisplayEntry(
+                    lineEnd,
+                    "•••",
+                    interludeLanguage));
             }
         }
+
+        PlaybackDiagnostics.Write("lyrics.language", new
+        {
+            overallLanguage = languageProfile.OverallLanguage.ToString(),
+            conversionMode = _appearance.ChineseConversionMode.ToString(),
+            lineLanguages = languageProfile.LineLanguages
+                .GroupBy(language => language)
+                .ToDictionary(group => group.Key.ToString(), group => group.Count())
+        });
     }
 
     private int ResolveDisplayIndex(TimeSpan position)
@@ -375,14 +411,138 @@ public partial class MainWindow : Window
         Activate();
     }
 
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        _windowSource = HwndSource.FromHwnd(handle);
+        _windowSource?.AddHook(WindowMessageHook);
+        _showLyricsHotkeyError = TryRegisterShowLyricsHotkey(
+            _appearance.ShowLyricsHotkey,
+            out var error)
+            ? null
+            : error;
+    }
+
+    private IntPtr WindowMessageHook(
+        IntPtr hwnd,
+        int message,
+        IntPtr wParam,
+        IntPtr lParam,
+        ref bool handled)
+    {
+        if (message != WmHotkey || wParam.ToInt32() != ShowLyricsHotkeyId)
+        {
+            return IntPtr.Zero;
+        }
+
+        handled = true;
+        if (!IsVisible)
+        {
+            ShowLyricsFromTray();
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private bool TryRegisterShowLyricsHotkey(string value, out string? error)
+    {
+        error = null;
+        if (!GlobalHotkeyGesture.TryParse(value, out var gesture))
+        {
+            error = "快捷键格式无效，请重新设置。";
+            return false;
+        }
+
+        if (_windowSource is null)
+        {
+            return true;
+        }
+
+        if (_registeredShowLyricsHotkey == gesture)
+        {
+            return true;
+        }
+
+        var previous = _registeredShowLyricsHotkey;
+        UnregisterShowLyricsHotkey();
+        if (RegisterHotKey(
+                _windowSource.Handle,
+                ShowLyricsHotkeyId,
+                gesture.NativeModifiers,
+                gesture.VirtualKey))
+        {
+            _registeredShowLyricsHotkey = gesture;
+            PlaybackDiagnostics.Write("hotkey.registered", new
+            {
+                gesture = gesture.CanonicalText
+            });
+            return true;
+        }
+
+        var errorCode = Marshal.GetLastWin32Error();
+        error = errorCode == 1409
+            ? "该快捷键已被其他程序占用，请换一个。"
+            : $"快捷键注册失败（系统错误 {errorCode}）。";
+        PlaybackDiagnostics.Write("hotkey.registration-failed", new
+        {
+            gesture = gesture.CanonicalText,
+            errorCode
+        });
+
+        if (previous is not null
+            && RegisterHotKey(
+                _windowSource.Handle,
+                ShowLyricsHotkeyId,
+                previous.Value.NativeModifiers,
+                previous.Value.VirtualKey))
+        {
+            _registeredShowLyricsHotkey = previous;
+        }
+
+        return false;
+    }
+
+    private void SuspendShowLyricsHotkey() => UnregisterShowLyricsHotkey();
+
+    private void RestoreShowLyricsHotkey()
+    {
+        if (_registeredShowLyricsHotkey is not null)
+        {
+            return;
+        }
+
+        _showLyricsHotkeyError = TryRegisterShowLyricsHotkey(
+            _appearance.ShowLyricsHotkey,
+            out var error)
+            ? null
+            : error;
+    }
+
+    private void UnregisterShowLyricsHotkey()
+    {
+        if (_windowSource is null || _registeredShowLyricsHotkey is null)
+        {
+            return;
+        }
+
+        UnregisterHotKey(_windowSource.Handle, ShowLyricsHotkeyId);
+        _registeredShowLyricsHotkey = null;
+    }
+
     private void OpenSettingsWindow()
     {
         var window = new SettingsWindow(_appearance) { Owner = this };
         window.SettingsChanged += settings =>
         {
+            var conversionChanged = _appearance.ChineseConversionMode
+                != settings.ChineseConversionMode;
             _appearance = settings.Normalize();
             AppThemeManager.SetMode(_appearance.ThemeMode);
             ApplyLyricsAppearance(true);
+            if (conversionChanged)
+            {
+                RebuildDisplayedLyrics();
+            }
             _appearanceStore.Save(_appearance);
         };
         window.OffsetAdjustmentRequested += async delta =>
@@ -394,9 +554,52 @@ public partial class MainWindow : Window
         window.RefreshProvidersRequested += async () => await RefreshFromProvidersAsync();
         window.ToggleLyricsRequested += ToggleVisibility;
         window.AuthorizationRequested += OpenAppleMusicAuthorization;
+        window.HotkeyCaptureStarted += SuspendShowLyricsHotkey;
+        window.HotkeyCaptureCancelled += RestoreShowLyricsHotkey;
+        window.ShowLyricsHotkeyChangeRequested += value =>
+        {
+            if (TryRegisterShowLyricsHotkey(value, out var error))
+            {
+                _appearance = (_appearance with
+                {
+                    ShowLyricsHotkey = value
+                }).Normalize();
+                _appearanceStore.Save(_appearance);
+                _showLyricsHotkeyError = null;
+                window.UpdateShowLyricsHotkey(_appearance.ShowLyricsHotkey);
+                return;
+            }
+
+            var registrationError = error;
+            RestoreShowLyricsHotkey();
+            window.UpdateShowLyricsHotkey(
+                _appearance.ShowLyricsHotkey,
+                registrationError);
+        };
         window.UpdatePlaybackOffset(
             _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero);
+        window.UpdateShowLyricsHotkey(
+            _appearance.ShowLyricsHotkey,
+            _showLyricsHotkeyError);
         window.Show();
+    }
+
+    private void RebuildDisplayedLyrics()
+    {
+        var selection = _coordinator.CurrentSelection;
+        if (selection is null
+            || selection.Lines.Count == 0
+            || !string.IsNullOrWhiteSpace(selection.StatusMessage))
+        {
+            return;
+        }
+
+        _displayedLyricIndex = int.MinValue;
+        _displayEntries.Clear();
+        BuildDisplayEntries(selection);
+        LyricsViewport.SetLines(_displayEntries.Select(entry =>
+            new LyricsDisplayLine(entry.Text, entry.Language)));
+        UpdateCurrentLine();
     }
 
     private async Task RunPlaybackCommandAsync(Func<Task<bool>> command)
@@ -714,6 +917,9 @@ public partial class MainWindow : Window
         _appearance = (_appearance with { OverlayWidth = Width }).Normalize();
         _appearanceStore.Save(_appearance);
         _trayMenuWindow?.Close();
+        UnregisterShowLyricsHotkey();
+        _windowSource?.RemoveHook(WindowMessageHook);
+        _windowSource = null;
         _lyricTimer.Stop();
         _lockedHoverTimer.Stop();
         _coordinator.SelectionChanged -= OnSelectionChanged;
@@ -731,5 +937,20 @@ public partial class MainWindow : Window
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr newLong);
 
-    private sealed record LyricsDisplayEntry(TimeSpan Start, string Text);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(
+        IntPtr hWnd,
+        int id,
+        uint modifiers,
+        uint virtualKey);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    private sealed record LyricsDisplayEntry(
+        TimeSpan Start,
+        string Text,
+        LyricsLanguage Language);
 }

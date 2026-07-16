@@ -3,8 +3,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using AppleMusicDesktopLyrics.Core.Models;
 using Brush = System.Windows.Media.Brush;
 using Button = System.Windows.Controls.Button;
+using ComboBox = System.Windows.Controls.ComboBox;
 using Color = System.Windows.Media.Color;
 using ColorConverter = System.Windows.Media.ColorConverter;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
@@ -28,6 +30,7 @@ public partial class SettingsWindow : Window
     ];
 
     private bool _isLoading = true;
+    private bool _isCapturingHotkey;
     private LyricsAppearanceSettings _settings;
     private TextBox? _activeColorBox;
 
@@ -38,11 +41,25 @@ public partial class SettingsWindow : Window
         _ = new WindowTransition(this, AnimatedRoot);
         BuildColorPalette();
 
-        FontFamilyBox.ItemsSource = Fonts.SystemFontFamilies
+        var fontFamilies = Fonts.SystemFontFamilies
             .Select(font => font.Source)
             .Distinct(StringComparer.CurrentCultureIgnoreCase)
             .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
+        FontFamilyBox.ItemsSource = fontFamilies;
+        SimplifiedChineseFontBox.ItemsSource = fontFamilies;
+        TraditionalChineseFontBox.ItemsSource = fontFamilies;
+        JapaneseFontBox.ItemsSource = fontFamilies;
+        EnglishFontBox.ItemsSource = fontFamilies;
+        KoreanFontBox.ItemsSource = fontFamilies;
+        ChineseConversionBox.ItemsSource = new ChineseConversionOption[]
+        {
+            new(ChineseLyricsConversionMode.Unchanged, "不改变"),
+            new(ChineseLyricsConversionMode.Simplified, "统一为简体中文"),
+            new(ChineseLyricsConversionMode.Traditional, "统一为繁体中文")
+        };
+        ChineseConversionBox.DisplayMemberPath = nameof(ChineseConversionOption.DisplayName);
+        ChineseConversionBox.SelectedValuePath = nameof(ChineseConversionOption.Mode);
         ThemeModeBox.ItemsSource = new ThemeModeOption[]
         {
             new ThemeModeOption(ApplicationThemeMode.System, "跟随系统"),
@@ -53,6 +70,16 @@ public partial class SettingsWindow : Window
         ThemeModeBox.SelectedValuePath = nameof(ThemeModeOption.Mode);
         LoadSettingsIntoControls();
         _isLoading = false;
+        Closed += (_, _) =>
+        {
+            if (!_isCapturingHotkey)
+            {
+                return;
+            }
+
+            _isCapturingHotkey = false;
+            HotkeyCaptureCancelled?.Invoke();
+        };
     }
 
     public event Action<LyricsAppearanceSettings>? SettingsChanged;
@@ -63,11 +90,29 @@ public partial class SettingsWindow : Window
     public event Action? RefreshProvidersRequested;
     public event Action? ToggleLyricsRequested;
     public event Action? AuthorizationRequested;
+    public event Action? HotkeyCaptureStarted;
+    public event Action? HotkeyCaptureCancelled;
+    public event Action<string>? ShowLyricsHotkeyChangeRequested;
 
     public LyricsAppearanceSettings CurrentSettings => _settings;
 
     public void UpdatePlaybackOffset(TimeSpan offset) =>
         OffsetText.Text = $"当前 {offset.TotalSeconds:+0.0;-0.0;0.0} 秒";
+
+    public void UpdateShowLyricsHotkey(string value, string? errorMessage = null)
+    {
+        _settings = (_settings with { ShowLyricsHotkey = value }).Normalize();
+        HotkeyBox.Text = GlobalHotkeyGesture.TryParse(
+            _settings.ShowLyricsHotkey,
+            out var gesture)
+            ? gesture.DisplayText
+            : GlobalHotkeyGesture.Default.DisplayText;
+        HotkeyStatusText.Text = errorMessage
+            ?? "按下此快捷键可在歌词隐藏时重新显示。";
+        HotkeyStatusText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            errorMessage is null ? "AppleSecondaryTextBrush" : "AppleAccentBrush");
+    }
 
     private void LoadSettingsIntoControls()
     {
@@ -78,17 +123,102 @@ public partial class SettingsWindow : Window
         CurrentColorBox.Text = _settings.CurrentColor;
         NextColorBox.Text = _settings.NextColor;
         StrokeColorBox.Text = _settings.StrokeColor;
-        FontFamilyBox.SelectedItem = _settings.FontFamily;
-        if (FontFamilyBox.SelectedItem is null)
-        {
-            FontFamilyBox.Text = _settings.FontFamily;
-        }
+        SelectFont(FontFamilyBox, _settings.FontFamily);
+        SelectFont(SimplifiedChineseFontBox, _settings.SimplifiedChineseFontFamily);
+        SelectFont(TraditionalChineseFontBox, _settings.TraditionalChineseFontFamily);
+        SelectFont(JapaneseFontBox, _settings.JapaneseFontFamily);
+        SelectFont(EnglishFontBox, _settings.EnglishFontFamily);
+        SelectFont(KoreanFontBox, _settings.KoreanFontFamily);
+        ChineseConversionBox.SelectedValue = _settings.ChineseConversionMode;
 
         StrokeToggle.IsChecked = _settings.StrokeEnabled;
         StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
         ShadowToggle.IsChecked = _settings.ShadowEnabled;
         ThemeModeBox.SelectedValue = _settings.ThemeMode;
+        UpdateShowLyricsHotkey(_settings.ShowLyricsHotkey);
         UpdateColorPreviews();
+    }
+
+    private void HotkeyBox_OnGotKeyboardFocus(
+        object sender,
+        KeyboardFocusChangedEventArgs e)
+    {
+        if (_isCapturingHotkey)
+        {
+            return;
+        }
+
+        _isCapturingHotkey = true;
+        HotkeyBox.Text = "请按新快捷键…";
+        HotkeyStatusText.Text = "至少包含 Ctrl、Alt、Shift 或 Win 中的一个。按 Esc 取消。";
+        HotkeyStatusText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            "AppleSecondaryTextBrush");
+        HotkeyCaptureStarted?.Invoke();
+    }
+
+    private void HotkeyBox_OnLostKeyboardFocus(
+        object sender,
+        KeyboardFocusChangedEventArgs e)
+    {
+        if (!_isCapturingHotkey)
+        {
+            return;
+        }
+
+        CancelHotkeyCapture();
+    }
+
+    private void HotkeyBox_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Key == Key.Escape)
+        {
+            CancelHotkeyCapture();
+            Keyboard.ClearFocus();
+            return;
+        }
+
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (!GlobalHotkeyGesture.TryCreate(Keyboard.Modifiers, key, out var gesture))
+        {
+            HotkeyStatusText.Text = "请同时按下修饰键和一个字母、数字或功能键。";
+            HotkeyStatusText.SetResourceReference(
+                TextBlock.ForegroundProperty,
+                "AppleAccentBrush");
+            return;
+        }
+
+        _isCapturingHotkey = false;
+        _settings = (_settings with
+        {
+            ShowLyricsHotkey = gesture.CanonicalText
+        }).Normalize();
+        HotkeyBox.Text = gesture.DisplayText;
+        HotkeyStatusText.Text = "正在启用快捷键…";
+        HotkeyStatusText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            "AppleSecondaryTextBrush");
+        ShowLyricsHotkeyChangeRequested?.Invoke(_settings.ShowLyricsHotkey);
+        Keyboard.ClearFocus();
+    }
+
+    private void ResetHotkeyButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var gesture = GlobalHotkeyGesture.Default;
+        _settings = (_settings with
+        {
+            ShowLyricsHotkey = gesture.CanonicalText
+        }).Normalize();
+        HotkeyBox.Text = gesture.DisplayText;
+        ShowLyricsHotkeyChangeRequested?.Invoke(_settings.ShowLyricsHotkey);
+    }
+
+    private void CancelHotkeyCapture()
+    {
+        _isCapturingHotkey = false;
+        UpdateShowLyricsHotkey(_settings.ShowLyricsHotkey);
+        HotkeyCaptureCancelled?.Invoke();
     }
 
     private void AppearanceControl_OnChanged(object sender, RoutedEventArgs e) => PublishSettings();
@@ -165,6 +295,19 @@ public partial class SettingsWindow : Window
             CurrentOpacity = CurrentOpacitySlider.Value,
             NextOpacity = NextOpacitySlider.Value,
             FontFamily = FontFamilyBox.SelectedItem as string ?? FontFamilyBox.Text,
+            SimplifiedChineseFontFamily = ReadFont(
+                SimplifiedChineseFontBox,
+                _settings.SimplifiedChineseFontFamily),
+            TraditionalChineseFontFamily = ReadFont(
+                TraditionalChineseFontBox,
+                _settings.TraditionalChineseFontFamily),
+            JapaneseFontFamily = ReadFont(JapaneseFontBox, _settings.JapaneseFontFamily),
+            EnglishFontFamily = ReadFont(EnglishFontBox, _settings.EnglishFontFamily),
+            KoreanFontFamily = ReadFont(KoreanFontBox, _settings.KoreanFontFamily),
+            ChineseConversionMode = ChineseConversionBox.SelectedValue
+                is ChineseLyricsConversionMode conversionMode
+                    ? conversionMode
+                    : _settings.ChineseConversionMode,
             StrokeEnabled = StrokeToggle.IsChecked == true,
             StrokeThickness = ReadNumber(StrokeThicknessBox, _settings.StrokeThickness),
             StrokeColor = StrokeColorBox.Text,
@@ -185,6 +328,19 @@ public partial class SettingsWindow : Window
         _isLoading = false;
         SettingsChanged?.Invoke(_settings);
     }
+
+    private static void SelectFont(ComboBox comboBox, string fontFamily)
+    {
+        comboBox.SelectedItem = fontFamily;
+        if (comboBox.SelectedItem is null)
+        {
+            comboBox.Text = fontFamily;
+        }
+    }
+
+    private static string ReadFont(ComboBox comboBox, string fallback) =>
+        comboBox.SelectedItem as string
+        ?? (string.IsNullOrWhiteSpace(comboBox.Text) ? fallback : comboBox.Text);
 
     private static double ReadNumber(TextBox textBox, double fallback)
     {
@@ -288,6 +444,13 @@ public partial class SettingsWindow : Window
 
     private sealed record ThemeModeOption(
         ApplicationThemeMode Mode,
+        string DisplayName)
+    {
+        public override string ToString() => DisplayName;
+    }
+
+    private sealed record ChineseConversionOption(
+        ChineseLyricsConversionMode Mode,
         string DisplayName)
     {
         public override string ToString() => DisplayName;

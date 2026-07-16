@@ -135,7 +135,13 @@ public sealed partial class LrcParser
             }
         }
 
-        return new LyricLine(start, text, end);
+        var languageTag = element
+            .AncestorsAndSelf()
+            .SelectMany(candidate => candidate.Attributes())
+            .FirstOrDefault(attribute => attribute.Name.LocalName == "lang")
+            ?.Value;
+
+        return new LyricLine(start, text, end, languageTag);
     }
 
     private static bool TryParseTtmlTime(string? value, out TimeSpan result)
