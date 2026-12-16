@@ -50,6 +50,9 @@ public partial class MainWindow : Window
     private string? _showLyricsHotkeyError;
     private bool _hasJapaneseLyrics;
     private DispatcherTimer? _transientMessageTimer;
+    private DispatcherTimer? _saveAppearanceTimer;
+    private bool? _shownPlayingState;
+    private long _selectionVersion;
 
     public MainWindow()
     {
@@ -92,6 +95,7 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         Closing += OnClosing;
         Closed += OnClosed;
+        IsVisibleChanged += OnOverlayVisibilityChanged;
         _coordinator.SelectionChanged += OnSelectionChanged;
     }
 
@@ -103,6 +107,13 @@ public partial class MainWindow : Window
             VisualSyncMarker.Visibility = Visibility.Visible;
             System.Windows.Media.CompositionTarget.Rendering += OnVisualTestRendering;
             _ = Dispatcher.BeginInvoke(LogVisualBounds, DispatcherPriority.Loaded);
+        }
+
+        if (_appearance.FuriganaEnabled)
+        {
+            // Kuromoji loads its dictionaries on first use, which would otherwise
+            // stall the UI thread when the first Japanese song is shown.
+            _ = Task.Run(() => _furiganaService.CreateSegments("日本語の歌詞"));
         }
 
         LyricsViewport.ShowMessage("正在连接 Apple Music…");
@@ -181,7 +192,16 @@ public partial class MainWindow : Window
 
     private void OnSelectionChanged(object? sender, LyricsSelection selection)
     {
-        Dispatcher.Invoke(() => ApplySelection(selection));
+        // Queue instead of blocking the publishing thread on UI work. When
+        // several selections queue up (rapid track changes), apply the newest.
+        var version = Interlocked.Increment(ref _selectionVersion);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed && version == Volatile.Read(ref _selectionVersion))
+            {
+                ApplySelection(selection);
+            }
+        });
     }
 
     private void ApplySelection(LyricsSelection selection)
@@ -221,7 +241,9 @@ public partial class MainWindow : Window
         }
 
         UpdateFuriganaButtonState();
-        ApplyLyricsAppearance(true);
+        // New lines are created with the current appearance; only the height can
+        // change (furigana adds space), so avoid re-styling every line here.
+        UpdateOverlayHeight(true);
         _candidateWindow?.Refresh(selection);
         PlaybackDiagnostics.Write("lyrics.selection", new
         {
@@ -237,9 +259,13 @@ public partial class MainWindow : Window
 
     private void UpdateCurrentLine()
     {
-        PlayPauseButton.Content = _coordinator.Playback.IsPlaying
-            ? "\uE769"
-            : "\uE768";
+        var isPlaying = _coordinator.Playback.IsPlaying;
+        if (isPlaying != _shownPlayingState)
+        {
+            _shownPlayingState = isPlaying;
+            PlayPauseButton.Content = isPlaying ? "\uE769" : "\uE768";
+        }
+
         var selection = _coordinator.CurrentSelection;
         if (selection is null || selection.Lines.Count == 0 || _displayEntries.Count == 0)
         {
@@ -632,8 +658,13 @@ public partial class MainWindow : Window
                 != settings.ChineseConversionMode;
             var furiganaChanged = _appearance.FuriganaEnabled
                 != settings.FuriganaEnabled;
+            var themeChanged = _appearance.ThemeMode != settings.ThemeMode;
             _appearance = settings.Normalize();
-            AppThemeManager.SetMode(_appearance.ThemeMode);
+            if (themeChanged)
+            {
+                AppThemeManager.SetMode(_appearance.ThemeMode);
+            }
+
             if (conversionChanged || furiganaChanged)
             {
                 RebuildDisplayedLyrics();
@@ -641,7 +672,7 @@ public partial class MainWindow : Window
 
             ApplyLyricsAppearance(true);
             UpdateFuriganaButtonState();
-            _appearanceStore.Save(_appearance);
+            ScheduleAppearanceSave();
         };
         window.OffsetAdjustmentRequested += async delta =>
             await AdjustPlaybackOffsetAsync(delta);
@@ -880,13 +911,46 @@ public partial class MainWindow : Window
 
     private void ApplyLyricsAppearance(bool preserveBottomEdge)
     {
-        var bottom = Top + ActualHeight;
         LyricsViewport.ApplyAppearance(_appearance);
-        Height = ToolbarHeight + LyricsViewport.PreferredViewportHeight;
+        UpdateOverlayHeight(preserveBottomEdge);
+    }
+
+    private void UpdateOverlayHeight(bool preserveBottomEdge)
+    {
+        var bottom = Top + ActualHeight;
+        var height = ToolbarHeight + LyricsViewport.PreferredViewportHeight;
+        if (Math.Abs(Height - height) < 0.5)
+        {
+            return;
+        }
+
+        Height = height;
         if (preserveBottomEdge && IsLoaded)
         {
             Top = bottom - Height;
         }
+    }
+
+    /// <summary>
+    /// Saves settings shortly after the last change, so dragging a slider does
+    /// not write the file dozens of times per second.
+    /// </summary>
+    private void ScheduleAppearanceSave()
+    {
+        _saveAppearanceTimer ??= CreateSaveAppearanceTimer();
+        _saveAppearanceTimer.Stop();
+        _saveAppearanceTimer.Start();
+    }
+
+    private DispatcherTimer CreateSaveAppearanceTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            _appearanceStore.Save(_appearance);
+        };
+        return timer;
     }
 
     private void Window_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
@@ -928,6 +992,33 @@ public partial class MainWindow : Window
         UnlockButton.Visibility = Visibility.Collapsed;
         SetClickThrough(true);
         _lockedHoverTimer.Start();
+    }
+
+    /// <summary>
+    /// The overlay stays alive all day; while it is hidden there is nothing to
+    /// update, so its timers stop instead of waking the process 50+ times a second.
+    /// </summary>
+    private void OnOverlayVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_disposed || !IsLoaded)
+        {
+            return;
+        }
+
+        if (IsVisible)
+        {
+            _lyricTimer.Start();
+            UpdateCurrentLine();
+            if (_isLocked)
+            {
+                _lockedHoverTimer.Start();
+            }
+        }
+        else
+        {
+            _lyricTimer.Stop();
+            _lockedHoverTimer.Stop();
+        }
     }
 
     private void UnlockButton_OnClick(object sender, RoutedEventArgs e)
@@ -1069,6 +1160,8 @@ public partial class MainWindow : Window
         _windowSource = null;
         _lyricTimer.Stop();
         _lockedHoverTimer.Stop();
+        _saveAppearanceTimer?.Stop();
+        _transientMessageTimer?.Stop();
         _coordinator.SelectionChanged -= OnSelectionChanged;
         _coordinator.Dispose();
         PlaybackDiagnostics.Write("app.stop");

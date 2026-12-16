@@ -14,11 +14,18 @@ internal sealed class AppleMusicAudioActivityObserver : IPlaybackActivityObserve
 {
     private const float AudiblePeakThreshold = 0.001f;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(20);
-    private static readonly TimeSpan EnumerationInterval = TimeSpan.FromSeconds(1);
+    // Sessions are re-enumerated periodically to pick up new ones; a failed
+    // read re-enumerates at once. Meter polling above stays at 20 ms because
+    // start/resume edge timing depends on it.
+    private static readonly TimeSpan EnumerationInterval = TimeSpan.FromSeconds(3);
+    private const int MaximumCachedProcesses = 256;
     private static readonly TimeSpan ErrorBackoff = TimeSpan.FromMilliseconds(250);
 
     private readonly CancellationTokenSource _cancellation = new();
     private readonly object _snapshotGate = new();
+    // Worker-thread only. Reading another process's main module is expensive,
+    // so whether a PID belongs to Apple Music is remembered per process start.
+    private readonly Dictionary<uint, ProcessIdentity> _processIdentities = [];
     private PlaybackActivitySnapshot _snapshot;
     private bool _disposed;
 
@@ -134,7 +141,7 @@ internal sealed class AppleMusicAudioActivityObserver : IPlaybackActivityObserve
         }
     }
 
-    private static List<CachedSession> EnumerateTargetSessions(MMDeviceEnumerator enumerator)
+    private List<CachedSession> EnumerateTargetSessions(MMDeviceEnumerator enumerator)
     {
         var matches = new List<CachedSession>();
         try
@@ -302,7 +309,7 @@ internal sealed class AppleMusicAudioActivityObserver : IPlaybackActivityObserve
         }
     }
 
-    private static string? GetTargetProcessName(uint processId)
+    private string? GetTargetProcessName(uint processId)
     {
         if (processId == 0 || processId > int.MaxValue)
         {
@@ -312,6 +319,34 @@ internal sealed class AppleMusicAudioActivityObserver : IPlaybackActivityObserve
         try
         {
             using var process = Process.GetProcessById((int)processId);
+            var startTime = process.StartTime;
+            if (_processIdentities.TryGetValue(processId, out var known)
+                && known.StartTime == startTime)
+            {
+                return known.TargetName;
+            }
+
+            var targetName = ResolveTargetProcessName(process);
+            if (_processIdentities.Count >= MaximumCachedProcesses)
+            {
+                _processIdentities.Clear();
+            }
+
+            _processIdentities[processId] = new ProcessIdentity(startTime, targetName);
+            return targetName;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException or InvalidOperationException
+                or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string? ResolveTargetProcessName(Process process)
+    {
+        try
+        {
             var processName = process.ProcessName;
             if (string.Equals(processName, "AppleMusic", StringComparison.OrdinalIgnoreCase))
             {
@@ -335,6 +370,8 @@ internal sealed class AppleMusicAudioActivityObserver : IPlaybackActivityObserve
 
     private static long ToStopwatchTicks(TimeSpan duration) =>
         checked((long)Math.Round(duration.TotalSeconds * Stopwatch.Frequency));
+
+    private sealed record ProcessIdentity(DateTime StartTime, string? TargetName);
 
     private sealed record CachedSession(
         AudioSessionControl Session,

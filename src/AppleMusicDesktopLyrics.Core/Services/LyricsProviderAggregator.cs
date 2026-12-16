@@ -21,6 +21,8 @@ public sealed class LyricsProviderAggregator : IDisposable
 
     public IReadOnlyList<string> ProviderNames => _providers.Select(provider => provider.Name).ToArray();
 
+    internal TimeSpan SearchDeadline { get; init; } = TimeSpan.FromSeconds(8);
+
     public string ProviderSignature => "v3|" + string.Join('|', _providers.Select(provider =>
         provider is AppleMusicCatalogLyricsProvider appleMusic
             ? $"{provider.Name}:{(appleMusic.IsConfigured ? "configured" : "disabled")}"
@@ -39,9 +41,20 @@ public sealed class LyricsProviderAggregator : IDisposable
         TrackMetadata track,
         CancellationToken cancellationToken = default)
     {
-        var tasks = _providers.Select(provider =>
-            SearchProviderSafelyAsync(provider, track, cancellationToken));
-        var results = await Task.WhenAll(tasks);
+        var tasks = _providers
+            .Select(provider => SearchProviderSafelyAsync(provider, track, cancellationToken))
+            .ToArray();
+        // Do not let one unresponsive provider hold back every lyric. Providers
+        // still running at the deadline count as failed (so the result is not
+        // cached as final) but are not cancelled: one-time work such as fetching
+        // Apple Music's developer token completes in the background.
+        await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(SearchDeadline, cancellationToken));
+        cancellationToken.ThrowIfCancellationRequested();
+        var results = tasks
+            .Select((task, index) => task.IsCompletedSuccessfully
+                ? task.Result
+                : new ProviderSearchResult(_providers[index].Name, [], true))
+            .ToArray();
         var candidates = results
             .SelectMany(result => result.Candidates)
             .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))

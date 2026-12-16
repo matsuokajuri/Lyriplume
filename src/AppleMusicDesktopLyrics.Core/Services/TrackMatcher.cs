@@ -120,18 +120,20 @@ public sealed partial class TrackMatcher
 
     public string NormalizeTitle(string value)
     {
-        var normalized = NormalizeText(value);
-        foreach (var keyword in VersionKeywords)
-        {
-            normalized = Regex.Replace(
-                normalized,
-                $@"[\(\[（【][^\)\]）】]*{Regex.Escape(keyword)}[^\)\]）】]*[\)\]）】]",
-                " ",
-                RegexOptions.IgnoreCase);
-        }
-
+        // Removes every bracketed group that contains a version keyword. One
+        // compiled pattern replaces 18 per-keyword patterns, which exceeded the
+        // static Regex cache and were rebuilt on every call. Fingerprints depend
+        // on this output; a test pins it to the previous per-keyword result.
+        var normalized = VersionGroupRegex().Replace(NormalizeText(value), " ");
         return CollapseWhitespaceRegex().Replace(normalized, " ").Trim();
     }
+
+    [GeneratedRegex(
+        @"[\(\[（【][^\)\]）】]*(?:live|remaster|remastered|acoustic|instrumental|karaoke|demo|radio edit|extended|sped up|slowed|现场|重制|伴奏|纯音乐|翻唱|加速|慢速)[^\)\]）】]*[\)\]）】]",
+        RegexOptions.IgnoreCase)]
+    private static partial Regex VersionGroupRegex();
+
+    internal static IReadOnlyList<string> VersionKeywordList => VersionKeywords;
 
     public string NormalizeArtist(string value)
     {
@@ -140,7 +142,7 @@ public sealed partial class TrackMatcher
         return CollapseWhitespaceRegex().Replace(normalized, " ").Trim();
     }
 
-    private static string NormalizeText(string value)
+    internal static string NormalizeText(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

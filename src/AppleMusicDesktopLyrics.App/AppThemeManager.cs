@@ -10,6 +10,7 @@ internal static class AppThemeManager
 
     private static ApplicationThemeMode _mode;
     private static bool _initialized;
+    private static bool? _appliedLightTheme;
 
     public static void Initialize(ApplicationThemeMode mode)
     {
@@ -34,7 +35,10 @@ internal static class AppThemeManager
         object sender,
         UserPreferenceChangedEventArgs e)
     {
+        // The light/dark app setting is reported as a General change; other
+        // categories (mouse, keyboard, power...) cannot change the theme.
         if (_mode != ApplicationThemeMode.System
+            || e.Category != UserPreferenceCategory.General
             || System.Windows.Application.Current is not { } application)
         {
             return;
@@ -59,12 +63,22 @@ internal static class AppThemeManager
 
         var useLightTheme = _mode == ApplicationThemeMode.Light
             || _mode == ApplicationThemeMode.System && IsSystemLightTheme();
+        if (_appliedLightTheme == useLightTheme)
+        {
+            // Every resource write invalidates resource lookups across all
+            // windows; skip the 34 writes when the theme did not change.
+            return;
+        }
+
+        _appliedLightTheme = useLightTheme;
         var colors = useLightTheme ? LightColors : DarkColors;
         foreach (var (key, value) in colors)
         {
-            application.Resources[key] = new SolidColorBrush(
+            var brush = new SolidColorBrush(
                 (System.Windows.Media.Color)
                 System.Windows.Media.ColorConverter.ConvertFromString(value));
+            brush.Freeze();
+            application.Resources[key] = brush;
         }
     }
 

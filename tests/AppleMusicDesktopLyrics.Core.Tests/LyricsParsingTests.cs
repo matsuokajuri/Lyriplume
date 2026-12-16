@@ -76,6 +76,32 @@ public sealed class LyricsDownloadsTests
     }
 
     [Fact]
+    public async Task UnresponsiveProviderDoesNotHoldBackTheOthers()
+    {
+        var never = new TaskCompletionSource<IReadOnlyList<LyricsCandidate>>();
+        var track = TestData.Track();
+        using var aggregator = new LyricsProviderAggregator(
+        [
+            new FakeProvider("fast")
+            {
+                Search = (t, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
+                    [TestData.Candidate("fast", "1", t)])
+            },
+            new FakeProvider("hung") { Search = (_, _) => never.Task }
+        ])
+        {
+            SearchDeadline = TimeSpan.FromMilliseconds(200)
+        };
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var result = await aggregator.SearchWithStatusAsync(track);
+
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(5));
+        Assert.Equal("1", Assert.Single(result.Candidates).ProviderId);
+        Assert.Equal(["hung"], result.FailedProviders);
+    }
+
+    [Fact]
     public async Task ProviderFailureIsReportedSeparatelyFromNoResults()
     {
         using var aggregator = new LyricsProviderAggregator(

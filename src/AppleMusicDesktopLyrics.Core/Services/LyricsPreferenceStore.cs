@@ -20,8 +20,8 @@ public sealed class LyricsPreferenceStore
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared
+            // Private cache: shared-cache mode is discouraged with WAL.
+            Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString();
     }
 
@@ -73,6 +73,19 @@ public sealed class LyricsPreferenceStore
                 fetched_at TEXT NOT NULL,
                 PRIMARY KEY (provider, provider_id)
             );
+            CREATE INDEX IF NOT EXISTS ix_track_matches_candidate
+                ON track_matches (provider, provider_id);
+            -- Re-searching replaces a track's ranking; lyrics no ranking or
+            -- choice refers to any more are never read again.
+            DELETE FROM lyrics_cache
+            WHERE NOT EXISTS (
+                    SELECT 1 FROM track_matches AS matches
+                    WHERE matches.provider = lyrics_cache.provider
+                      AND matches.provider_id = lyrics_cache.provider_id)
+              AND NOT EXISTS (
+                    SELECT 1 FROM track_choices AS choices
+                    WHERE choices.provider = lyrics_cache.provider
+                      AND choices.provider_id = lyrics_cache.provider_id);
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -359,11 +372,20 @@ public sealed class LyricsPreferenceStore
         LyricsCandidate candidate,
         CancellationToken cancellationToken = default)
     {
+        await using var connection = await OpenAsync(cancellationToken);
+        await WriteCandidateAsync(connection, null, candidate, cancellationToken);
+    }
+
+    private static async Task WriteCandidateAsync(
+        SqliteConnection connection,
+        SqliteTransaction? transaction,
+        LyricsCandidate candidate,
+        CancellationToken cancellationToken)
+    {
         var content = candidate.SyncedLyrics ?? candidate.PlainLyrics ?? string.Empty;
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
-
-        await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText =
             """
             INSERT INTO lyrics_cache (
@@ -407,10 +429,16 @@ public sealed class LyricsPreferenceStore
         IEnumerable<LyricsCandidate> candidates,
         CancellationToken cancellationToken = default)
     {
+        // One transaction: per-row commits would each wait for a WAL flush.
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var transaction =
+            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
         foreach (var candidate in candidates)
         {
-            await SaveCandidateAsync(candidate, cancellationToken);
+            await WriteCandidateAsync(connection, transaction, candidate, cancellationToken);
         }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task SaveAutomaticMatchAsync(
@@ -439,11 +467,16 @@ public sealed class LyricsPreferenceStore
             .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
             .Select(group => group.First())
             .ToArray();
-        await SaveCandidatesAsync(storedCandidates, cancellationToken);
 
+        // Candidates, ranking and state are written as one transaction.
         await using var connection = await OpenAsync(cancellationToken);
         await using var transaction =
             (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        foreach (var candidate in storedCandidates)
+        {
+            await WriteCandidateAsync(connection, transaction, candidate, cancellationToken);
+        }
+
         await using (var deleteCommand = connection.CreateCommand())
         {
             deleteCommand.Transaction = transaction;

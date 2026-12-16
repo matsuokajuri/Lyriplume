@@ -42,7 +42,10 @@ public sealed class RetainedLyricsControl : Grid
         Math.Sqrt(170) * 2.2,
         170);
     private readonly List<LineVisual> _lines = [];
+    private readonly Dictionary<LyricsLanguage, MediaFontFamily> _fontFamilies = [];
     private TimeSpan? _lastRenderingTime;
+    private bool _isLoaded;
+    private bool _isRenderingSubscribed;
     private long _lastVisualDiagnosticsTimestamp;
     private int _activeIndex = -1;
     private double _futureLineScale = DefaultFutureLineScale;
@@ -79,6 +82,7 @@ public sealed class RetainedLyricsControl : Grid
     {
         settings = settings.Normalize();
         _appearance = settings;
+        _fontFamilies.Clear();
         _currentFontSize = settings.CurrentFontSize;
         _futureLineScale = settings.NextFontSize / settings.CurrentFontSize;
         _currentOpacity = settings.CurrentOpacity;
@@ -155,6 +159,7 @@ public sealed class RetainedLyricsControl : Grid
             var isCurrent = lineIndex == index;
             var isNext = lineIndex == index + 1;
             var visual = _lines[lineIndex];
+            UpdateLineVisibility(visual, lineIndex, index);
             AnimateScale(
                 visual,
                 isCurrent ? 1 : isNext ? _futureLineScale : 0.96,
@@ -172,6 +177,22 @@ public sealed class RetainedLyricsControl : Grid
         _activeIndex = index;
     }
 
+    /// <summary>
+    /// Only the lines that can be on screen take part in layout and rendering:
+    /// the previous one (fading out while the list scrolls), the current one
+    /// and the next two. Animated transitions move by one line at most.
+    /// </summary>
+    private static void UpdateLineVisibility(LineVisual visual, int lineIndex, int activeIndex)
+    {
+        var visibility = lineIndex >= activeIndex - 1 && lineIndex <= activeIndex + 2
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        if (visual.Container.Visibility != visibility)
+        {
+            visual.Container.Visibility = visibility;
+        }
+    }
+
     private LineVisual CreateLineVisual(LyricsDisplayLine line)
     {
         var scale = new ScaleTransform(0.96, 0.96);
@@ -180,7 +201,8 @@ public sealed class RetainedLyricsControl : Grid
             Height = _lineSlotHeight,
             RenderTransform = scale,
             RenderTransformOrigin = new System.Windows.Point(0.5, 0.5),
-            IsHitTestVisible = false
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
         };
         var secondary = CreateTextLayer(
             line.Text,
@@ -238,8 +260,16 @@ public sealed class RetainedLyricsControl : Grid
         text.Effect = _textEffect;
     }
 
-    private MediaFontFamily ResolveFontFamily(LyricsLanguage language) =>
-        new(_appearance.GetFontFamily(language));
+    private MediaFontFamily ResolveFontFamily(LyricsLanguage language)
+    {
+        if (!_fontFamilies.TryGetValue(language, out var family))
+        {
+            family = new MediaFontFamily(_appearance.GetFontFamily(language));
+            _fontFamilies[language] = family;
+        }
+
+        return family;
+    }
 
     private static CultureInfo ResolveCulture(LyricsLanguage language) => language switch
     {
@@ -281,6 +311,7 @@ public sealed class RetainedLyricsControl : Grid
             var visual = _lines[lineIndex];
             var isCurrent = lineIndex == _activeIndex;
             var isNext = lineIndex == _activeIndex + 1;
+            UpdateLineVisibility(visual, lineIndex, _activeIndex);
             AnimateScale(visual, isCurrent ? 1 : isNext ? _futureLineScale : 0.96, false);
             AnimateOpacity(visual.Highlight, isCurrent ? _currentOpacity : 0, false);
             AnimateOpacity(visual.Secondary, isNext ? _futureLineOpacity : 0, false);
@@ -343,9 +374,10 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         _scrollSpring.SetTargetPosition(target);
+        EnsureRendering();
     }
 
-    private static void AnimateScale(LineVisual visual, double target, bool animate)
+    private void AnimateScale(LineVisual visual, double target, bool animate)
     {
         if (!animate)
         {
@@ -356,6 +388,7 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         visual.ScaleSpring.SetTargetPosition(target);
+        EnsureRendering();
     }
 
     private static void AnimateOpacity(UIElement element, double target, bool animate)
@@ -391,15 +424,62 @@ public sealed class RetainedLyricsControl : Grid
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        _lastRenderingTime = null;
-        CompositionTarget.Rendering -= OnRendering;
-        CompositionTarget.Rendering += OnRendering;
+        _isLoaded = true;
+        // Frames are requested only while a spring is moving; an always-on
+        // subscription would make WPF run its frame loop even when nothing
+        // changes. Diagnostics therefore record frames during transitions.
+        if (!AreSpringsSettled())
+        {
+            EnsureRendering();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        CompositionTarget.Rendering -= OnRendering;
+        _isLoaded = false;
+        StopRendering();
+    }
+
+    private void EnsureRendering()
+    {
+        if (_isRenderingSubscribed || !_isLoaded)
+        {
+            return;
+        }
+
         _lastRenderingTime = null;
+        CompositionTarget.Rendering += OnRendering;
+        _isRenderingSubscribed = true;
+    }
+
+    private void StopRendering()
+    {
+        if (!_isRenderingSubscribed)
+        {
+            return;
+        }
+
+        CompositionTarget.Rendering -= OnRendering;
+        _isRenderingSubscribed = false;
+        _lastRenderingTime = null;
+    }
+
+    private bool AreSpringsSettled()
+    {
+        if (!_scrollSpring.IsSettled)
+        {
+            return false;
+        }
+
+        foreach (var visual in _lines)
+        {
+            if (!visual.ScaleSpring.IsSettled)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void OnRendering(object? sender, EventArgs e)
@@ -426,6 +506,11 @@ public sealed class RetainedLyricsControl : Grid
         _scrollTransform.Y = _scrollSpring.CurrentPosition;
         foreach (var visual in _lines)
         {
+            if (visual.ScaleSpring.IsSettled)
+            {
+                continue;
+            }
+
             visual.ScaleSpring.Update(delta);
             var scale = visual.ScaleSpring.CurrentPosition;
             visual.Scale.ScaleX = scale;
@@ -433,6 +518,16 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         WriteVisualDiagnostics();
+        if (AreSpringsSettled())
+        {
+            StopRendering();
+            PlaybackDiagnostics.Write("ui.visual-settled", new
+            {
+                activeIndex = _activeIndex,
+                scrollY = _scrollTransform.Y,
+                expectedScrollY = -_activeIndex * _lineSlotHeight
+            });
+        }
     }
 
     private void WriteVisualDiagnostics()
@@ -499,6 +594,10 @@ public sealed class RetainedLyricsControl : Grid
         public double CurrentPosition { get; private set; } = currentPosition;
         private double TargetPosition { get; set; } = currentPosition;
         private double Velocity { get; set; }
+
+        public bool IsSettled =>
+            Math.Abs(TargetPosition - CurrentPosition) < 0.0001
+            && Math.Abs(Velocity) < 0.0001;
         private double Mass { get; set; } = mass;
         private double Damping { get; set; } = damping;
         private double Stiffness { get; set; } = stiffness;
