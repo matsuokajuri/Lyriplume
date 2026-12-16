@@ -15,6 +15,10 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private static readonly TimeSpan ResumeAudioObservationWindow = TimeSpan.FromMilliseconds(750);
     private static readonly TimeSpan PhaseCorrectionDeadband = TimeSpan.FromMilliseconds(25);
     private static readonly TimeSpan PhaseCorrectionJumpThreshold = TimeSpan.FromMilliseconds(600);
+    // A clock that is behind can jump forward without showing an earlier line
+    // again, so only backward corrections need the long slew.
+    private static readonly TimeSpan ForwardJumpThreshold = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan HalfSecond = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan MaximumPublicationAge = TimeSpan.FromSeconds(1);
     private const double PhaseSlewRate = 0.1;
     // Neither semaphore is disposed: callbacks can still be inside a wait or a
@@ -58,6 +62,9 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private TimeSpan _slewRemaining;
     private long _slewStartTimestamp;
     private TimeSpan _timelineDuration;
+    // True while the local position came from a whole-second report whose
+    // fraction is unknown (attaching mid-track, report-based seeks).
+    private bool _anchorIsCoarse;
     private volatile bool _disposed;
 
     public event EventHandler<TrackMetadata>? TrackChanged;
@@ -439,6 +446,8 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 _lastZeroResetTimestamp = capturedAt;
             }
             ResetPhaseTracking();
+            // Track starts are estimated from audio-session edges, not reports.
+            _anchorIsCoarse = false;
             _positionAnchor = position < TimeSpan.Zero ? TimeSpan.Zero : position;
             _positionAnchorTimestamp = now;
             _positionAnchorPlaying = isPlaying;
@@ -595,11 +604,24 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 || timelineUpdatedTime > _lastTimelineUpdatedTime;
             var playbackStateChanged = _hasPositionAnchor
                 && _positionAnchorPlaying != isPlaying;
-            if (!_hasPositionAnchor)
+            var attaching = !_hasPositionAnchor;
+            if (attaching)
             {
                 _lastPlaybackStateTimestamp = now;
                 _lastDistinctReportTimestamp = now;
                 _playbackEpoch++;
+                // Start from the middle of the possible range instead of its
+                // edge. Paused, Apple Music reports the second already reached
+                // (floor). Playing, a steady report is about one second stale
+                // plus its unknown fraction; very early positions may be fresh.
+                if (!isPlaying && timeline.Position > TimeSpan.Zero)
+                {
+                    reportedPosition += HalfSecond;
+                }
+                else if (isPlaying && timeline.Position >= TimeSpan.FromSeconds(2))
+                {
+                    reportedPosition += PublishedPositionPhaseTracker.PublicationLag + HalfSecond;
+                }
             }
             if (_hasPositionAnchor && !hasFreshTimeline && !playbackStateChanged)
             {
@@ -832,6 +854,16 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             }
             _positionAnchorPlaying = isPlaying;
             _hasPositionAnchor = true;
+            if (attaching || decision is "accept" or "accept-discontinuity")
+            {
+                _anchorIsCoarse = true;
+            }
+            else if (decision == "accept-observed-discontinuity")
+            {
+                // A paused seek lands on the slider's whole second; while
+                // playing, the slider only shows the second already reached.
+                _anchorIsCoarse = isPlaying;
+            }
             if (hasValidTimelineTimestamp && timelineUpdatedTime > _lastTimelineUpdatedTime)
             {
                 _lastTimelineUpdatedTime = timelineUpdatedTime;
@@ -917,7 +949,26 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         var deadband = ToStopwatchTicks(PhaseCorrectionDeadband);
         long? targetOrigin = estimate.TightOrigin;
         var mode = "tight";
-        if (targetOrigin is null)
+        if (targetOrigin is not null)
+        {
+            _anchorIsCoarse = false;
+        }
+        else if (_anchorIsCoarse)
+        {
+            // The local fraction is a guess, so the middle of the feasible
+            // interval is the better estimate; re-centre as the interval
+            // narrows, until a skipped integer pins the phase.
+            mode = "center";
+            var low = estimate.LowerOrigin
+                ?? estimate.UpperOrigin - ToStopwatchTicks(TimeSpan.FromSeconds(1));
+            var middle = low + (estimate.UpperOrigin - low) / 2;
+            var tolerance = Math.Max(deadband, (estimate.UpperOrigin - low) / 4);
+            if (Math.Abs(eventualOrigin - middle) > tolerance)
+            {
+                targetOrigin = middle;
+            }
+        }
+        else
         {
             mode = "bounds";
             var lower = estimate.LowerOrigin;
@@ -943,7 +994,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             _positionAnchor = position;
             _positionAnchorTimestamp = now;
             var total = pendingSlew + correction;
-            if (total.Duration() >= PhaseCorrectionJumpThreshold)
+            if (total >= ForwardJumpThreshold || -total >= PhaseCorrectionJumpThreshold)
             {
                 _positionAnchor += total;
                 CancelSlew();
@@ -1237,6 +1288,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             _trackAudioFallbackTimestamp = 0;
             _trackAudioFallbackPosition = TimeSpan.Zero;
             _timelineDuration = TimeSpan.Zero;
+            _anchorIsCoarse = false;
             ResetPhaseTracking();
         }
     }

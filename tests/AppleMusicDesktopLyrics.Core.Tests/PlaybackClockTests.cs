@@ -42,6 +42,61 @@ public sealed class PlaybackClockTests
     [Fact]
     public void PublishedPhaseIgnoresStartupPublications() => VerifyPublishedPhaseIgnoresStartupPublications();
 
+    /// <summary>
+    /// Regression: the overlay restarted while Apple Music was paused at 24.7 s
+    /// (reported as 24). After resuming, the clock must start mid-second and be
+    /// re-centred from the publications instead of staying up to 1 s late until
+    /// the first skipped integer.
+    /// </summary>
+    [Theory]
+    [InlineData(0.05)]
+    [InlineData(0.5)]
+    [InlineData(0.95)]
+    public void AttachWhilePausedConvergesAfterResume(double pausedFraction)
+    {
+        using var source = new AppleMusicPlaybackSource();
+        var wall = DateTimeOffset.Parse("2026-12-17T02:00:00Z");
+        const long attachedAt = 200_000_000_000;
+        var pausedTruth = TimeSpan.FromSeconds(24 + pausedFraction);
+        ApplySnapshot(source, TimeSpan.FromSeconds(24), wall, false, true, attachedAt, TimeSpan.Zero);
+
+        var resumedAt = attachedAt + 3 * Stopwatch.Frequency;
+        ApplySnapshot(source, TimeSpan.FromSeconds(24), wall.AddSeconds(3), true, true,
+            resumedAt, TimeSpan.Zero);
+        TimeSpan Truth(long timestamp) => timestamp <= resumedAt
+            ? pausedTruth
+            : pausedTruth + Stopwatch.GetElapsedTime(resumedAt, timestamp);
+
+        var worstAfterSettling = TimeSpan.Zero;
+        var finalError = TimeSpan.Zero;
+        for (var index = 0; index < 60; index++)
+        {
+            // Steady publisher: 1.029 s timer, floor(progress one second earlier).
+            var published = resumedAt + ToStopwatchTicks(TimeSpan.FromMilliseconds(400 + index * 1029));
+            var oneSecondEarlier = published - ToStopwatchTicks(PublishedPositionPhaseTracker.PublicationLag);
+            var raw = TimeSpan.FromSeconds(Math.Floor(Truth(oneSecondEarlier).TotalSeconds));
+            ApplySnapshot(source, raw, wall.AddSeconds(3) + Stopwatch.GetElapsedTime(resumedAt, published),
+                true, false, published, TimeSpan.Zero);
+            var error = InvokeGetAnchoredPosition(source, published) - Truth(published);
+            finalError = error;
+            if (error.Duration() > TimeSpan.FromMilliseconds(550))
+            {
+                throw new InvalidOperationException(
+                    $"paused fraction {pausedFraction}: error {error.TotalMilliseconds:F0}ms at report {index}.");
+            }
+
+            if (index >= 8)
+            {
+                worstAfterSettling = TimeSpan.FromTicks(Math.Max(worstAfterSettling.Ticks, error.Duration().Ticks));
+            }
+        }
+
+        Assert.True(finalError.Duration() <= TimeSpan.FromMilliseconds(40),
+            $"final error {finalError.TotalMilliseconds:F0}ms");
+        Assert.True(worstAfterSettling <= TimeSpan.FromMilliseconds(400),
+            $"worst error after ~8 s {worstAfterSettling.TotalMilliseconds:F0}ms");
+    }
+
     [Fact]
     public void PublishedPhaseStallDropsOldBounds() => VerifyPublishedPhaseStallDropsOldBounds();
 
@@ -57,6 +112,8 @@ public sealed class PlaybackClockTests
 
         ApplySnapshot(source, TimeSpan.FromSeconds(15), wallStart, false, true,
             clockStart, TimeSpan.Zero);
+
+        PinExactAnchor(source, TimeSpan.FromSeconds(15), clockStart);
         var pausedPosition = InvokeGetAnchoredPosition(source, clockStart);
         ApplySnapshot(source, TimeSpan.FromSeconds(15), wallStart, true, true,
             clockStart, TimeSpan.Zero);
@@ -137,6 +194,7 @@ public sealed class PlaybackClockTests
         var start = DateTimeOffset.Parse("2026-11-14T01:00:00Z");
         const long now = 2_000_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(15), start, false, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(15), now);
         ApplySnapshot(source, TimeSpan.FromSeconds(16), start.AddMilliseconds(250), false, false,
             now + ToStopwatchTicks(TimeSpan.FromMilliseconds(250)), TimeSpan.Zero);
         if (InvokeGetAnchoredPosition(source, now) != TimeSpan.FromSeconds(15))
@@ -162,6 +220,7 @@ public sealed class PlaybackClockTests
         var start = DateTimeOffset.Parse("2026-11-14T02:00:00Z");
         const long now = 3_000_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(15), start, false, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(15), now);
         ApplySnapshot(source, TimeSpan.FromSeconds(16), start.AddSeconds(1), false, false,
             now + Stopwatch.Frequency, TimeSpan.Zero);
         if (InvokeGetAnchoredPosition(source, now + Stopwatch.Frequency) != TimeSpan.FromSeconds(16))
@@ -186,6 +245,7 @@ public sealed class PlaybackClockTests
         var start = DateTimeOffset.Parse("2026-11-14T02:30:00Z");
         const long now = 3_500_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(14), start, true, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(14), now);
         var pauseNow = now + ToStopwatchTicks(TimeSpan.FromMilliseconds(400));
         ApplySnapshot(source, TimeSpan.FromSeconds(15), start.AddMilliseconds(400), false, true,
             pauseNow, TimeSpan.Zero);
@@ -208,6 +268,7 @@ public sealed class PlaybackClockTests
         var start = DateTimeOffset.Parse("2026-11-14T02:45:00Z");
         const long now = 3_750_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(15), start, false, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(15), now);
         var settledNow = now + Stopwatch.Frequency;
         ApplySnapshot(source, TimeSpan.FromSeconds(16), start.AddSeconds(1), false, false,
             settledNow, TimeSpan.Zero);
@@ -224,6 +285,7 @@ public sealed class PlaybackClockTests
         var start = DateTimeOffset.Parse("2026-11-14T03:00:00Z");
         const long now = 4_000_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(30), start, true, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(30), now);
         var at1 = now + Stopwatch.Frequency;
         ApplySnapshot(source, TimeSpan.FromSeconds(31), start.AddSeconds(1), true, false,
             at1, TimeSpan.Zero);
@@ -248,9 +310,11 @@ public sealed class PlaybackClockTests
         ApplySnapshot(source, TimeSpan.FromSeconds(97), start, true, true, now, TimeSpan.Zero);
         ApplySnapshot(source, TimeSpan.FromSeconds(98), start.AddSeconds(1), true, false,
             now + Stopwatch.Frequency, TimeSpan.Zero);
+        // A steady report is about one second stale plus an unknown fraction:
+        // attaching starts in the middle of that range (97 + 1.5 s).
         AssertNear(InvokeGetAnchoredPosition(source, now + 2 * Stopwatch.Frequency),
-            TimeSpan.FromSeconds(99), TimeSpan.FromMilliseconds(2),
-            "mid-track attach should extrapolate its reported estimate");
+            TimeSpan.FromSeconds(100.5), TimeSpan.FromMilliseconds(2),
+            "mid-track attach should start mid-range and extrapolate");
     }
 
     private static void VerifyLargePlayingSeekUsesDiscontinuityConfirmation()
@@ -260,6 +324,7 @@ public sealed class PlaybackClockTests
         var start = DateTimeOffset.Parse("2026-11-14T05:00:00Z");
         const long now = 6_000_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(40), start, true, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(40), now);
         var seekNow = now + Stopwatch.Frequency;
         ApplySnapshot(source, TimeSpan.FromSeconds(50), start.AddSeconds(1), true, false,
             seekNow, TimeSpan.Zero);
@@ -274,6 +339,7 @@ public sealed class PlaybackClockTests
         var start = DateTimeOffset.Parse("2026-11-14T05:30:00Z");
         const long now = 6_500_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(15), start, false, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(15), now);
 
         var t2 = now + 2 * Stopwatch.Frequency;
         ApplySnapshot(source, TimeSpan.FromSeconds(15), start, true, true, t2,
@@ -310,6 +376,7 @@ public sealed class PlaybackClockTests
         observer.Snapshot = AudibleSnapshot(startNow, startNow);
         using var source = new AppleMusicPlaybackSource(activityObserver: observer);
         ApplySnapshot(source, TimeSpan.FromSeconds(15), startTime, true, true, startNow, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(15), startNow);
 
         var pauseNow = startNow + 2 * Stopwatch.Frequency;
         observer.Snapshot = AudibleSnapshot(
@@ -348,6 +415,7 @@ public sealed class PlaybackClockTests
         observer.Snapshot = AudibleSnapshot(startNow, startNow);
         using var source = new AppleMusicPlaybackSource(activityObserver: observer);
         ApplySnapshot(source, TimeSpan.FromSeconds(20), startTime, true, true, startNow, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(20), startNow);
 
         var pauseNow = startNow + Stopwatch.Frequency;
         observer.Snapshot = AudibleSnapshot(
@@ -377,6 +445,7 @@ public sealed class PlaybackClockTests
         var wall = DateTimeOffset.Parse("2026-11-14T06:20:00Z");
         const long now = 9_000_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(30), wall, false, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(30), now);
         var resume = now + Stopwatch.Frequency;
         ApplySnapshot(source, TimeSpan.FromSeconds(30), wall, true, true, resume, TimeSpan.Zero);
         AssertNear(InvokeGetAnchoredPosition(source,
@@ -394,6 +463,7 @@ public sealed class PlaybackClockTests
         using var source = new AppleMusicPlaybackSource(activityObserver: observer);
         ApplySnapshot(source, TimeSpan.FromSeconds(25), wall, true, true,
             startNow, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(25), startNow);
 
         var pauseNow = startNow + Stopwatch.Frequency;
         observer.Snapshot = AudibleSnapshot(
@@ -430,6 +500,7 @@ public sealed class PlaybackClockTests
         observer.Snapshot = AudibleSnapshot(now, now);
         using var source = new AppleMusicPlaybackSource(activityObserver: observer);
         ApplySnapshot(source, TimeSpan.FromSeconds(40), wall, true, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(40), now);
         var pauseNow = now + Stopwatch.Frequency;
         observer.Snapshot = AudibleSnapshot(pauseNow, now);
         ApplySnapshot(source, TimeSpan.FromSeconds(40), wall.AddSeconds(1), false, true,
@@ -452,6 +523,7 @@ public sealed class PlaybackClockTests
         observer.Snapshot = AudibleSnapshot(now, now);
         using var source = new AppleMusicPlaybackSource(activityObserver: observer);
         ApplySnapshot(source, TimeSpan.FromSeconds(50), wall, true, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(50), now);
         var pauseNow = now + Stopwatch.Frequency;
         observer.Snapshot = AudibleSnapshot(pauseNow, now);
         ApplySnapshot(source, TimeSpan.FromSeconds(50), wall.AddSeconds(1), false, true,
@@ -498,6 +570,7 @@ public sealed class PlaybackClockTests
         var timeline = DateTimeOffset.Parse("2026-11-14T07:00:00Z");
         const long now = 12_000_000_000;
         ApplySnapshot(source, TimeSpan.Zero, timeline, false, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.Zero, now);
 
         // New track raw=0 is accepted; a later-completing metadata/UIA read from
         // the old track proposes position 10 but carries an older timeline stamp.
@@ -525,6 +598,7 @@ public sealed class PlaybackClockTests
         const long pausedAt = 13_000_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(4), timeline.AddSeconds(2), false, true,
             pausedAt, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(4), pausedAt);
 
         // Timeline metadata can look new/equal while the captured playing state
         // itself is older than the already accepted pause.
@@ -551,6 +625,7 @@ public sealed class PlaybackClockTests
         var timeline = DateTimeOffset.Parse("2026-11-14T07:20:00Z");
         const long now = 14_000_000_000;
         ApplySnapshot(source, TimeSpan.FromSeconds(50), timeline, false, true, now, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(50), now);
         var rebaseNow = now + Stopwatch.Frequency;
         InvokeApplyTrackRebaseSnapshot(
             source,
@@ -1062,11 +1137,14 @@ public sealed class PlaybackClockTests
                 var elapsed = Stopwatch.GetElapsedTime(previousTime, probe);
                 if (checkMonotonic && elapsed > TimeSpan.Zero)
                 {
+                    // Being behind may be fixed by a forward jump; being ahead
+                    // must be slewed (never faster than 0.9x), so the overlay
+                    // never shows an earlier line again.
                     var rate = (position - previousPosition).TotalSeconds / elapsed.TotalSeconds;
-                    if (rate < 0.895 || rate > 1.105)
+                    if (rate < 0.895)
                     {
                         throw new InvalidOperationException(
-                            $"{name}: clock rate {rate:F3} outside the bounded slew at report {index}.");
+                            $"{name}: clock rate {rate:F3} below the bounded slew at report {index}.");
                     }
                 }
 
@@ -1168,6 +1246,7 @@ public sealed class PlaybackClockTests
         const long start = 130_000_000_000;
         var interval = ToStopwatchTicks(TimeSpan.FromMilliseconds(1029));
         ApplySnapshot(source, TimeSpan.FromSeconds(50), wall, true, true, start, TimeSpan.Zero);
+        PinExactAnchor(source, TimeSpan.FromSeconds(50), start);
         for (var index = 1; index <= 6; index++)
         {
             ApplySnapshot(source, TimeSpan.FromSeconds(50 + index),
@@ -1247,6 +1326,17 @@ public sealed class PlaybackClockTests
                 $"{scenario}: expected {expected.TotalMilliseconds:F3}ms, " +
                 $"got {actual.TotalMilliseconds:F3}ms.");
         }
+    }
+
+    /// <summary>
+    /// Most scenarios attach only to put the clock at a known position. Attaching
+    /// estimates the hidden fraction, so pin the exact position they assume.
+    /// </summary>
+    private static void PinExactAnchor(AppleMusicPlaybackSource source, TimeSpan position, long now)
+    {
+        SetPrivateField(source, "_positionAnchor", position);
+        SetPrivateField(source, "_positionAnchorTimestamp", now);
+        SetPrivateField(source, "_anchorIsCoarse", false);
     }
 
     private static void SetPrivateField<T>(

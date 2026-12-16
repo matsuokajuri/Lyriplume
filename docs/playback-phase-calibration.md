@@ -574,3 +574,30 @@ Limits: the 1.029 s period is an observed property of Apple Music 1.179x on this
 machine. If the timer period became exactly 1 s, skips would stop and only the
 bounds would apply. A track shorter than one skip cycle, or one with frequent
 seeks, relies on the bounds and the audio-edge estimates.
+
+### Coarse anchors (attaching mid-track)
+
+Field report after installing 1.1.0: the overlay was restarted while Apple Music
+was paused at 24 s; after resuming, the lyrics stayed late for the ~25 s played.
+A paused report is floor(progress), so the attach anchor 24.000 was up to 1 s
+late, and the tracker only corrected clocks *outside* the feasible interval
+until the first skipped integer (up to ~36 s).
+
+Anchors taken from a whole-second report (attaching, report-based re-anchors and
+playing seeks) are now marked coarse:
+
+- Attaching while paused starts at `raw + 0.5 s`; attaching while playing at
+  `raw + age + 1.5 s` (one second stale plus half the unknown fraction) when
+  `raw >= 2 s`.
+- While coarse and before a skip is seen, each qualifying publication re-centres
+  the clock on the feasible interval (using `upper - 1 s` until a robust lower
+  bound exists), when it is off-centre by more than a quarter of the width.
+- A skip-based estimate clears the flag. Track starts (audio-edge estimates) and
+  paused seeks to the slider's whole second are not coarse.
+- Corrections that move the clock forward by 250 ms or more now jump; backward
+  corrections still slew (0.9x) up to 600 ms so an earlier line never reappears.
+
+`AttachWhilePausedConvergesAfterResume` replays this case (paused fractions
+0.05/0.5/0.95, publisher reporting floor(progress one second earlier), frozen
+while paused): the error stays within 550 ms from the resume, within 400 ms
+after ~8 s and within 40 ms at the end.
