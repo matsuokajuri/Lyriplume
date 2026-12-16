@@ -241,6 +241,7 @@ public partial class MainWindow : Window
         }
 
         UpdateFuriganaButtonState();
+        UpdateOffsetIndicators();
         // New lines are created with the current appearance; only the height can
         // change (furigana adds space), so avoid re-styling every line here.
         UpdateOverlayHeight(true);
@@ -468,10 +469,10 @@ public partial class MainWindow : Window
         await RunPlaybackCommandAsync(_coordinator.Playback.SkipNextAsync);
 
     private async void DelayButton_OnClick(object sender, RoutedEventArgs e) =>
-        await AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(-500));
+        await AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(-100));
 
     private async void AdvanceButton_OnClick(object sender, RoutedEventArgs e) =>
-        await AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(500));
+        await AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(100));
 
     private Task AdjustPlaybackOffsetAsync(TimeSpan delta) =>
         RunOffsetCommandAsync(() => _coordinator.AdjustPlaybackOffsetAsync(delta));
@@ -490,8 +491,18 @@ public partial class MainWindow : Window
         {
         }
 
-        _settingsWindow?.UpdatePlaybackOffset(
-            _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero);
+        UpdateOffsetIndicators();
+    }
+
+    /// <summary>Shows the offset of the lyric version on screen (toolbar and settings).</summary>
+    private void UpdateOffsetIndicators()
+    {
+        var offset = _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero;
+        OffsetIndicator.Text = $"偏移 {offset.TotalSeconds:+0.0;-0.0;0.0}s";
+        OffsetIndicator.Visibility = offset == TimeSpan.Zero
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        _settingsWindow?.UpdatePlaybackOffset(offset);
     }
 
     private void SettingsButton_OnClick(object sender, RoutedEventArgs e)

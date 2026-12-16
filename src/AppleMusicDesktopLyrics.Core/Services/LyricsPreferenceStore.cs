@@ -59,6 +59,17 @@ public sealed class LyricsPreferenceStore
                 offset_milliseconds INTEGER NOT NULL,
                 updated_at TEXT NOT NULL
             );
+            -- Offsets belong to a lyric version: its timing is what is adjusted.
+            -- track_offsets above is the older per-song value, still used for
+            -- versions without a row here (and, as before, never for Apple).
+            CREATE TABLE IF NOT EXISTS lyrics_offsets (
+                fingerprint TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                offset_milliseconds INTEGER NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (fingerprint, provider, provider_id)
+            );
             CREATE TABLE IF NOT EXISTS lyrics_cache (
                 provider TEXT NOT NULL,
                 provider_id TEXT NOT NULL,
@@ -318,6 +329,58 @@ public sealed class LyricsPreferenceStore
                 updated_at = excluded.updated_at;
             """;
         command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        command.Parameters.AddWithValue("$offsetMilliseconds", (long)Math.Round(offset.TotalMilliseconds));
+        command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<LyricsOffsetTable> GetLyricsOffsetsAsync(
+        string fingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        var versions = new Dictionary<(string Provider, string ProviderId), TimeSpan>();
+        await using (var connection = await OpenAsync(cancellationToken))
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText =
+                """
+                SELECT provider, provider_id, offset_milliseconds
+                FROM lyrics_offsets
+                WHERE fingerprint = $fingerprint;
+                """;
+            command.Parameters.AddWithValue("$fingerprint", fingerprint);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                versions[(reader.GetString(0), reader.GetString(1))] =
+                    TimeSpan.FromMilliseconds(reader.GetInt64(2));
+            }
+        }
+
+        var legacy = await GetPlaybackOffsetAsync(fingerprint, cancellationToken);
+        return new LyricsOffsetTable(fingerprint, versions, legacy);
+    }
+
+    public async Task SaveLyricsOffsetAsync(
+        string fingerprint,
+        LyricsCandidate candidate,
+        TimeSpan offset,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO lyrics_offsets (
+                fingerprint, provider, provider_id, offset_milliseconds, updated_at)
+            VALUES ($fingerprint, $provider, $providerId, $offsetMilliseconds, $updatedAt)
+            ON CONFLICT(fingerprint, provider, provider_id) DO UPDATE SET
+                offset_milliseconds = excluded.offset_milliseconds,
+                updated_at = excluded.updated_at;
+            """;
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        command.Parameters.AddWithValue("$provider", candidate.Provider);
+        command.Parameters.AddWithValue("$providerId", candidate.ProviderId);
         command.Parameters.AddWithValue("$offsetMilliseconds", (long)Math.Round(offset.TotalMilliseconds));
         command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(cancellationToken);

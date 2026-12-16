@@ -18,7 +18,9 @@ public sealed class LyricsCoordinator : IDisposable
     private long _trackGeneration;
     private string? _lastNativeLyricsHash;
     private string? _lastNativeLyricsFingerprint;
-    private TimeSpan _currentPlaybackOffset;
+    private const double MaximumOffsetMilliseconds = 5000;
+    // Offsets of the track being shown, per lyric version (see LyricsOffsetTable).
+    private volatile LyricsOffsetTable? _offsets;
     private volatile bool _disposed;
 
     public LyricsCoordinator(
@@ -46,8 +48,7 @@ public sealed class LyricsCoordinator : IDisposable
     public AppleMusicPlaybackSource Playback => _playback;
     public LrcParser Parser => _parser;
     public TimeSpan GetLyricsPosition() =>
-        _playback.GetCurrentPosition() + GetEffectivePlaybackOffset(
-            CurrentSelection?.Selected);
+        _playback.GetCurrentPosition() + (CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero);
 
     public async Task InitializeAsync()
     {
@@ -180,7 +181,6 @@ public sealed class LyricsCoordinator : IDisposable
         var cancellationToken = operation.Token;
         var generation = operation.Generation;
         var trackChangedAt = DateTimeOffset.UtcNow;
-        _currentPlaybackOffset = TimeSpan.Zero;
 
         PublishIfCurrent(generation, new LyricsSelection(
             track,
@@ -203,7 +203,7 @@ public sealed class LyricsCoordinator : IDisposable
             var providerSignatureTask = _store.GetAutomaticMatchProviderSignatureAsync(
                 fingerprint,
                 cancellationToken);
-            var playbackOffsetTask = _store.GetPlaybackOffsetAsync(
+            var offsetsTask = _store.GetLyricsOffsetsAsync(
                 fingerprint,
                 cancellationToken);
             await Task.WhenAll(
@@ -211,7 +211,7 @@ public sealed class LyricsCoordinator : IDisposable
                 automaticChoiceTask,
                 automaticCandidatesTask,
                 providerSignatureTask,
-                playbackOffsetTask);
+                offsetsTask);
 
             var manualChoice = await manualChoiceTask;
             var automaticChoice = await automaticChoiceTask;
@@ -222,7 +222,7 @@ public sealed class LyricsCoordinator : IDisposable
                 return;
             }
 
-            _currentPlaybackOffset = await playbackOffsetTask;
+            _offsets = await offsetsTask;
             if (manualChoice is null
                 && automaticChoice is null
                 && automaticCandidates.Count == 0
@@ -243,7 +243,7 @@ public sealed class LyricsCoordinator : IDisposable
                     await _store.GetAutomaticMatchProviderSignatureAsync(
                         fingerprint,
                         cancellationToken);
-                var migratedOffset = await _store.GetPlaybackOffsetAsync(
+                var migratedOffsets = await _store.GetLyricsOffsetsAsync(
                     fingerprint,
                     cancellationToken);
                 if (!IsCurrent(generation))
@@ -251,7 +251,7 @@ public sealed class LyricsCoordinator : IDisposable
                     return;
                 }
 
-                _currentPlaybackOffset = migratedOffset;
+                _offsets = migratedOffsets;
             }
 
             var selected = await ResolveChoiceAsync(manualChoice, cancellationToken);
@@ -539,42 +539,42 @@ public sealed class LyricsCoordinator : IDisposable
         await LoadTrackAsync(current.Track);
     }
 
-    public async Task AdjustPlaybackOffsetAsync(TimeSpan delta)
+    /// <summary>
+    /// Shifts the lyrics of the version being shown (positive: lyrics earlier).
+    /// Remembered for this track and lyric version, Apple Music lyrics included:
+    /// the playback clock follows Apple Music, but a few Apple lyric files are
+    /// themselves late or early against the vocals.
+    /// </summary>
+    public Task AdjustPlaybackOffsetAsync(TimeSpan delta) =>
+        SetPlaybackOffsetAsync(current => current + delta);
+
+    /// <summary>Clears the offset of the version being shown.</summary>
+    public Task ResetPlaybackOffsetAsync() =>
+        SetPlaybackOffsetAsync(_ => TimeSpan.Zero);
+
+    private async Task SetPlaybackOffsetAsync(Func<TimeSpan, TimeSpan> update)
     {
         var current = CurrentSelection;
-        if (current is null)
+        if (current?.Selected is not { } selected)
         {
             return;
         }
 
-        if (UsesAuthoritativeAppleTimeline(current.Selected))
-        {
-            return;
-        }
-
-        var milliseconds = Math.Clamp(
-            (_currentPlaybackOffset + delta).TotalMilliseconds,
-            -5000,
-            5000);
-        _currentPlaybackOffset = TimeSpan.FromMilliseconds(milliseconds);
-        await _store.SavePlaybackOffsetAsync(current.Fingerprint, _currentPlaybackOffset);
-        CurrentSelection = current with
-        {
-            PlaybackOffset = GetEffectivePlaybackOffset(current.Selected)
-        };
-    }
-
-    public async Task ResetPlaybackOffsetAsync()
-    {
-        var current = CurrentSelection;
-        if (current is null)
-        {
-            return;
-        }
-
-        _currentPlaybackOffset = TimeSpan.Zero;
-        await _store.DeletePlaybackOffsetAsync(current.Fingerprint);
-        CurrentSelection = current with { PlaybackOffset = TimeSpan.Zero };
+        // Whole 10 ms steps, so repeated 0.1 s adjustments do not accumulate
+        // floating-point drift.
+        var milliseconds = Math.Round(Math.Clamp(
+            update(current.PlaybackOffset).TotalMilliseconds,
+            -MaximumOffsetMilliseconds,
+            MaximumOffsetMilliseconds) / 10) * 10;
+        var offset = TimeSpan.FromMilliseconds(milliseconds);
+        var offsets = _offsets is { } table
+            && string.Equals(table.Fingerprint, current.Fingerprint, StringComparison.Ordinal)
+                ? table
+                : LyricsOffsetTable.Empty(current.Fingerprint);
+        // An explicit zero is stored too: it overrides an older per-song value.
+        _offsets = offsets.With(selected, offset);
+        CurrentSelection = current with { PlaybackOffset = offset };
+        await _store.SaveLyricsOffsetAsync(current.Fingerprint, selected, offset);
     }
 
     private async Task<LyricsCandidate?> ResolveChoiceAsync(
@@ -774,27 +774,14 @@ public sealed class LyricsCoordinator : IDisposable
     {
         selection = selection with
         {
-            PlaybackOffset = GetEffectivePlaybackOffset(selection.Selected)
+            PlaybackOffset = _offsets is { } offsets
+                && string.Equals(offsets.Fingerprint, selection.Fingerprint, StringComparison.Ordinal)
+                    ? offsets.For(selection.Selected)
+                    : TimeSpan.Zero
         };
         CurrentSelection = selection;
         SelectionChanged?.Invoke(this, selection);
     }
-
-    private TimeSpan GetEffectivePlaybackOffset(LyricsCandidate? candidate) =>
-        UsesAuthoritativeAppleTimeline(candidate)
-            ? TimeSpan.Zero
-            : _currentPlaybackOffset;
-
-    private static bool UsesAuthoritativeAppleTimeline(LyricsCandidate? candidate) =>
-        candidate is { IsSynced: true }
-        && (string.Equals(
-                candidate.Provider,
-                AppleMusicCatalogLyricsProvider.ProviderName,
-                StringComparison.OrdinalIgnoreCase)
-            || string.Equals(
-                candidate.Provider,
-                "apple-native",
-                StringComparison.OrdinalIgnoreCase));
 
     public void Dispose()
     {

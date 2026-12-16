@@ -433,9 +433,13 @@ public partial class SettingsWindow : Window
     }
 
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) => Close();
-    private void DelayButton_OnClick(object sender, RoutedEventArgs e) =>
+    private void DelayLargeButton_OnClick(object sender, RoutedEventArgs e) =>
         OffsetAdjustmentRequested?.Invoke(TimeSpan.FromMilliseconds(-500));
+    private void DelayButton_OnClick(object sender, RoutedEventArgs e) =>
+        OffsetAdjustmentRequested?.Invoke(TimeSpan.FromMilliseconds(-100));
     private void AdvanceButton_OnClick(object sender, RoutedEventArgs e) =>
+        OffsetAdjustmentRequested?.Invoke(TimeSpan.FromMilliseconds(100));
+    private void AdvanceLargeButton_OnClick(object sender, RoutedEventArgs e) =>
         OffsetAdjustmentRequested?.Invoke(TimeSpan.FromMilliseconds(500));
     private void ResetOffsetButton_OnClick(object sender, RoutedEventArgs e) =>
         OffsetResetRequested?.Invoke();

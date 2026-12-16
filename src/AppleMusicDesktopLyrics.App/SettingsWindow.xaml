@@ -425,14 +425,20 @@
                                 <TextBlock Style="{StaticResource SettingNameStyle}" Text="当前歌曲时间偏移" />
                                 <TextBlock x:Name="OffsetText" Style="{StaticResource SettingHintStyle}"
                                            Text="当前 0.0 秒" />
+                                <TextBlock Style="{StaticResource SettingHintStyle}"
+                                           Text="正值让歌词提前；按歌曲和歌词版本分别记住，Apple Music 歌词同样适用。" />
                             </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <Button Margin="0,0,8,0" Style="{StaticResource AppleSecondaryButtonStyle}"
-                                        Click="DelayButton_OnClick" Content="-0.5s" />
-                                <Button Margin="0,0,8,0" Style="{StaticResource AppleSecondaryButtonStyle}"
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Margin="0,0,6,0" Style="{StaticResource AppleSecondaryButtonStyle}"
+                                        Click="DelayLargeButton_OnClick" Content="-0.5s" />
+                                <Button Margin="0,0,6,0" Style="{StaticResource AppleSecondaryButtonStyle}"
+                                        Click="DelayButton_OnClick" Content="-0.1s" />
+                                <Button Margin="0,0,6,0" Style="{StaticResource AppleSecondaryButtonStyle}"
                                         Click="ResetOffsetButton_OnClick" Content="重置" />
+                                <Button Margin="0,0,6,0" Style="{StaticResource AppleSecondaryButtonStyle}"
+                                        Click="AdvanceButton_OnClick" Content="+0.1s" />
                                 <Button Style="{StaticResource AppleSecondaryButtonStyle}"
-                                        Click="AdvanceButton_OnClick" Content="+0.5s" />
+                                        Click="AdvanceLargeButton_OnClick" Content="+0.5s" />
                             </StackPanel>
                         </Grid>
                     </Border>
