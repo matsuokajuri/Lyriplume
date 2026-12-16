@@ -84,56 +84,38 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
             return [];
         }
 
-        try
-        {
-            var developerToken = await GetDeveloperTokenAsync(cancellationToken);
-            var storefront = await GetStorefrontAsync(
-                developerToken,
-                mediaUserToken,
-                cancellationToken);
-            var hits = await SearchCatalogAsync(
-                track,
-                storefront,
-                developerToken,
-                mediaUserToken,
-                cancellationToken);
-            var likelyHits = hits
-                .Select(hit => new
-                {
-                    Hit = hit,
-                    Candidate = _matcher.Score(track, hit.ToCandidate(null))
-                })
-                .Where(item => item.Candidate.Score >= 55)
-                .OrderByDescending(item => item.Candidate.Score)
-                .ThenBy(item => Math.Abs(
-                    item.Hit.DurationSeconds - track.Duration.TotalSeconds))
-                .Take(4)
-                .Select(item => item.Hit)
-                .ToArray();
+        var developerToken = await GetDeveloperTokenAsync(cancellationToken);
+        var storefront = await GetStorefrontAsync(
+            developerToken,
+            mediaUserToken,
+            cancellationToken);
+        var hits = await SearchCatalogAsync(
+            track,
+            storefront,
+            developerToken,
+            mediaUserToken,
+            cancellationToken);
+        var likelyHits = hits
+            .Select(hit => new
+            {
+                Hit = hit,
+                Candidate = _matcher.Score(track, hit.ToCandidate(null))
+            })
+            .Where(item => item.Candidate.Score >= 55)
+            .OrderByDescending(item => item.Candidate.Score)
+            .ThenBy(item => Math.Abs(
+                item.Hit.DurationSeconds - track.Duration.TotalSeconds))
+            .Take(4)
+            .Select(item => item.Hit)
+            .ToArray();
 
-            var tasks = likelyHits.Select(hit => FetchLyricsAsync(
-                hit,
-                storefront,
-                developerToken,
-                mediaUserToken,
-                cancellationToken));
-            return (await Task.WhenAll(tasks))
-                .Where(candidate => candidate is not null)
-                .Cast<LyricsCandidate>()
-                .ToArray();
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception exception) when (exception is HttpRequestException
-            or JsonException
-            or FormatException
-            or System.Xml.XmlException
-            or CryptographicException)
-        {
-            return [];
-        }
+        var tasks = likelyHits.Select(hit => FetchLyricsAsync(
+            hit,
+            storefront,
+            developerToken,
+            mediaUserToken,
+            cancellationToken));
+        return await LyricsDownloads.CollectCandidatesAsync(tasks, cancellationToken);
     }
 
     public async Task<LyricsCandidate?> GetByIdAsync(

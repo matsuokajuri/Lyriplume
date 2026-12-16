@@ -174,7 +174,12 @@ if (args.Contains("--verify-stable-track-cache", StringComparer.OrdinalIgnoreCas
     var temporaryDatabase = Path.Combine(
         Path.GetTempPath(),
         $"AppleMusicDesktopLyrics-stable-cache-{Guid.NewGuid():N}.db");
-    const string legacyFingerprint = "legacy-duration-dependent-fingerprint";
+    // A fingerprint in the pre-v2 format (2-second duration bucket), recorded
+    // while Apple Music still reported the previous track's 240-second duration.
+    var legacyFingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        Encoding.UTF8.GetBytes(
+            $"{matcher.NormalizeTitle(currentTrack.Title)}\0" +
+            $"{matcher.NormalizeArtist(currentTrack.Artist)}\0\0240")));
     try
     {
         var store = new LyricsPreferenceStore(temporaryDatabase);
@@ -191,12 +196,19 @@ if (args.Contains("--verify-stable-track-cache", StringComparer.OrdinalIgnoreCas
             TimeSpan.FromMilliseconds(500));
 
         var legacyFingerprints = await store.FindLegacyFingerprintsAsync(
-            currentTrack,
-            matcher,
-            stableFingerprint);
+            matcher.CreateLegacyFingerprints(currentTrack));
         if (!legacyFingerprints.Contains(legacyFingerprint, StringComparer.Ordinal))
         {
             throw new InvalidOperationException("未能按歌曲元数据找到旧版缓存指纹。");
+        }
+
+        // Another version (or another song whose candidates share the name)
+        // must not inherit this track's choice, matches or offset.
+        var liveVersion = currentTrack with { Title = currentTrack.Title + " (Live)" };
+        if ((await store.FindLegacyFingerprintsAsync(
+                matcher.CreateLegacyFingerprints(liveVersion))).Count != 0)
+        {
+            throw new InvalidOperationException("Live 版本错误地继承了录音室版的旧版缓存。");
         }
 
         using (var migrationCoordinator = new LyricsCoordinator(

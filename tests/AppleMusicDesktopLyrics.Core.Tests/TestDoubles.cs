@@ -1,0 +1,103 @@
+using AppleMusicDesktopLyrics.Core.Models;
+using AppleMusicDesktopLyrics.Core.Services;
+
+namespace AppleMusicDesktopLyrics.Core.Tests;
+
+internal static class TestData
+{
+    public static TrackMetadata Track(string title = "测试歌曲", string artist = "测试歌手") =>
+        new(title, artist, "测试专辑", TimeSpan.FromSeconds(200), "AppleInc.AppleMusicWin_test!App");
+
+    public static LyricsCandidate Candidate(
+        string provider,
+        string id,
+        TrackMetadata track,
+        string synced = "[00:01.00]第一句\n[00:04.00]第二句") =>
+        new(provider, id, track.Title, track.Artist, track.Album,
+            track.Duration.TotalSeconds, false, null, synced);
+}
+
+/// <summary>A provider whose search result or failure is set by the test.</summary>
+internal sealed class FakeProvider(string name) : ILyricsProvider
+{
+    public string Name { get; } = name;
+    public Func<TrackMetadata, CancellationToken, Task<IReadOnlyList<LyricsCandidate>>> Search { get; set; } =
+        (_, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>([]);
+    public int SearchCount { get; private set; }
+
+    public Task<IReadOnlyList<LyricsCandidate>> SearchAsync(
+        TrackMetadata track,
+        CancellationToken cancellationToken = default)
+    {
+        SearchCount++;
+        return Search(track, cancellationToken);
+    }
+
+    public Task<LyricsCandidate?> GetByIdAsync(string id, CancellationToken cancellationToken = default) =>
+        Task.FromResult<LyricsCandidate?>(null);
+
+    public void Dispose()
+    {
+    }
+}
+
+internal sealed class NoNativeLyrics : INativeLyricsCandidateSource
+{
+    public bool IsAvailable => false;
+
+    public Task<NativeLyricsSnapshot?> ReadAsync(
+        TrackMetadata expectedTrack,
+        long trackGeneration,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<NativeLyricsSnapshot?>(null);
+
+    public void Dispose()
+    {
+    }
+}
+
+/// <summary>A coordinator over fake providers and a throw-away database.</summary>
+internal sealed class CoordinatorFixture : IDisposable
+{
+    private readonly string _databasePath = Path.Combine(
+        Path.GetTempPath(), $"amdl-tests-{Guid.NewGuid():N}.db");
+
+    public CoordinatorFixture(params FakeProvider[] providers)
+    {
+        Store = new LyricsPreferenceStore(_databasePath);
+        Store.InitializeAsync().GetAwaiter().GetResult();
+        Providers = new LyricsProviderAggregator(providers);
+        Coordinator = new LyricsCoordinator(
+            providers: Providers,
+            store: Store,
+            nativeLyrics: new NoNativeLyrics());
+        Coordinator.SelectionChanged += (_, selection) =>
+        {
+            lock (Published)
+            {
+                Published.Add(selection);
+            }
+        };
+    }
+
+    public LyricsPreferenceStore Store { get; }
+    public LyricsProviderAggregator Providers { get; }
+    public LyricsCoordinator Coordinator { get; }
+    public List<LyricsSelection> Published { get; } = [];
+
+    public void Dispose()
+    {
+        Coordinator.Dispose();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            try
+            {
+                File.Delete(_databasePath + suffix);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+}

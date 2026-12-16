@@ -39,56 +39,38 @@ public sealed class MusixmatchLyricsProvider : ILyricsProvider
             return [];
         }
 
-        try
-        {
-            var token = await GetUserTokenAsync(cancellationToken);
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                return [];
-            }
-
-            var uri = BuildUri("track.search", new Dictionary<string, string>
-            {
-                ["q_track"] = track.Title,
-                ["q_artist"] = track.Artist,
-                ["page_size"] = "10",
-                ["page"] = "1",
-                ["s_track_rating"] = "desc",
-                ["usertoken"] = token
-            });
-            using var document = await GetJsonAsync(uri, cancellationToken);
-            if (!TryGetMessageBody(document.RootElement, out var body)
-                || !body.TryGetProperty("track_list", out var trackList)
-                || trackList.ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
-
-            var tasks = trackList.EnumerateArray()
-                .Select(item => item.TryGetProperty("track", out var value)
-                    ? value.Clone()
-                    : default)
-                .Where(item => item.ValueKind == JsonValueKind.Object
-                    && GetInt64(item, "has_subtitles") == 1)
-                .Take(8)
-                .Select(item => CreateCandidateAsync(item, token, cancellationToken));
-            return (await Task.WhenAll(tasks))
-                .Where(candidate => candidate is not null)
-                .Cast<LyricsCandidate>()
-                .ToArray();
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (HttpRequestException)
+        var token = await GetUserTokenAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(token))
         {
             return [];
         }
-        catch (JsonException)
+
+        var uri = BuildUri("track.search", new Dictionary<string, string>
+        {
+            ["q_track"] = track.Title,
+            ["q_artist"] = track.Artist,
+            ["page_size"] = "10",
+            ["page"] = "1",
+            ["s_track_rating"] = "desc",
+            ["usertoken"] = token
+        });
+        using var document = await GetJsonAsync(uri, cancellationToken);
+        if (!TryGetMessageBody(document.RootElement, out var body)
+            || !body.TryGetProperty("track_list", out var trackList)
+            || trackList.ValueKind != JsonValueKind.Array)
         {
             return [];
         }
+
+        var tasks = trackList.EnumerateArray()
+            .Select(item => item.TryGetProperty("track", out var value)
+                ? value.Clone()
+                : default)
+            .Where(item => item.ValueKind == JsonValueKind.Object
+                && GetInt64(item, "has_subtitles") == 1)
+            .Take(8)
+            .Select(item => CreateCandidateAsync(item, token, cancellationToken));
+        return await LyricsDownloads.CollectCandidatesAsync(tasks, cancellationToken);
     }
 
     public async Task<LyricsCandidate?> GetByIdAsync(

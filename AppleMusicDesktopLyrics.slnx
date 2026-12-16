@@ -4,6 +4,9 @@
     <Project Path="src/AppleMusicDesktopLyrics.Core/AppleMusicDesktopLyrics.Core.csproj" />
     <Project Path="src/AppleMusicDesktopLyrics.WinUI/AppleMusicDesktopLyrics.WinUI.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AppleMusicDesktopLyrics.Core.Tests/AppleMusicDesktopLyrics.Core.Tests.csproj" />
+  </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/AppleMusicDesktopLyrics.Probe/AppleMusicDesktopLyrics.Probe.csproj" />
     <Project Path="tools/AppleMusicDesktopLyrics.VisualVerifier/AppleMusicDesktopLyrics.VisualVerifier.csproj" />

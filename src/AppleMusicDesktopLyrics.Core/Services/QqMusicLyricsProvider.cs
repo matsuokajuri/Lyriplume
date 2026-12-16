@@ -50,56 +50,38 @@ public sealed partial class QqMusicLyricsProvider : ILyricsProvider
             return [];
         }
 
-        try
-        {
-            await EnsureSessionAsync(cancellationToken);
-            var query = string.Join(' ', new[] { track.Title, track.Artist }
-                .Where(value => !string.IsNullOrWhiteSpace(value)));
-            var data = await PostApiAsync(
-                "DoSearchForQQMusicLite",
-                "music.search.SearchCgiService",
-                new
-                {
-                    search_id = $"{Random.Shared.NextInt64(18014398509481984, 90071992547409919)}",
-                    remoteplace = "search.android.keyboard",
-                    query,
-                    search_type = 0,
-                    num_per_page = 10,
-                    page_num = 1,
-                    highlight = 0,
-                    nqc_flag = 0,
-                    page_id = 1,
-                    grp = 1
-                },
-                cancellationToken);
-
-            if (!data.TryGetProperty("body", out var body)
-                || !body.TryGetProperty("item_song", out var songs)
-                || songs.ValueKind != JsonValueKind.Array)
+        await EnsureSessionAsync(cancellationToken);
+        var query = string.Join(' ', new[] { track.Title, track.Artist }
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+        var data = await PostApiAsync(
+            "DoSearchForQQMusicLite",
+            "music.search.SearchCgiService",
+            new
             {
-                return [];
-            }
+                search_id = $"{Random.Shared.NextInt64(18014398509481984, 90071992547409919)}",
+                remoteplace = "search.android.keyboard",
+                query,
+                search_type = 0,
+                num_per_page = 10,
+                page_num = 1,
+                highlight = 0,
+                nqc_flag = 0,
+                page_id = 1,
+                grp = 1
+            },
+            cancellationToken);
 
-            var tasks = songs.EnumerateArray()
-                .Take(8)
-                .Select(song => CreateCandidateAsync(song.Clone(), cancellationToken));
-            return (await Task.WhenAll(tasks))
-                .Where(candidate => candidate is not null)
-                .Cast<LyricsCandidate>()
-                .ToArray();
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (HttpRequestException)
+        if (!data.TryGetProperty("body", out var body)
+            || !body.TryGetProperty("item_song", out var songs)
+            || songs.ValueKind != JsonValueKind.Array)
         {
             return [];
         }
-        catch (JsonException)
-        {
-            return [];
-        }
+
+        var tasks = songs.EnumerateArray()
+            .Take(8)
+            .Select(song => CreateCandidateAsync(song.Clone(), cancellationToken));
+        return await LyricsDownloads.CollectCandidatesAsync(tasks, cancellationToken);
     }
 
     public async Task<LyricsCandidate?> GetByIdAsync(

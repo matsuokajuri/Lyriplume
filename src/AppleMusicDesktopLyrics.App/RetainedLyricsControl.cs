@@ -289,8 +289,19 @@ public sealed class RetainedLyricsControl : Grid
 
     private static MediaBrush CreateBrush(string value)
     {
-        var brush = new SolidColorBrush((System.Windows.Media.Color)
-            System.Windows.Media.ColorConverter.ConvertFromString(value));
+        System.Windows.Media.Color color;
+        try
+        {
+            color = (System.Windows.Media.Color)
+                System.Windows.Media.ColorConverter.ConvertFromString(value);
+        }
+        catch (FormatException)
+        {
+            // Settings are validated on load; never let a bad value break rendering.
+            color = System.Windows.Media.Colors.White;
+        }
+
+        var brush = new SolidColorBrush(color);
         brush.Freeze();
         return brush;
     }

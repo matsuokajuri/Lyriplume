@@ -8,6 +8,7 @@ namespace AppleMusicDesktopLyrics.App;
 public partial class CandidateWindow : Window
 {
     private readonly LyricsCoordinator _coordinator;
+    private string _fingerprint = string.Empty;
 
     public CandidateWindow(LyricsCoordinator coordinator, LyricsSelection selection)
     {
@@ -19,6 +20,9 @@ public partial class CandidateWindow : Window
 
     public void Refresh(LyricsSelection selection)
     {
+        // The choice belongs to the track whose candidates are listed, even if
+        // another track starts before the user confirms.
+        _fingerprint = selection.Fingerprint;
         TrackText.Text = $"{selection.Track.Title} — {selection.Track.Artist}";
         CandidateList.ItemsSource = selection.Candidates;
         CandidateList.SelectedItem = selection.Selected is null
@@ -44,13 +48,28 @@ public partial class CandidateWindow : Window
             return;
         }
 
-        await _coordinator.SelectCandidateAsync(candidate);
-        Close();
+        await RunAndCloseAsync(() => _coordinator.SelectCandidateAsync(_fingerprint, candidate));
     }
 
-    private async void AutomaticButton_OnClick(object sender, RoutedEventArgs e)
+    private async void AutomaticButton_OnClick(object sender, RoutedEventArgs e) =>
+        await RunAndCloseAsync(_coordinator.ResetToAutomaticAsync);
+
+    private async Task RunAndCloseAsync(Func<Task> action)
     {
-        await _coordinator.ResetToAutomaticAsync();
+        try
+        {
+            await action();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            HintText.Text = $"操作失败：{exception.Message}";
+            return;
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a track change; nothing to report.
+        }
+
         Close();
     }
 

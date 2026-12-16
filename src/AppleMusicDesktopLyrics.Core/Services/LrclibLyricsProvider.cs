@@ -35,7 +35,7 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             GetExactAsync(track, cachedOnly: true, cancellationToken),
             SearchCatalogAsync(track, cancellationToken)
         };
-        var results = await Task.WhenAll(tasks);
+        var results = await LyricsDownloads.CollectAsync(tasks, cancellationToken);
         var candidates = results
             .SelectMany(item => item)
             .GroupBy(item => item.ProviderId)
@@ -91,28 +91,17 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             $"&artist_name={Escape(track.Artist)}" +
             $"&album_name={Escape(track.Album)}" +
             $"&duration={Math.Round(track.Duration.TotalSeconds)}";
-        try
+        using var response = await _httpClient.GetAsync(uri, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
         {
-            using var response = await _httpClient.GetAsync(uri, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.NotFound)
-            {
-                return [];
-            }
+            return [];
+        }
 
-            response.EnsureSuccessStatusCode();
-            var dto = await response.Content.ReadFromJsonAsync<LrclibRecord>(
-                JsonOptions,
-                cancellationToken);
-            return dto is null ? [] : [ToCandidate(dto)];
-        }
-        catch (HttpRequestException)
-        {
-            return [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
+        response.EnsureSuccessStatusCode();
+        var dto = await response.Content.ReadFromJsonAsync<LrclibRecord>(
+            JsonOptions,
+            cancellationToken);
+        return dto is null ? [] : [ToCandidate(dto)];
     }
 
     private async Task<IReadOnlyList<LyricsCandidate>> SearchCatalogAsync(
@@ -135,22 +124,11 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
             uri += $"&album_name={Escape(track.Album)}";
         }
 
-        try
-        {
-            var records = await _httpClient.GetFromJsonAsync<LrclibRecord[]>(
-                uri,
-                JsonOptions,
-                cancellationToken);
-            return records?.Select(ToCandidate).ToArray() ?? [];
-        }
-        catch (HttpRequestException)
-        {
-            return [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
+        var records = await _httpClient.GetFromJsonAsync<LrclibRecord[]>(
+            uri,
+            JsonOptions,
+            cancellationToken);
+        return records?.Select(ToCandidate).ToArray() ?? [];
     }
 
     private static LyricsCandidate ToCandidate(LrclibRecord record) => new(

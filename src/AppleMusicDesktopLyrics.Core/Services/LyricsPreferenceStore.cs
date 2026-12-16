@@ -156,61 +156,45 @@ public sealed class LyricsPreferenceStore
         return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
+    /// <summary>
+    /// Finds stored fingerprints from the pre-v2 format for this exact track,
+    /// newest first. Matching is by exact fingerprint only: lyric candidate names
+    /// must not decide ownership, or another song or version would inherit them.
+    /// </summary>
     public async Task<IReadOnlyList<string>> FindLegacyFingerprintsAsync(
-        TrackMetadata track,
-        TrackMatcher matcher,
-        string currentFingerprint,
+        IReadOnlySet<string> legacyFingerprints,
         CancellationToken cancellationToken = default)
     {
-        var targetTitle = matcher.NormalizeTitle(track.Title);
-        var targetArtist = matcher.NormalizeArtist(track.Artist);
         var matches = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        if (legacyFingerprints.Count == 0)
+        {
+            return [];
+        }
 
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText =
             """
-            SELECT fingerprint, track_name, artist_name, observed_at
+            SELECT fingerprint, MAX(observed_at)
             FROM (
-                SELECT matches.fingerprint AS fingerprint,
-                       cache.track_name AS track_name,
-                       cache.artist_name AS artist_name,
-                       matches.matched_at AS observed_at
-                FROM track_matches AS matches
-                INNER JOIN lyrics_cache AS cache
-                    ON cache.provider = matches.provider
-                   AND cache.provider_id = matches.provider_id
+                SELECT fingerprint, matched_at AS observed_at FROM track_matches
                 UNION ALL
-                SELECT choices.fingerprint AS fingerprint,
-                       cache.track_name AS track_name,
-                       cache.artist_name AS artist_name,
-                       choices.selected_at AS observed_at
-                FROM track_choices AS choices
-                INNER JOIN lyrics_cache AS cache
-                    ON cache.provider = choices.provider
-                   AND cache.provider_id = choices.provider_id
+                SELECT fingerprint, selected_at AS observed_at FROM track_choices
+                UNION ALL
+                SELECT fingerprint, updated_at AS observed_at FROM track_offsets
             )
-            WHERE fingerprint <> $currentFingerprint
-            ORDER BY observed_at DESC;
+            GROUP BY fingerprint;
             """;
-        command.Parameters.AddWithValue("$currentFingerprint", currentFingerprint);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            if (!string.Equals(
-                    matcher.NormalizeTitle(reader.GetString(1)),
-                    targetTitle,
-                    StringComparison.Ordinal)
-                || !string.Equals(
-                    matcher.NormalizeArtist(reader.GetString(2)),
-                    targetArtist,
-                    StringComparison.Ordinal))
+            var fingerprint = reader.GetString(0);
+            if (!legacyFingerprints.Contains(fingerprint))
             {
                 continue;
             }
 
-            var fingerprint = reader.GetString(0);
-            var observedAt = DateTimeOffset.TryParse(reader.GetString(3), out var parsed)
+            var observedAt = DateTimeOffset.TryParse(reader.GetString(1), out var parsed)
                 ? parsed
                 : DateTimeOffset.MinValue;
             if (!matches.TryGetValue(fingerprint, out var existing)

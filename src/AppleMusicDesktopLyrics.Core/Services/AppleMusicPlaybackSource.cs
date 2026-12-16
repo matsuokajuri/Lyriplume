@@ -17,7 +17,10 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private static readonly TimeSpan PhaseCorrectionJumpThreshold = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan MaximumPublicationAge = TimeSpan.FromSeconds(1);
     private const double PhaseSlewRate = 0.1;
+    // Neither semaphore is disposed: callbacks can still be inside a wait or a
+    // release when the source is disposed, and they own no wait handle.
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly SemaphoreSlim _sessionGate = new(1, 1);
     private readonly PublishedPositionPhaseTracker _phaseTracker = new();
     private readonly object _positionGate = new();
     private readonly Queue<RecentDiscontinuityPosition> _recentDiscontinuityPositions = [];
@@ -54,10 +57,14 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private long _phaseTrackerEpoch = -1;
     private TimeSpan _slewRemaining;
     private long _slewStartTimestamp;
-    private bool _disposed;
+    private TimeSpan _timelineDuration;
+    private volatile bool _disposed;
 
     public event EventHandler<TrackMetadata>? TrackChanged;
     public event EventHandler? PlaybackStateChanged;
+
+    /// <summary>Raised when the Apple Music session disappears (for example, the app exits).</summary>
+    public event EventHandler? SessionEnded;
 
     public TrackMetadata? CurrentTrack { get; private set; }
 
@@ -99,6 +106,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     public TimeSpan GetCurrentPosition()
     {
         TimeSpan position;
+        TimeSpan timelineDuration;
         lock (_positionGate)
         {
             if (!_hasPositionAnchor)
@@ -107,75 +115,102 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             }
 
             position = GetAnchoredPosition(Stopwatch.GetTimestamp());
+            timelineDuration = _timelineDuration;
         }
 
-        var duration = CurrentTrack?.Duration ?? TimeSpan.Zero;
         if (position < TimeSpan.Zero)
         {
             return TimeSpan.Zero;
         }
 
+        // Metadata can carry the previous track's duration across a track change,
+        // while every timeline publication carries the current one. Clamp only to
+        // the larger value so a stale, shorter duration cannot freeze the lyrics.
+        var duration = TimeSpan.FromTicks(Math.Max(
+            timelineDuration.Ticks, (CurrentTrack?.Duration ?? TimeSpan.Zero).Ticks));
         return duration > TimeSpan.Zero && position > duration
             ? duration
             : position;
     }
 
     public async Task<bool> TogglePlayPauseAsync() =>
-        _session is not null && await _session.TryTogglePlayPauseAsync();
+        _session is { } session && await session.TryTogglePlayPauseAsync();
 
     public async Task<bool> SkipPreviousAsync() =>
-        _session is not null && await _session.TrySkipPreviousAsync();
+        _session is { } session && await session.TrySkipPreviousAsync();
 
     public async Task<bool> SkipNextAsync() =>
-        _session is not null && await _session.TrySkipNextAsync();
+        _session is { } session && await session.TrySkipNextAsync();
 
+    // WinRT raises these on thread-pool threads. An exception escaping an async
+    // void handler there terminates the process, so each handler is a boundary.
     private async void OnSessionsChanged(
         GlobalSystemMediaTransportControlsSessionManager sender,
         SessionsChangedEventArgs args)
     {
-        await RefreshSessionAsync();
+        await RunCallbackAsync(RefreshSessionAsync, "sessions-changed");
     }
 
     private async void OnCurrentSessionChanged(
         GlobalSystemMediaTransportControlsSessionManager sender,
         CurrentSessionChangedEventArgs args)
     {
-        await RefreshSessionAsync();
+        await RunCallbackAsync(RefreshSessionAsync, "current-session-changed");
     }
 
     private async Task RefreshSessionAsync()
     {
-        if (_manager is null || _disposed)
+        if (_manager is not { } manager || _disposed)
         {
             return;
         }
 
-        var appleSession = _manager.GetSessions()
-            .FirstOrDefault(session =>
-                session.SourceAppUserModelId.Contains(
-                    "AppleMusic",
-                    StringComparison.OrdinalIgnoreCase)
-                || session.SourceAppUserModelId.Contains(
-                    "AppleInc.AppleMusicWin",
-                    StringComparison.OrdinalIgnoreCase));
-        if (ReferenceEquals(appleSession, _session))
+        // Session-change callbacks overlap; attach/detach must not interleave.
+        await _sessionGate.WaitAsync();
+        try
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            var appleSession = manager.GetSessions()
+                .FirstOrDefault(session =>
+                    session.SourceAppUserModelId.Contains(
+                        "AppleMusic",
+                        StringComparison.OrdinalIgnoreCase)
+                    || session.SourceAppUserModelId.Contains(
+                        "AppleInc.AppleMusicWin",
+                        StringComparison.OrdinalIgnoreCase));
+            if (ReferenceEquals(appleSession, _session))
+            {
+                return;
+            }
+
+            var hadSession = DetachSession();
+            if (appleSession is null)
+            {
+                CurrentTrack = null;
+                _lastTrackIdentity = null;
+                if (hadSession)
+                {
+                    SessionEnded?.Invoke(this, EventArgs.Empty);
+                }
+
+                return;
+            }
+
+            appleSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
+            appleSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
+            appleSession.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
+            _session = appleSession;
+            RefreshPositionAnchor(force: true);
+        }
+        finally
+        {
+            _sessionGate.Release();
         }
 
-        DetachSession();
-        _session = appleSession;
-        if (_session is null)
-        {
-            CurrentTrack = null;
-            _lastTrackIdentity = null;
-            return;
-        }
-
-        _session.MediaPropertiesChanged += OnMediaPropertiesChanged;
-        _session.PlaybackInfoChanged += OnPlaybackInfoChanged;
-        _session.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
-        RefreshPositionAnchor(force: true);
         await RefreshTrackAsync(forceRaise: true);
     }
 
@@ -183,24 +218,70 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         GlobalSystemMediaTransportControlsSession sender,
         MediaPropertiesChangedEventArgs args)
     {
-        await RefreshTrackAsync(forceRaise: false);
+        await RunCallbackAsync(() => RefreshTrackAsync(forceRaise: false), "media-properties-changed");
     }
 
     private void OnPlaybackInfoChanged(
         GlobalSystemMediaTransportControlsSession sender,
         PlaybackInfoChangedEventArgs args)
     {
-        RefreshPositionAnchor(force: true);
-        PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
+        RunCallback(() =>
+        {
+            RefreshPositionAnchor(force: true);
+            PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
+        }, "playback-info-changed");
     }
 
     private void OnTimelinePropertiesChanged(
         GlobalSystemMediaTransportControlsSession sender,
         TimelinePropertiesChangedEventArgs args)
     {
-        RefreshPositionAnchor(force: false);
-        PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
+        RunCallback(() =>
+        {
+            RefreshPositionAnchor(force: false);
+            PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
+        }, "timeline-properties-changed");
     }
+
+    private async Task RunCallbackAsync(Func<Task> callback, string name)
+    {
+        try
+        {
+            await callback();
+        }
+        catch (Exception exception) when (!_disposed)
+        {
+            WriteCallbackError(name, exception);
+        }
+        catch
+        {
+            // Teardown races are expected once the source is disposed.
+        }
+    }
+
+    private void RunCallback(Action callback, string name)
+    {
+        try
+        {
+            callback();
+        }
+        catch (Exception exception) when (!_disposed)
+        {
+            WriteCallbackError(name, exception);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void WriteCallbackError(string name, Exception exception) =>
+        PlaybackDiagnostics.Write("playback.callback-error", new
+        {
+            callback = name,
+            type = exception.GetType().FullName,
+            exception.Message,
+            hResult = exception.HResult
+        });
 
     private async Task RefreshTrackAsync(bool forceRaise)
     {
@@ -212,8 +293,20 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         await _refreshGate.WaitAsync();
         try
         {
-            var properties = await _session.TryGetMediaPropertiesAsync();
-            var timeline = _session.GetTimelineProperties();
+            // The session can be detached while this awaits. Work on one captured
+            // instance and drop the result if it is no longer the attached one.
+            if (_session is not { } session || _disposed)
+            {
+                return;
+            }
+
+            var properties = await session.TryGetMediaPropertiesAsync();
+            if (!ReferenceEquals(session, _session) || _disposed || properties is null)
+            {
+                return;
+            }
+
+            var timeline = session.GetTimelineProperties();
             var duration = timeline.EndTime - timeline.StartTime;
             if (duration <= TimeSpan.Zero)
             {
@@ -228,7 +321,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 artist,
                 album,
                 duration,
-                _session.SourceAppUserModelId);
+                session.SourceAppUserModelId);
             if (string.IsNullOrWhiteSpace(track.Title))
             {
                 return;
@@ -460,6 +553,12 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
         var isPlaying =
             playbackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        var timelineDuration = timeline.EndTime - timeline.StartTime;
+        lock (_positionGate)
+        {
+            _timelineDuration = timelineDuration > TimeSpan.Zero ? timelineDuration : TimeSpan.Zero;
+        }
+
         ApplyTimelineSnapshot(timeline.Position, timeline.LastUpdatedTime, isPlaying, force,
             Stopwatch.GetTimestamp(), DateTimeOffset.UtcNow - timeline.LastUpdatedTime);
     }
@@ -1146,22 +1245,32 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             _trackAudioWaitTimestamp = 0;
             _trackAudioFallbackTimestamp = 0;
             _trackAudioFallbackPosition = TimeSpan.Zero;
+            _timelineDuration = TimeSpan.Zero;
             ResetPhaseTracking();
         }
     }
 
-    private void DetachSession()
+    private bool DetachSession()
     {
-        if (_session is null)
+        var session = Interlocked.Exchange(ref _session, null);
+        if (session is null)
         {
-            return;
+            return false;
         }
 
-        _session.MediaPropertiesChanged -= OnMediaPropertiesChanged;
-        _session.PlaybackInfoChanged -= OnPlaybackInfoChanged;
-        _session.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
-        _session = null;
+        try
+        {
+            session.MediaPropertiesChanged -= OnMediaPropertiesChanged;
+            session.PlaybackInfoChanged -= OnPlaybackInfoChanged;
+            session.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
+        }
+        catch
+        {
+            // The owning app may already be gone; the session object is dropped anyway.
+        }
+
         ResetPositionAnchor();
+        return true;
     }
 
     public void Dispose()
@@ -1172,14 +1281,13 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         }
 
         _disposed = true;
-        DetachSession();
-        if (_manager is not null)
+        if (_manager is { } manager)
         {
-            _manager.SessionsChanged -= OnSessionsChanged;
-            _manager.CurrentSessionChanged -= OnCurrentSessionChanged;
+            manager.SessionsChanged -= OnSessionsChanged;
+            manager.CurrentSessionChanged -= OnCurrentSessionChanged;
         }
 
-        _refreshGate.Dispose();
+        DetachSession();
         (_activityObserver as IDisposable)?.Dispose();
     }
 

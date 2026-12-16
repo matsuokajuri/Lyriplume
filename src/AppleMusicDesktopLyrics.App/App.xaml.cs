@@ -1,11 +1,35 @@
+using System.Threading;
 using System.Windows;
 
 namespace AppleMusicDesktopLyrics.App;
 
 public partial class App : System.Windows.Application
 {
+    // Per-session names: a second launch (for example autostart plus a manual
+    // start) must not create a second overlay, tray icon and hotkey.
+    private const string InstanceMutexName = @"Local\AppleMusicDesktopLyrics.Instance";
+    private const string ShowEventName = @"Local\AppleMusicDesktopLyrics.Show";
+
+    private Mutex? _instanceMutex;
+    private EventWaitHandle? _showEvent;
+    private RegisteredWaitHandle? _showRegistration;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        _instanceMutex = new Mutex(initiallyOwned: true, InstanceMutexName, out var createdNew);
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        if (!createdNew)
+        {
+            // Ask the running instance to show its overlay, then leave.
+            _showEvent.Set();
+            _showEvent.Dispose();
+            _showEvent = null;
+            _instanceMutex.Dispose();
+            _instanceMutex = null;
+            Shutdown();
+            return;
+        }
+
         base.OnStartup(e);
         var settings = new LyricsAppearanceSettingsStore().Load();
         AppThemeManager.Initialize(settings.ThemeMode);
@@ -18,5 +42,28 @@ public partial class App : System.Windows.Application
                 MessageBoxImage.Error);
             args.Handled = true;
         };
+
+        var window = new MainWindow();
+        MainWindow = window;
+        window.Show();
+        _showRegistration = ThreadPool.RegisterWaitForSingleObject(
+            _showEvent,
+            (_, _) => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.BringToFront()),
+            null,
+            Timeout.Infinite,
+            executeOnlyOnce: false);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _showRegistration?.Unregister(null);
+        _showEvent?.Dispose();
+        if (_instanceMutex is not null)
+        {
+            _instanceMutex.ReleaseMutex();
+            _instanceMutex.Dispose();
+        }
+
+        base.OnExit(e);
     }
 }

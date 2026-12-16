@@ -44,52 +44,30 @@ public sealed class NeteaseLyricsProvider : ILyricsProvider
             return [];
         }
 
-        try
-        {
-            var query = string.Join(' ', new[] { track.Title, track.Artist }
-                .Where(value => !string.IsNullOrWhiteSpace(value)));
-            using var document = await PostEapiAsync(
-                "/api/cloudsearch/pc",
-                new Dictionary<string, object?>
-                {
-                    ["s"] = query,
-                    ["type"] = "1",
-                    ["limit"] = 10,
-                    ["offset"] = 0,
-                    ["total"] = true
-                },
-                cancellationToken);
-            if (!document.RootElement.TryGetProperty("result", out var result)
-                || !result.TryGetProperty("songs", out var songs)
-                || songs.ValueKind != JsonValueKind.Array)
+        var query = string.Join(' ', new[] { track.Title, track.Artist }
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+        using var document = await PostEapiAsync(
+            "/api/cloudsearch/pc",
+            new Dictionary<string, object?>
             {
-                return [];
-            }
+                ["s"] = query,
+                ["type"] = "1",
+                ["limit"] = 10,
+                ["offset"] = 0,
+                ["total"] = true
+            },
+            cancellationToken);
+        if (!document.RootElement.TryGetProperty("result", out var result)
+            || !result.TryGetProperty("songs", out var songs)
+            || songs.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
 
-            var tasks = songs.EnumerateArray()
-                .Take(8)
-                .Select(song => CreateCandidateAsync(song.Clone(), cancellationToken));
-            return (await Task.WhenAll(tasks))
-                .Where(candidate => candidate is not null)
-                .Cast<LyricsCandidate>()
-                .ToArray();
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (HttpRequestException)
-        {
-            return [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-        catch (CryptographicException)
-        {
-            return [];
-        }
+        var tasks = songs.EnumerateArray()
+            .Take(8)
+            .Select(song => CreateCandidateAsync(song.Clone(), cancellationToken));
+        return await LyricsDownloads.CollectCandidatesAsync(tasks, cancellationToken);
     }
 
     public async Task<LyricsCandidate?> GetByIdAsync(

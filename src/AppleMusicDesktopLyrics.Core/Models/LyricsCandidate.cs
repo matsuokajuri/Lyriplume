@@ -12,7 +12,17 @@ public sealed record LyricsCandidate(
     string? SyncedLyrics,
     double Score = 0)
 {
-    public bool IsSynced => !string.IsNullOrWhiteSpace(SyncedLyrics);
+    private static readonly System.Text.RegularExpressions.Regex LrcTimestampPattern =
+        new(@"\[\d{1,3}:\d{2}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// True only when the synced text actually carries timing. Some providers
+    /// put untimed text in the synced field; it must not rank as synced.
+    /// </summary>
+    public bool IsSynced =>
+        !string.IsNullOrWhiteSpace(SyncedLyrics)
+        && (LrcTimestampPattern.IsMatch(SyncedLyrics)
+            || SyncedLyrics.Contains("begin=", StringComparison.Ordinal));
 
     public string ProviderDisplayName => Provider switch
     {

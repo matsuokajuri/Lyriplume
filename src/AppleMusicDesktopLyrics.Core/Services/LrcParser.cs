@@ -10,15 +10,25 @@ public sealed partial class LrcParser
     {
         if (!string.IsNullOrWhiteSpace(candidate.SyncedLyrics))
         {
-            return ParseSynced(candidate.SyncedLyrics);
+            var synced = ParseSynced(candidate.SyncedLyrics);
+            if (synced.Count > 0 || LooksLikeTtml(candidate.SyncedLyrics))
+            {
+                return synced;
+            }
+
+            // Untimed text published as "synced": show it as plain lyrics
+            // instead of an empty overlay.
         }
 
-        if (string.IsNullOrWhiteSpace(candidate.PlainLyrics))
+        var plainText = string.IsNullOrWhiteSpace(candidate.PlainLyrics)
+            ? candidate.SyncedLyrics
+            : candidate.PlainLyrics;
+        if (string.IsNullOrWhiteSpace(plainText))
         {
             return [];
         }
 
-        var plainLines = candidate.PlainLyrics
+        var plainLines = plainText
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select((text, index) => new LyricLine(
                 TimeSpan.FromSeconds(index * 5),
@@ -63,17 +73,19 @@ public sealed partial class LrcParser
                     2 => int.Parse(fractionText) * 10,
                     _ => int.Parse(fractionText[..Math.Min(3, fractionText.Length)])
                 };
+                // LRC convention: a positive [offset:] makes lyrics appear sooner.
                 var start = new TimeSpan(0, 0, minutes, seconds, milliseconds)
-                    + embeddedOffset;
+                    - embeddedOffset;
                 lines.Add(new LyricLine(
                     start < TimeSpan.Zero ? TimeSpan.Zero : start,
                     text));
             }
         }
 
+        // OrderBy is stable: lines sharing a timestamp (e.g. original and
+        // translation) keep the order the source gave them.
         var orderedLines = lines
             .OrderBy(line => line.Start)
-            .ThenBy(line => line.Text, StringComparer.Ordinal)
             .ToArray();
         return AssignEstimatedEndTimes(orderedLines);
     }

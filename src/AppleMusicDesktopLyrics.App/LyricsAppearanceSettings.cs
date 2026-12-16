@@ -92,15 +92,30 @@ public sealed record LyricsAppearanceSettings
             return fallback;
         }
 
+        // Only #RRGGBB or #AARRGGBB. Anything else (e.g. "#12345G") would make
+        // the brush converter throw on every render and once saved, at startup.
         var color = value.Trim();
-        if (color.Length == 7 && color[0] == '#')
+        if (color.Length == 7 && color[0] == '#' && IsHex(color.AsSpan(1)))
         {
             return "#FF" + color[1..].ToUpperInvariant();
         }
 
-        return color.Length == 9 && color[0] == '#'
+        return color.Length == 9 && color[0] == '#' && IsHex(color.AsSpan(1))
             ? color.ToUpperInvariant()
             : fallback;
+    }
+
+    private static bool IsHex(ReadOnlySpan<char> value)
+    {
+        foreach (var character in value)
+        {
+            if (!char.IsAsciiHexDigit(character))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
 
@@ -145,11 +160,34 @@ public sealed class LyricsAppearanceSettingsStore
         }
     }
 
-    public void Save(LyricsAppearanceSettings settings)
+    /// <summary>
+    /// Writes the settings atomically (temporary file, then replace), so an
+    /// interrupted write cannot leave a truncated file. Failures are reported
+    /// to the caller as <c>false</c> rather than thrown.
+    /// </summary>
+    public bool Save(LyricsAppearanceSettings settings)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        File.WriteAllText(
-            _path,
-            JsonSerializer.Serialize(settings.Normalize(), JsonOptions));
+        var temporaryPath = _path + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            File.WriteAllText(
+                temporaryPath,
+                JsonSerializer.Serialize(settings.Normalize(), JsonOptions));
+            File.Move(temporaryPath, _path, overwrite: true);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            try
+            {
+                File.Delete(temporaryPath);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            return false;
+        }
     }
 }

@@ -35,43 +35,25 @@ public sealed class KugouLyricsProvider : ILyricsProvider
             return [];
         }
 
-        try
+        var keyword = string.Join(" - ", new[] { track.Artist, track.Title }
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+        var uri = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc" +
+            $"&keyword={Uri.EscapeDataString(keyword)}" +
+            $"&duration={Math.Max(0, (long)Math.Round(track.Duration.TotalMilliseconds))}&hash=";
+        using var response = await _httpClient.GetAsync(uri, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStreamAsync(cancellationToken));
+        if (!document.RootElement.TryGetProperty("candidates", out var candidates)
+            || candidates.ValueKind != JsonValueKind.Array)
         {
-            var keyword = string.Join(" - ", new[] { track.Artist, track.Title }
-                .Where(value => !string.IsNullOrWhiteSpace(value)));
-            var uri = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc" +
-                $"&keyword={Uri.EscapeDataString(keyword)}" +
-                $"&duration={Math.Max(0, (long)Math.Round(track.Duration.TotalMilliseconds))}&hash=";
-            using var response = await _httpClient.GetAsync(uri, cancellationToken);
-            response.EnsureSuccessStatusCode();
-            using var document = JsonDocument.Parse(
-                await response.Content.ReadAsStreamAsync(cancellationToken));
-            if (!document.RootElement.TryGetProperty("candidates", out var candidates)
-                || candidates.ValueKind != JsonValueKind.Array)
-            {
-                return [];
-            }
+            return [];
+        }
 
-            var tasks = candidates.EnumerateArray()
-                .Take(8)
-                .Select(candidate => CreateCandidateAsync(candidate.Clone(), cancellationToken));
-            return (await Task.WhenAll(tasks))
-                .Where(candidate => candidate is not null)
-                .Cast<LyricsCandidate>()
-                .ToArray();
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (HttpRequestException)
-        {
-            return [];
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
+        var tasks = candidates.EnumerateArray()
+            .Take(8)
+            .Select(candidate => CreateCandidateAsync(candidate.Clone(), cancellationToken));
+        return await LyricsDownloads.CollectCandidatesAsync(tasks, cancellationToken);
     }
 
     public async Task<LyricsCandidate?> GetByIdAsync(

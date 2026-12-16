@@ -11,12 +11,15 @@ public sealed class LyricsCoordinator : IDisposable
     private readonly LrcParser _parser;
     private readonly INativeLyricsCandidateSource _nativeLyrics;
     private readonly NativeLyricsCandidateValidator _nativeValidator;
+    private const string IncompleteSearchSuffix = "|incomplete";
+    private readonly object _operationGate = new();
     private CancellationTokenSource? _trackCancellation;
+    private string? _operationFingerprint;
     private long _trackGeneration;
     private string? _lastNativeLyricsHash;
     private string? _lastNativeLyricsFingerprint;
     private TimeSpan _currentPlaybackOffset;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public LyricsCoordinator(
         AppleMusicPlaybackSource? playback = null,
@@ -50,8 +53,12 @@ public sealed class LyricsCoordinator : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await _store.InitializeAsync();
-        _playback.TrackChanged += OnTrackChanged;
+        // Initialising the source raises TrackChanged for the current track. The
+        // explicit load below covers that track, so subscribe afterwards instead
+        // of loading (and migrating) it twice.
         await _playback.InitializeAsync();
+        _playback.TrackChanged += OnTrackChanged;
+        _playback.SessionEnded += OnSessionEnded;
         var currentTrack = await _playback.GetCurrentTrackAsync();
         if (currentTrack is not null)
         {
@@ -59,29 +66,123 @@ public sealed class LyricsCoordinator : IDisposable
         }
     }
 
+    // Raised on thread-pool threads: nothing may escape an async void handler.
     private async void OnTrackChanged(object? sender, TrackMetadata track)
     {
         try
         {
             await LoadTrackAsync(track);
         }
-        catch (OperationCanceledException)
+        catch (Exception exception) when (!_disposed)
+        {
+            PlaybackDiagnostics.Write("lyrics.load-error", new
+            {
+                type = exception.GetType().FullName,
+                exception.Message
+            });
+        }
+        catch
         {
         }
     }
 
+    private void OnSessionEnded(object? sender, EventArgs e)
+    {
+        var current = CurrentSelection;
+        if (current is null || TryBeginOperation(current.Fingerprint) is not { } operation)
+        {
+            return;
+        }
+
+        PublishIfCurrent(operation.Generation, new LyricsSelection(
+            current.Track,
+            current.Fingerprint,
+            [],
+            null,
+            [],
+            false,
+            "请先在 Apple Music 中播放一首歌"));
+    }
+
+    /// <summary>
+    /// Starts a track operation and supersedes the previous one. The previous
+    /// token is cancelled but not disposed: its operation may still be
+    /// registering callbacks on it, which would throw after disposal.
+    /// </summary>
+    private TrackOperation BeginOperation(string fingerprint) =>
+        TryBeginOperation(fingerprint, requireSameFingerprint: false)
+        ?? throw new ObjectDisposedException(nameof(LyricsCoordinator));
+
+    private TrackOperation? TryBeginOperation(
+        string fingerprint,
+        bool requireSameFingerprint = false)
+    {
+        lock (_operationGate)
+        {
+            if (_disposed
+                || (requireSameFingerprint
+                    && !string.Equals(_operationFingerprint, fingerprint, StringComparison.Ordinal)))
+            {
+                return null;
+            }
+
+            try
+            {
+                _trackCancellation?.Cancel();
+            }
+            catch (AggregateException)
+            {
+                // A cancellation callback of the superseded operation failed.
+            }
+
+            _trackCancellation = new CancellationTokenSource();
+            _operationFingerprint = fingerprint;
+            return new TrackOperation(
+                _trackCancellation.Token,
+                Interlocked.Increment(ref _trackGeneration));
+        }
+    }
+
+    private bool IsCurrent(long generation) =>
+        !_disposed && generation == Volatile.Read(ref _trackGeneration);
+
+    private bool PublishIfCurrent(long generation, LyricsSelection selection)
+    {
+        // Never publish while holding _operationGate: subscribers marshal to the
+        // UI thread synchronously, and the UI thread can start operations.
+        if (!IsCurrent(generation))
+        {
+            return false;
+        }
+
+        Publish(selection);
+        return true;
+    }
+
+    private string StoredProviderSignature(LyricsSearchResult search) =>
+        search.IsComplete
+            ? _providers.ProviderSignature
+            : _providers.ProviderSignature + IncompleteSearchSuffix;
+
+    private static string NoLyricsMessage(LyricsSearchResult search) =>
+        search.IsComplete
+            ? "没有找到匹配歌词"
+            : "部分歌词源暂时无法访问，下次播放这首歌时会重新搜索";
+
+    private static bool IsSameCandidate(LyricsCandidate left, LyricsCandidate right) =>
+        string.Equals(left.Provider, right.Provider, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(left.ProviderId, right.ProviderId, StringComparison.Ordinal);
+
     public async Task LoadTrackAsync(TrackMetadata track)
     {
-        _trackCancellation?.Cancel();
-        _trackCancellation?.Dispose();
-        _trackCancellation = new CancellationTokenSource();
-        var cancellationToken = _trackCancellation.Token;
-        var generation = Interlocked.Increment(ref _trackGeneration);
-        var trackChangedAt = DateTimeOffset.UtcNow;
         var fingerprint = _matcher.CreateFingerprint(track);
+        var operation = BeginOperation(fingerprint);
+        var cancellationToken = operation.Token;
+        var generation = operation.Generation;
+        var trackChangedAt = DateTimeOffset.UtcNow;
         _currentPlaybackOffset = TimeSpan.Zero;
 
-        Publish(new LyricsSelection(
+        PublishIfCurrent(generation, new LyricsSelection(
             track,
             fingerprint,
             [],
@@ -116,6 +217,11 @@ public sealed class LyricsCoordinator : IDisposable
             var automaticChoice = await automaticChoiceTask;
             var automaticCandidates = await automaticCandidatesTask;
             var cachedProviderSignature = await providerSignatureTask;
+            if (!IsCurrent(generation))
+            {
+                return;
+            }
+
             _currentPlaybackOffset = await playbackOffsetTask;
             if (manualChoice is null
                 && automaticChoice is null
@@ -137,9 +243,15 @@ public sealed class LyricsCoordinator : IDisposable
                     await _store.GetAutomaticMatchProviderSignatureAsync(
                         fingerprint,
                         cancellationToken);
-                _currentPlaybackOffset = await _store.GetPlaybackOffsetAsync(
+                var migratedOffset = await _store.GetPlaybackOffsetAsync(
                     fingerprint,
                     cancellationToken);
+                if (!IsCurrent(generation))
+                {
+                    return;
+                }
+
+                _currentPlaybackOffset = migratedOffset;
             }
 
             var selected = await ResolveChoiceAsync(manualChoice, cancellationToken);
@@ -151,7 +263,7 @@ public sealed class LyricsCoordinator : IDisposable
                         .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
                         .Select(group => group.First()));
                 var scoredSelection = _matcher.Score(track, selected);
-                Publish(new LyricsSelection(
+                PublishIfCurrent(generation, new LyricsSelection(
                     track,
                     fingerprint,
                     rankedCached,
@@ -164,7 +276,7 @@ public sealed class LyricsCoordinator : IDisposable
 
             if (_nativeLyrics.IsAvailable)
             {
-                Publish(new LyricsSelection(
+                PublishIfCurrent(generation, new LyricsSelection(
                     track,
                     fingerprint,
                     automaticCandidates,
@@ -180,7 +292,7 @@ public sealed class LyricsCoordinator : IDisposable
                     cancellationToken);
                 if (nativeSelection is not null)
                 {
-                    Publish(new LyricsSelection(
+                    PublishIfCurrent(generation, new LyricsSelection(
                         track,
                         fingerprint,
                         automaticCandidates,
@@ -192,11 +304,20 @@ public sealed class LyricsCoordinator : IDisposable
                 }
             }
 
-            var providerSignatureMatches = string.Equals(
+            // A complete cached search is final. A search that some providers
+            // failed is shown at once but searched again in the background, so a
+            // network outage cannot make "no lyrics" (or worse lyrics) permanent.
+            var providerSignature = _providers.ProviderSignature;
+            var cacheIsComplete = string.Equals(
                 cachedProviderSignature,
-                _providers.ProviderSignature,
+                providerSignature,
                 StringComparison.Ordinal);
-            if (providerSignatureMatches)
+            var cacheIsIncomplete = string.Equals(
+                cachedProviderSignature,
+                providerSignature + IncompleteSearchSuffix,
+                StringComparison.Ordinal);
+            LyricsCandidate? shownCandidate = null;
+            if (cacheIsComplete || cacheIsIncomplete)
             {
                 selected = await ResolveChoiceAsync(automaticChoice, cancellationToken);
                 if (selected is not null)
@@ -207,7 +328,7 @@ public sealed class LyricsCoordinator : IDisposable
                             .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
                             .Select(group => group.First()));
                     var scoredSelection = _matcher.Score(track, selected);
-                    Publish(new LyricsSelection(
+                    PublishIfCurrent(generation, new LyricsSelection(
                         track,
                         fingerprint,
                         rankedCached,
@@ -215,12 +336,16 @@ public sealed class LyricsCoordinator : IDisposable
                         _parser.Parse(scoredSelection),
                         false,
                         null));
-                    return;
-                }
+                    if (cacheIsComplete)
+                    {
+                        return;
+                    }
 
-                if (automaticChoice is null)
+                    shownCandidate = scoredSelection;
+                }
+                else if (cacheIsComplete && automaticChoice is null)
                 {
-                    Publish(new LyricsSelection(
+                    PublishIfCurrent(generation, new LyricsSelection(
                         track,
                         fingerprint,
                         automaticCandidates,
@@ -232,41 +357,50 @@ public sealed class LyricsCoordinator : IDisposable
                 }
             }
 
-            Publish(new LyricsSelection(
-                track,
-                fingerprint,
-                [],
-                null,
-                [],
-                false,
-                "正在搜索歌词"));
+            if (shownCandidate is null)
+            {
+                PublishIfCurrent(generation, new LyricsSelection(
+                    track,
+                    fingerprint,
+                    [],
+                    null,
+                    [],
+                    false,
+                    "正在搜索歌词"));
+            }
 
-            var searchResults = await _providers.SearchAsync(track, cancellationToken);
-            var ranked = _matcher.Rank(track, searchResults);
+            var search = await _providers.SearchWithStatusAsync(track, cancellationToken);
+            var ranked = _matcher.Rank(track, search.Candidates);
             selected = ranked.FirstOrDefault();
             await _store.SaveAutomaticMatchAsync(
                 fingerprint,
                 ranked,
                 selected,
-                _providers.ProviderSignature,
+                StoredProviderSignature(search),
                 cancellationToken);
-            var lines = selected is null ? [] : _parser.Parse(selected);
-            Publish(new LyricsSelection(
+            if (shownCandidate is not null
+                && (selected is null || IsSameCandidate(selected, shownCandidate)))
+            {
+                // Keep the lyrics already on screen instead of resetting the view.
+                return;
+            }
+
+            PublishIfCurrent(generation, new LyricsSelection(
                 track,
                 fingerprint,
                 ranked,
                 selected,
-                lines,
+                selected is null ? [] : _parser.Parse(selected),
                 false,
-                selected is null ? "没有找到匹配歌词" : null));
+                selected is null ? NoLyricsMessage(search) : null));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            throw;
+            // Superseded by a newer track or command; that operation publishes.
         }
         catch (Exception exception)
         {
-            Publish(new LyricsSelection(
+            PublishIfCurrent(generation, new LyricsSelection(
                 track,
                 fingerprint,
                 [],
@@ -286,41 +420,44 @@ public sealed class LyricsCoordinator : IDisposable
             return;
         }
 
-        _trackCancellation?.Cancel();
-        _trackCancellation?.Dispose();
-        _trackCancellation = new CancellationTokenSource();
-        var cancellationToken = _trackCancellation.Token;
-        var generation = Interlocked.Increment(ref _trackGeneration);
+        var operation = BeginOperation(current.Fingerprint);
+        var cancellationToken = operation.Token;
+        var generation = operation.Generation;
         var track = current.Track;
         var fingerprint = current.Fingerprint;
 
-        Publish(current with
+        PublishIfCurrent(generation, current with
         {
             StatusMessage = "正在搜索歌词"
         });
 
         try
         {
+            var search = await _providers.SearchWithStatusAsync(track, cancellationToken);
+            var ranked = _matcher.Rank(track, search.Candidates);
+            if (ranked.Count == 0 && !search.IsComplete)
+            {
+                // Nothing reachable: keep what was shown and the stored match.
+                PublishIfCurrent(generation, current);
+                return;
+            }
+
+            var automaticSelection = ranked.FirstOrDefault();
+            await _store.SaveAutomaticMatchAsync(
+                fingerprint,
+                ranked,
+                automaticSelection,
+                StoredProviderSignature(search),
+                cancellationToken);
+
+            // Read the manual choice after searching, so that a choice made while
+            // the search was running is the one shown.
             var manualChoice = await _store.GetChoiceAsync(
                 fingerprint,
                 cancellationToken);
             var manualSelection = await ResolveChoiceAsync(
                 manualChoice,
                 cancellationToken);
-            var searchResults = await _providers.SearchAsync(track, cancellationToken);
-            var ranked = _matcher.Rank(track, searchResults);
-            var automaticSelection = ranked.FirstOrDefault();
-            await _store.SaveAutomaticMatchAsync(
-                fingerprint,
-                ranked,
-                automaticSelection,
-                _providers.ProviderSignature,
-                cancellationToken);
-            if (generation != Volatile.Read(ref _trackGeneration))
-            {
-                return;
-            }
-
             var candidates = manualSelection is null
                 ? ranked
                 : _matcher.Rank(
@@ -331,39 +468,51 @@ public sealed class LyricsCoordinator : IDisposable
             var selected = manualSelection is null
                 ? automaticSelection
                 : _matcher.Score(track, manualSelection);
-            Publish(new LyricsSelection(
+            PublishIfCurrent(generation, new LyricsSelection(
                 track,
                 fingerprint,
                 candidates,
                 selected,
                 selected is null ? [] : _parser.Parse(selected),
                 manualSelection is not null,
-                selected is null ? "没有找到匹配歌词" : null));
+                selected is null ? NoLyricsMessage(search) : null));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            throw;
         }
         catch (Exception exception)
         {
-            Publish(current with
+            PlaybackDiagnostics.Write("lyrics.refresh-error", new
             {
-                StatusMessage = $"重新查询失败：{exception.Message}"
+                type = exception.GetType().FullName,
+                exception.Message
             });
+            PublishIfCurrent(generation, current);
         }
     }
 
-    public async Task SelectCandidateAsync(LyricsCandidate candidate)
+    /// <summary>
+    /// Remembers <paramref name="candidate"/> for the track identified by
+    /// <paramref name="fingerprint"/> (the track the picker was showing). It is
+    /// shown only if that track is still the current one.
+    /// </summary>
+    public async Task SelectCandidateAsync(string fingerprint, LyricsCandidate candidate)
     {
+        // Supersede an in-flight search for the same track, so that it cannot
+        // publish its automatic result over this choice. A newer track's load
+        // is left alone.
+        var operation = TryBeginOperation(fingerprint, requireSameFingerprint: true);
+        await _store.SaveChoiceAsync(fingerprint, candidate);
         var current = CurrentSelection;
-        if (current is null)
+        if (operation is not { } started
+            || current is null
+            || !string.Equals(current.Fingerprint, fingerprint, StringComparison.Ordinal))
         {
             return;
         }
 
-        await _store.SaveChoiceAsync(current.Fingerprint, candidate);
         var scored = _matcher.Score(current.Track, candidate);
-        Publish(current with
+        PublishIfCurrent(started.Generation, current with
         {
             Selected = scored,
             Lines = _parser.Parse(scored),
@@ -371,6 +520,11 @@ public sealed class LyricsCoordinator : IDisposable
             StatusMessage = null
         });
     }
+
+    public Task SelectCandidateAsync(LyricsCandidate candidate) =>
+        CurrentSelection is { } current
+            ? SelectCandidateAsync(current.Fingerprint, candidate)
+            : Task.CompletedTask;
 
     public async Task ResetToAutomaticAsync()
     {
@@ -381,6 +535,12 @@ public sealed class LyricsCoordinator : IDisposable
         }
 
         await _store.DeleteChoiceAsync(current.Fingerprint);
+        if (!string.Equals(CurrentSelection?.Fingerprint, current.Fingerprint, StringComparison.Ordinal))
+        {
+            // Another track started meanwhile; reloading the old one would replace it.
+            return;
+        }
+
         await LoadTrackAsync(current.Track);
     }
 
@@ -447,9 +607,7 @@ public sealed class LyricsCoordinator : IDisposable
         CancellationToken cancellationToken)
     {
         var legacyFingerprints = await _store.FindLegacyFingerprintsAsync(
-            track,
-            _matcher,
-            fingerprint,
+            _matcher.CreateLegacyFingerprints(track),
             cancellationToken);
         if (legacyFingerprints.Count == 0)
         {
@@ -645,17 +803,29 @@ public sealed class LyricsCoordinator : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_operationGate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            try
+            {
+                _trackCancellation?.Cancel();
+            }
+            catch (AggregateException)
+            {
+            }
         }
 
-        _disposed = true;
-        _trackCancellation?.Cancel();
-        _trackCancellation?.Dispose();
         _playback.TrackChanged -= OnTrackChanged;
+        _playback.SessionEnded -= OnSessionEnded;
         _playback.Dispose();
         _providers.Dispose();
         _nativeLyrics.Dispose();
     }
+
+    private readonly record struct TrackOperation(CancellationToken Token, long Generation);
 }

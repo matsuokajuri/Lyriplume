@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private GlobalHotkeyGesture? _registeredShowLyricsHotkey;
     private string? _showLyricsHotkeyError;
     private bool _hasJapaneseLyrics;
+    private DispatcherTimer? _transientMessageTimer;
 
     public MainWindow()
     {
@@ -105,6 +106,9 @@ public partial class MainWindow : Window
         }
 
         LyricsViewport.ShowMessage("正在连接 Apple Music…");
+        // Start line updates first. Initialisation can fail or be superseded by a
+        // track change, and lyrics published afterwards must still advance.
+        _lyricTimer.Start();
         try
         {
             await _coordinator.InitializeAsync();
@@ -112,8 +116,6 @@ public partial class MainWindow : Window
             {
                 LyricsViewport.ShowMessage("请先在 Apple Music 中播放一首歌");
             }
-
-            _lyricTimer.Start();
         }
         catch (Exception exception)
         {
@@ -184,6 +186,9 @@ public partial class MainWindow : Window
 
     private void ApplySelection(LyricsSelection selection)
     {
+        // A newer selection replaces any pending transient notice.
+        _transientMessageTimer?.Stop();
+        _transientMessageTimer = null;
         _displayedLyricIndex = int.MinValue;
         _lastLyricsPosition = null;
         _displayEntries.Clear();
@@ -200,12 +205,19 @@ public partial class MainWindow : Window
         else
         {
             BuildDisplayEntries(selection);
-            LyricsViewport.SetLines(_displayEntries.Select(entry =>
-                new LyricsDisplayLine(
-                    entry.Text,
-                    entry.Language,
-                    entry.FuriganaSegments)));
-            UpdateCurrentLine();
+            if (_displayEntries.Count == 0)
+            {
+                LyricsViewport.ShowMessage("这个歌词版本没有可显示的内容，可在“切换歌词”中换一个");
+            }
+            else
+            {
+                LyricsViewport.SetLines(_displayEntries.Select(entry =>
+                    new LyricsDisplayLine(
+                        entry.Text,
+                        entry.Language,
+                        entry.FuriganaSegments)));
+                UpdateCurrentLine();
+            }
         }
 
         UpdateFuriganaButtonState();
@@ -427,10 +439,31 @@ public partial class MainWindow : Window
         await RunPlaybackCommandAsync(_coordinator.Playback.SkipNextAsync);
 
     private async void DelayButton_OnClick(object sender, RoutedEventArgs e) =>
-        await _coordinator.AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(-500));
+        await AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(-500));
 
     private async void AdvanceButton_OnClick(object sender, RoutedEventArgs e) =>
-        await _coordinator.AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(500));
+        await AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(500));
+
+    private Task AdjustPlaybackOffsetAsync(TimeSpan delta) =>
+        RunOffsetCommandAsync(() => _coordinator.AdjustPlaybackOffsetAsync(delta));
+
+    private async Task RunOffsetCommandAsync(Func<Task> command)
+    {
+        try
+        {
+            await command();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            ShowTransientMessage($"调整歌词偏移失败：{exception.Message}");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        _settingsWindow?.UpdatePlaybackOffset(
+            _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero);
+    }
 
     private void SettingsButton_OnClick(object sender, RoutedEventArgs e)
         => OpenSettingsWindow();
@@ -611,9 +644,9 @@ public partial class MainWindow : Window
             _appearanceStore.Save(_appearance);
         };
         window.OffsetAdjustmentRequested += async delta =>
-            await _coordinator.AdjustPlaybackOffsetAsync(delta);
+            await AdjustPlaybackOffsetAsync(delta);
         window.OffsetResetRequested += async () =>
-            await _coordinator.ResetPlaybackOffsetAsync();
+            await RunOffsetCommandAsync(_coordinator.ResetPlaybackOffsetAsync);
         window.SourcesRequested += OpenCandidateWindow;
         window.RestoreAutomaticRequested += async () => await ResetToAutomaticAsync();
         window.RefreshProvidersRequested += async () => await RefreshFromProvidersAsync();
@@ -679,8 +712,36 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            LyricsViewport.ShowMessage($"播放控制失败：{exception.Message}");
+            ShowTransientMessage($"播放控制失败：{exception.Message}");
         }
+    }
+
+    /// <summary>
+    /// Shows a short notice in place of the lyrics, then restores the current
+    /// selection. The viewport's message replaces its line list, so without the
+    /// restore a notice would cover the lyrics until the next track.
+    /// </summary>
+    private void ShowTransientMessage(string message)
+    {
+        LyricsViewport.ShowMessage(message);
+        _transientMessageTimer?.Stop();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (!ReferenceEquals(_transientMessageTimer, timer))
+            {
+                return;
+            }
+
+            _transientMessageTimer = null;
+            if (!_disposed && _coordinator.CurrentSelection is { } selection)
+            {
+                ApplySelection(selection);
+            }
+        };
+        _transientMessageTimer = timer;
+        timer.Start();
     }
 
     private void OpenCandidateWindow()
@@ -714,10 +775,12 @@ public partial class MainWindow : Window
         {
             await _coordinator.ResetToAutomaticAsync();
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception exception)
         {
-            Dispatcher.Invoke(() =>
-                LyricsViewport.ShowMessage($"恢复失败：{exception.Message}"));
+            ShowTransientMessage($"恢复失败：{exception.Message}");
         }
     }
 
@@ -732,8 +795,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            Dispatcher.Invoke(() =>
-                LyricsViewport.ShowMessage($"重新查询失败：{exception.Message}"));
+            ShowTransientMessage($"重新查询失败：{exception.Message}");
         }
     }
 
@@ -763,7 +825,7 @@ public partial class MainWindow : Window
                     tokenStore: _appleMusicTokenStore);
                 if (!await validator.ValidateAuthorizationAsync(dialog.Token))
                 {
-                    LyricsViewport.ShowMessage(
+                    ShowTransientMessage(
                         "Apple Music 登录令牌验证失败，请重新复制 media-user-token");
                     return;
                 }
@@ -775,8 +837,24 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            LyricsViewport.ShowMessage($"保存 Apple Music 授权失败：{exception.Message}");
+            ShowTransientMessage($"保存 Apple Music 授权失败：{exception.Message}");
         }
+    }
+
+    /// <summary>Shows the overlay when another launch of the app asks for it.</summary>
+    public void BringToFront()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        Activate();
     }
 
     private void ToggleVisibility()

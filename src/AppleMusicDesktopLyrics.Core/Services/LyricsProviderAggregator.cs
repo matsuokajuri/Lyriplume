@@ -28,16 +28,30 @@ public sealed class LyricsProviderAggregator : IDisposable
 
     public async Task<IReadOnlyList<LyricsCandidate>> SearchAsync(
         TrackMetadata track,
+        CancellationToken cancellationToken = default) =>
+        (await SearchWithStatusAsync(track, cancellationToken)).Candidates;
+
+    /// <summary>
+    /// Searches every provider. Provider failures (network errors, timeouts) are
+    /// reported instead of being indistinguishable from "no lyrics found".
+    /// </summary>
+    public async Task<LyricsSearchResult> SearchWithStatusAsync(
+        TrackMetadata track,
         CancellationToken cancellationToken = default)
     {
         var tasks = _providers.Select(provider =>
             SearchProviderSafelyAsync(provider, track, cancellationToken));
         var results = await Task.WhenAll(tasks);
-        return results
-            .SelectMany(candidates => candidates)
+        var candidates = results
+            .SelectMany(result => result.Candidates)
             .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
             .Select(group => group.First())
             .ToArray();
+        var failedProviders = results
+            .Where(result => result.Failed)
+            .Select(result => result.Provider)
+            .ToArray();
+        return new LyricsSearchResult(candidates, failedProviders);
     }
 
     public async Task<LyricsCandidate?> GetByIdAsync(
@@ -70,26 +84,33 @@ public sealed class LyricsProviderAggregator : IDisposable
         }
     }
 
-    private static async Task<IReadOnlyList<LyricsCandidate>> SearchProviderSafelyAsync(
+    private static async Task<ProviderSearchResult> SearchProviderSafelyAsync(
         ILyricsProvider provider,
         TrackMetadata track,
         CancellationToken cancellationToken)
     {
         try
         {
-            return await provider.SearchAsync(track, cancellationToken);
+            return new ProviderSearchResult(
+                provider.Name,
+                await provider.SearchAsync(track, cancellationToken),
+                false);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            return [];
-        }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
-            return [];
+            // Includes HttpClient timeouts, which surface as cancellation
+            // without our token being cancelled.
+            PlaybackDiagnostics.Write("lyrics.provider-error", new
+            {
+                provider = provider.Name,
+                type = exception.GetType().FullName,
+                exception.Message
+            });
+            return new ProviderSearchResult(provider.Name, [], true);
         }
     }
 
@@ -100,4 +121,16 @@ public sealed class LyricsProviderAggregator : IDisposable
             provider.Dispose();
         }
     }
+
+    private sealed record ProviderSearchResult(
+        string Provider,
+        IReadOnlyList<LyricsCandidate> Candidates,
+        bool Failed);
+}
+
+public sealed record LyricsSearchResult(
+    IReadOnlyList<LyricsCandidate> Candidates,
+    IReadOnlyList<string> FailedProviders)
+{
+    public bool IsComplete => FailedProviders.Count == 0;
 }

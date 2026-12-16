@@ -29,6 +29,27 @@ public sealed partial class TrackMatcher
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
     }
 
+    /// <summary>
+    /// Every fingerprint the pre-v2 format could have produced for this exact
+    /// title, artist and version tags. That format also hashed a 2-second duration
+    /// bucket, which could be zero or the previous track's, so all buckets up to
+    /// an hour are included. Other songs and other versions cannot match.
+    /// </summary>
+    public IReadOnlySet<string> CreateLegacyFingerprints(TrackMetadata track)
+    {
+        var title = NormalizeTitle(track.Title);
+        var artist = NormalizeArtist(track.Artist);
+        var versions = string.Join(",", ExtractVersionTags(track.Title));
+        var fingerprints = new HashSet<string>(StringComparer.Ordinal);
+        for (var bucket = 0; bucket <= 3600; bucket += 2)
+        {
+            var input = $"{title}\0{artist}\0{versions}\0{bucket}";
+            fingerprints.Add(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))));
+        }
+
+        return fingerprints;
+    }
+
     public LyricsCandidate Score(TrackMetadata track, LyricsCandidate candidate)
     {
         var titleSimilarity = Similarity(
