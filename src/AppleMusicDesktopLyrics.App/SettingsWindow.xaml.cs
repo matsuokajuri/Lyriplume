@@ -94,8 +94,6 @@ public partial class SettingsWindow : Window
     public event Action? HotkeyCaptureCancelled;
     public event Action<string>? ShowLyricsHotkeyChangeRequested;
 
-    public LyricsAppearanceSettings CurrentSettings => _settings;
-
     public void UpdatePlaybackOffset(TimeSpan offset) =>
         OffsetText.Text = $"当前 {offset.TotalSeconds:+0.0;-0.0;0.0} 秒";
 

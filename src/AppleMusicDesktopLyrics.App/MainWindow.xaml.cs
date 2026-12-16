@@ -388,14 +388,17 @@ public partial class MainWindow : Window
             }
         }
 
-        PlaybackDiagnostics.Write("lyrics.language", new
+        if (PlaybackDiagnostics.Enabled)
         {
-            overallLanguage = languageProfile.OverallLanguage.ToString(),
-            conversionMode = _appearance.ChineseConversionMode.ToString(),
-            lineLanguages = languageProfile.LineLanguages
-                .GroupBy(language => language)
-                .ToDictionary(group => group.Key.ToString(), group => group.Count())
-        });
+            PlaybackDiagnostics.Write("lyrics.language", new
+            {
+                overallLanguage = languageProfile.OverallLanguage.ToString(),
+                conversionMode = _appearance.ChineseConversionMode.ToString(),
+                lineLanguages = languageProfile.LineLanguages
+                    .GroupBy(language => language)
+                    .ToDictionary(group => group.Key.ToString(), group => group.Count())
+            });
+        }
     }
 
     private int ResolveDisplayIndex(TimeSpan position)

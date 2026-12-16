@@ -369,8 +369,9 @@ def main() -> int:
         )
         if selection_supersedes and not instant_transition:
             continue
-        lead_ms = data["lineStartMilliseconds"] - data["lyricsPositionMilliseconds"]
-        natural_transition = not instant_transition and 100 <= lead_ms <= 260
+        # The overlay no longer starts transitions ahead of the timestamp; the
+        # app records whether a change was an ordinary animated handoff.
+        natural_transition = not instant_transition and bool(data.get("animate"))
         if not natural_transition and line_change_position + 1 < len(line_change_events):
             next_change = line_change_events[line_change_position + 1]
             if next_change["time"] - event["time"] <= timedelta(milliseconds=450):
@@ -444,7 +445,12 @@ def main() -> int:
     state_events = [
         event for event in events
         if event["eventName"] == "playback.anchor"
-        and event["data"].get("decision") == "state-change-preserve"
+        and event["data"].get("decision") in (
+            "state-change-preserve",  # pause
+            "resume-local-clock",
+            "resume-observe-audio-edge",
+            "track-observe-stream-start",
+        )
         and video_start <= event["time"] <= video_end
     ]
     state_boundaries = sorted(

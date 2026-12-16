@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+(?:\.\d+)?$')]
-    [string]$Version = '1.0.0',
+    # Defaults to <Version> in Directory.Build.props.
+    [ValidatePattern('^(\d+\.\d+\.\d+(?:\.\d+)?)?$')]
+    [string]$Version = '',
 
     [ValidateSet('win-x64')]
     [string]$Runtime = 'win-x64',
@@ -17,6 +18,14 @@ $projectPath = Join-Path $repoRoot 'src\AppleMusicDesktopLyrics.App\AppleMusicDe
 $publishDirectory = Join-Path $repoRoot "artifacts\publish\$Runtime"
 $installerDirectory = Join-Path $repoRoot 'artifacts\installer'
 $installerScript = Join-Path $repoRoot 'installer\AppleMusicDesktopLyrics.iss'
+
+if (-not $Version) {
+    $buildProps = [xml](Get-Content -LiteralPath (Join-Path $repoRoot 'Directory.Build.props') -Raw)
+    $Version = ($buildProps.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1)
+    if ($Version -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') {
+        throw "Directory.Build.props 中没有有效的 <Version>：$Version"
+    }
+}
 
 function Clear-DirectoryWithinArtifacts {
     param([Parameter(Mandatory)][string]$Path)

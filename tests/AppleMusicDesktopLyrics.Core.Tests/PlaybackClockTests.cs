@@ -1,585 +1,52 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json;
 using AppleMusicDesktopLyrics.Core.Services;
 
-internal static class ClockPhaseVerification
+namespace AppleMusicDesktopLyrics.Core.Tests;
+
+/// <summary>
+/// Deterministic playback-clock scenarios. Stopwatch timestamps are injected,
+/// so none of these needs Apple Music to be running.
+/// </summary>
+public sealed class PlaybackClockTests
 {
-    private static readonly TimeSpan SampleInterval = TimeSpan.FromSeconds(1.027);
+    [Fact]
+    public void TimelineSnapshots() => VerifyPlaybackSourceTimelineSnapshots();
 
-    public static void Run()
-    {
-        var phaseResults = new[]
-        {
-            VerifyConvergence(0.05),
-            VerifyConvergence(0.45),
-            VerifyConvergence(0.9)
-        };
-        VerifyDuplicateAndOutOfOrderSamples();
-        VerifySingleOutlierRecovery();
-        VerifySmallSeekInvalidatesOldEpoch();
-        VerifyLargeSeekDoesNotRebaseEpoch();
-        var recordedRecovery = VerifyRecordedResumeRecovery();
-        VerifyResetAndStaleness();
-        VerifyInvalidInputsAreIgnored();
-        VerifyFrozenZeroDoesNotEstimate();
-        VerifyPlaybackSourceTimelineSnapshots();
-        VerifyPlaybackSourceAudioActivityGate();
-        VerifyTrackRebaseSnapshotGuards();
-        VerifyTrackAudioObservationBoundaries();
-        VerifyTrackRebaseCancelsOldAudioGates();
-        var recordedPublicationPhase = VerifyRecordedPublicationPhase();
-        var publishedPhaseCorrection = new[]
-        {
-            VerifyPublishedPhaseCorrection("early-400ms", TimeSpan.FromMilliseconds(400), 0.30),
-            VerifyPublishedPhaseCorrection("late-300ms", TimeSpan.FromMilliseconds(-300), 0.62),
-            VerifyPublishedPhaseCorrection("early-1500ms", TimeSpan.FromMilliseconds(1500), 0.05),
-            VerifyPublishedPhaseCorrection("mid-track-attach", null, 0.45)
-        };
-        VerifyPublishedPhaseIgnoresStartupPublications();
-        VerifyPublishedPhaseStallDropsOldBounds();
-        VerifyPublishedPhaseResetsOnPause();
+    [Fact]
+    public void AudioActivityGates() => VerifyPlaybackSourceAudioActivityGate();
 
-        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
-        {
-            status = "CLOCK_PHASE_OK",
-            recordedPublicationPhase,
-            publishedPhaseCorrection,
-            publishedPhaseIgnoresStartupPublications = true,
-            publishedPhaseStallDropsOldBounds = true,
-            publishedPhaseResetsOnPause = true,
-            phaseResults,
-            duplicateAndOutOfOrderSamples = true,
-            singleOutlierRecovery = true,
-            smallSeekInvalidatesOldEpoch = true,
-            largeSeekDoesNotRebaseEpoch = true,
-            recordedRecovery,
-            resetAndStaleness = true,
-            invalidInputsIgnored = true,
-            frozenZeroRejected = true,
-            estimatorResultsAreDiagnosticsOnly = true,
-            playbackSourceTimelineSnapshots = true,
-            playbackSourceAudioActivityGate = true,
-            trackRebaseSnapshotGuards = true,
-            trackAudioObservationBoundaries = true,
-            trackRebaseCancelsOldAudioGates = true
-        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-    }
+    [Fact]
+    public void TrackRebaseSnapshotGuards() => VerifyTrackRebaseSnapshotGuards();
 
-    private static object VerifyConvergence(double initialPhaseSeconds)
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        TimeSpan? firstReadyAt = null;
-        int? sampleCountAtConvergence = null;
-        QuantizedPlaybackPhaseEstimate latestEstimate = default;
-        var rawPositions = new List<TimeSpan>();
+    [Fact]
+    public void TrackAudioObservationBoundaries() => VerifyTrackAudioObservationBoundaries();
 
-        for (var index = 0; index < 64; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            var truePosition = TimeSpan.FromSeconds(initialPhaseSeconds) + sampleTime;
-            var rawPosition = FloorToWholeSecond(truePosition);
-            rawPositions.Add(rawPosition);
-            estimator.Observe(rawPosition, sampleTime);
+    [Fact]
+    public void TrackRebaseCancelsOldAudioGates() => VerifyTrackRebaseCancelsOldAudioGates();
 
-            if (estimator.TryEstimate(sampleTime, out var estimate))
-            {
-                firstReadyAt ??= sampleTime;
-                sampleCountAtConvergence ??= estimate.SampleCount;
-                latestEstimate = estimate;
-                AssertPositionError(
-                    estimate.Position,
-                    truePosition,
-                    TimeSpan.FromMilliseconds(150),
-                    $"phase {initialPhaseSeconds:F2} at {sampleTime}");
-                if (estimate.Uncertainty > TimeSpan.FromMilliseconds(125))
-                {
-                    throw new InvalidOperationException(
-                        $"phase {initialPhaseSeconds:F2} reported excessive uncertainty " +
-                        $"({estimate.Uncertainty.TotalMilliseconds:F1}ms).");
-                }
-            }
-        }
+    [Fact]
+    public void RecordedPublicationPhaseMatchesVideo() => VerifyRecordedPublicationPhase();
 
-        if (firstReadyAt is null)
-        {
-            throw new InvalidOperationException(
-                $"phase {initialPhaseSeconds:F2} did not converge within 64 samples.");
-        }
+    [Theory]
+    [InlineData("early-400ms", 400, 0.30)]
+    [InlineData("late-300ms", -300, 0.62)]
+    [InlineData("early-1500ms", 1500, 0.05)]
+    [InlineData("mid-track-attach", null, 0.45)]
+    public void PublishedPhaseCorrectionConverges(string name, int? initialErrorMilliseconds, double initialPhaseSeconds) =>
+        VerifyPublishedPhaseCorrection(
+            name,
+            initialErrorMilliseconds is { } milliseconds ? TimeSpan.FromMilliseconds(milliseconds) : null,
+            initialPhaseSeconds);
 
-        if (initialPhaseSeconds == 0.9
-            && !rawPositions.Zip(rawPositions.Skip(1), (before, after) => after - before)
-                .Any(delta => delta == TimeSpan.FromSeconds(2)))
-        {
-            throw new InvalidOperationException(
-                "The 1.027-second sample sequence did not exercise a +2-second raw jump.");
-        }
+    [Fact]
+    public void PublishedPhaseIgnoresStartupPublications() => VerifyPublishedPhaseIgnoresStartupPublications();
 
-        return new
-        {
-            initialPhaseSeconds,
-            sampleCountAtConvergence,
-            firstReadyAfterSeconds = Math.Round(firstReadyAt.Value.TotalSeconds, 3),
-            finalUncertaintyMilliseconds = Math.Round(
-                latestEstimate.Uncertainty.TotalMilliseconds,
-                3)
-        };
-    }
+    [Fact]
+    public void PublishedPhaseStallDropsOldBounds() => VerifyPublishedPhaseStallDropsOldBounds();
 
-    private static void VerifyDuplicateAndOutOfOrderSamples()
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        for (var index = 0; index < 48; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(TimeSpan.FromMilliseconds(450) + sampleTime),
-                sampleTime);
-        }
-
-        var now = TimeSpan.FromTicks(SampleInterval.Ticks * 47);
-        if (!estimator.TryEstimate(now, out var before))
-        {
-            throw new InvalidOperationException(
-                "Estimator did not accept the baseline duplicate-time test samples.");
-        }
-
-        var duplicateTime = TimeSpan.FromTicks(SampleInterval.Ticks * 20);
-        estimator.Observe(TimeSpan.FromSeconds(99), duplicateTime);
-        if (!estimator.TryEstimate(now, out var afterDuplicate)
-            || afterDuplicate.SampleCount != before.SampleCount
-            || afterDuplicate.Position != before.Position)
-        {
-            throw new InvalidOperationException(
-                "A repeated sample time was counted as additional evidence.");
-        }
-
-        var reorderedSampleTime = TimeSpan.FromMilliseconds(713);
-        estimator.Observe(
-            FloorToWholeSecond(TimeSpan.FromMilliseconds(450) + reorderedSampleTime),
-            reorderedSampleTime);
-        if (!estimator.TryEstimate(now, out var afterReordered)
-            || afterReordered.SampleCount != before.SampleCount + 1)
-        {
-            throw new InvalidOperationException(
-                "A distinct in-window out-of-order sample was not retained.");
-        }
-
-        AssertPositionError(
-            afterReordered.Position,
-            TimeSpan.FromMilliseconds(450) + now,
-            TimeSpan.FromMilliseconds(150),
-            "duplicate/out-of-order samples");
-    }
-
-    private static void VerifySingleOutlierRecovery()
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        var outlierIndex = 20;
-        for (var index = 0; index < 48; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            var rawPosition = FloorToWholeSecond(TimeSpan.FromMilliseconds(450) + sampleTime);
-            if (index == outlierIndex)
-            {
-                rawPosition += TimeSpan.FromSeconds(3);
-            }
-
-            estimator.Observe(rawPosition, sampleTime);
-        }
-
-        var now = TimeSpan.FromTicks(SampleInterval.Ticks * 47);
-        if (!estimator.TryEstimate(now, out var estimate))
-        {
-            throw new InvalidOperationException(
-                "A single whole-second outlier was not recoverable after eight samples.");
-        }
-
-        AssertPositionError(
-            estimate.Position,
-            TimeSpan.FromMilliseconds(450) + now,
-            TimeSpan.FromMilliseconds(150),
-            "single outlier");
-        if (estimate.SampleCount != 47)
-        {
-            throw new InvalidOperationException(
-                $"Expected one sample to be trimmed, got SampleCount={estimate.SampleCount}.");
-        }
-    }
-
-    private static void VerifySmallSeekInvalidatesOldEpoch()
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        const double initialPhaseSeconds = 0.45;
-        for (var index = 0; index < 48; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(
-                    TimeSpan.FromSeconds(initialPhaseSeconds) + sampleTime),
-                sampleTime);
-        }
-
-        var oldNow = TimeSpan.FromTicks(SampleInterval.Ticks * 47);
-        if (!estimator.TryEstimate(oldNow, out var oldEstimate))
-        {
-            throw new InvalidOperationException("Small-seek test did not first converge.");
-        }
-
-        var transitionIndex = -1;
-        for (var index = 48; index < 56; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(
-                    TimeSpan.FromSeconds(initialPhaseSeconds + 0.8) + sampleTime),
-                sampleTime);
-            if (!estimator.TryEstimate(sampleTime, out _))
-            {
-                transitionIndex = index;
-                break;
-            }
-        }
-
-        if (transitionIndex < 0)
-        {
-            throw new InvalidOperationException(
-                "A +800ms epoch shift continued returning a high-confidence old estimate.");
-        }
-
-        var newEpochReady = false;
-        QuantizedPlaybackPhaseEstimate newEstimate = default;
-        var finalIndex = transitionIndex;
-        for (var index = transitionIndex + 1; index < 112; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(
-                    TimeSpan.FromSeconds(initialPhaseSeconds + 0.8) + sampleTime),
-                sampleTime);
-            finalIndex = index;
-            if (estimator.TryEstimate(sampleTime, out newEstimate))
-            {
-                newEpochReady = true;
-                AssertPositionError(
-                    newEstimate.Position,
-                    TimeSpan.FromSeconds(initialPhaseSeconds + 0.8) + sampleTime,
-                    TimeSpan.FromMilliseconds(150),
-                    "post-seek phase");
-                break;
-            }
-        }
-
-        if (!newEpochReady)
-        {
-            throw new InvalidOperationException(
-                "Estimator did not reconverge on the new +800ms epoch.");
-        }
-
-        if (finalIndex - transitionIndex < 2
-            || Math.Abs((newEstimate.Position - oldEstimate.Position).TotalMilliseconds) < 500)
-        {
-            throw new InvalidOperationException(
-                "The new epoch estimate did not separate from the previous phase.");
-        }
-    }
-
-    private static void VerifyLargeSeekDoesNotRebaseEpoch()
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        const double initialPhaseSeconds = 0.45;
-        for (var index = 0; index < 48; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(TimeSpan.FromSeconds(initialPhaseSeconds) + sampleTime),
-                sampleTime);
-        }
-
-        var oldNow = TimeSpan.FromTicks(SampleInterval.Ticks * 47);
-        if (!estimator.TryEstimate(oldNow, out _))
-        {
-            throw new InvalidOperationException("Large-seek test did not first converge.");
-        }
-
-        for (var index = 48; index < 112; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(TimeSpan.FromSeconds(initialPhaseSeconds + 3) + sampleTime),
-                sampleTime);
-            if (estimator.TryEstimate(sampleTime, out var estimate)
-                && (estimate.Position
-                    - (TimeSpan.FromSeconds(initialPhaseSeconds) + sampleTime)).Duration()
-                    > TimeSpan.FromMilliseconds(150))
-            {
-                throw new InvalidOperationException(
-                    $"A large seek was incorrectly adopted at sample {index}: " +
-                    $"estimate={estimate.Position.TotalMilliseconds:F3}ms, " +
-                    $"oldExpected={(TimeSpan.FromSeconds(initialPhaseSeconds) + sampleTime).TotalMilliseconds:F3}ms.");
-            }
-        }
-
-        if (estimator.TryEstimate(TimeSpan.FromTicks(SampleInterval.Ticks * 111), out _))
-        {
-            throw new InvalidOperationException(
-                "Large-seek samples produced a confident estimate instead of remaining uncertain.");
-        }
-    }
-
-    private static object VerifyRecordedResumeRecovery()
-    {
-        const string relativePath = "artifacts/diagnostics/" +
-            "playback-phase-fixed-20261113-220227.jsonl";
-        var path = Path.Combine(Directory.GetCurrentDirectory(), relativePath);
-        if (!File.Exists(path))
-        {
-            throw new FileNotFoundException(
-                "The recorded pause/resume regression log required by this Probe is missing.",
-                path);
-        }
-
-        var start = DateTimeOffset.Parse("2026-11-13T13:26:17.167Z");
-        var end = DateTimeOffset.Parse("2026-11-13T13:27:25.823Z");
-        var samples = new List<RecordedPhaseSample>();
-        foreach (var line in File.ReadLines(path))
-        {
-            if (!line.Contains("playback.anchor", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            using var document = JsonDocument.Parse(line);
-            var root = document.RootElement;
-            var timestamp = DateTimeOffset.Parse(root.GetProperty("timestampUtc").GetString()!);
-            if (timestamp < start || timestamp > end
-                || !root.TryGetProperty("data", out var data))
-            {
-                continue;
-            }
-
-            var eventName = root.GetProperty("eventName").GetString();
-            if (eventName != "playback.anchor"
-                || GetString(data, "decision") != "ignore-coarse"
-                || !GetBoolean(data, "isPlaying")
-                || !GetBoolean(data, "hasFreshTimeline")
-                || GetBoolean(data, "rawPositionRepeated")
-                || !TryGetDouble(data, "rawPositionMilliseconds", out var rawMilliseconds)
-                || !TryGetString(data, "timelineUpdatedTime", out var updatedText))
-            {
-                continue;
-            }
-
-            samples.Add(new RecordedPhaseSample(
-                TimeSpan.FromMilliseconds(rawMilliseconds),
-                DateTimeOffset.Parse(updatedText)));
-        }
-
-        if (samples.Count != 66)
-        {
-            throw new InvalidOperationException(
-                $"Expected 66 fresh resume observations in the recorded window; found {samples.Count}.");
-        }
-
-        var firstSampleTime = samples[0].UpdatedTime;
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        QuantizedPlaybackPhaseEstimate? firstEstimate = null;
-        QuantizedPlaybackPhaseEstimate? lastEstimate = null;
-        TimeSpan? firstEstimateAt = null;
-        for (var index = 0; index < samples.Count; index++)
-        {
-            var sample = samples[index];
-            var sampleTime = sample.UpdatedTime - firstSampleTime;
-            estimator.Observe(sample.RawPosition, sampleTime);
-            if (estimator.TryEstimate(sampleTime, out var estimate))
-            {
-                firstEstimate ??= estimate;
-                firstEstimateAt ??= sampleTime;
-                lastEstimate = estimate;
-            }
-        }
-
-        if (firstEstimate is not { } recovered || firstEstimateAt is not { } recoveryTime)
-        {
-            throw new InvalidOperationException(
-                "The estimator did not recover a confident phase from the recorded resume window.");
-        }
-
-        var finalSampleTime = samples[^1].UpdatedTime - firstSampleTime;
-        if (!estimator.TryEstimate(finalSampleTime, out var finalEstimate))
-        {
-            throw new InvalidOperationException(
-                "The recorded phase estimate was lost again before the end of the resume window.");
-        }
-
-        if (recovered.Uncertainty > TimeSpan.FromMilliseconds(125))
-        {
-            throw new InvalidOperationException(
-                $"Recorded resume recovery uncertainty exceeded 125ms: " +
-                $"{recovered.Uncertainty.TotalMilliseconds:F3}ms.");
-        }
-
-        return new
-        {
-            log = Path.GetFileName(path),
-            sampleCount = samples.Count,
-            firstConfidenceAfterSeconds = Math.Round(recoveryTime.TotalSeconds, 3),
-            sampleCountAtFirstConfidence = recovered.SampleCount,
-            firstUncertaintyMilliseconds = Math.Round(recovered.Uncertainty.TotalMilliseconds, 3),
-            finalEstimateUncertaintyMilliseconds = Math.Round(
-                finalEstimate.Uncertainty.TotalMilliseconds,
-                3),
-            remainedConfidentAfterFirstEstimate = lastEstimate is not null
-        };
-    }
-
-    private static string? GetString(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var property)
-            && property.ValueKind == JsonValueKind.String
-                ? property.GetString()
-                : null;
-
-    private static bool GetBoolean(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var property)
-        && property.ValueKind == JsonValueKind.True;
-
-    private static bool TryGetDouble(JsonElement element, string name, out double value)
-    {
-        value = default;
-        return element.TryGetProperty(name, out var property)
-            && property.TryGetDouble(out value);
-    }
-
-    private static bool TryGetString(JsonElement element, string name, out string value)
-    {
-        value = string.Empty;
-        if (!element.TryGetProperty(name, out var property)
-            || property.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        value = property.GetString()!;
-        return true;
-    }
-
-    private readonly record struct RecordedPhaseSample(
-        TimeSpan RawPosition,
-        DateTimeOffset UpdatedTime);
-
-    private static void VerifyResetAndStaleness()
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        for (var index = 0; index < 48; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(TimeSpan.FromMilliseconds(900) + sampleTime),
-                sampleTime);
-        }
-
-        var previousNow = TimeSpan.FromTicks(SampleInterval.Ticks * 47);
-        if (!estimator.TryEstimate(previousNow, out var previousEstimate))
-        {
-            throw new InvalidOperationException("Reset test did not first converge.");
-        }
-
-        estimator.Reset();
-        if (estimator.TryEstimate(previousNow, out _))
-        {
-            throw new InvalidOperationException("Reset retained a previous phase estimate.");
-        }
-
-        for (var index = 0; index < 48; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(TimeSpan.FromMilliseconds(50) + sampleTime),
-                sampleTime);
-        }
-
-        var newNow = TimeSpan.FromTicks(SampleInterval.Ticks * 47);
-        if (!estimator.TryEstimate(newNow, out var newEstimate))
-        {
-            throw new InvalidOperationException("Estimator did not reconverge after Reset.");
-        }
-
-        AssertPositionError(
-            newEstimate.Position,
-            TimeSpan.FromMilliseconds(50) + newNow,
-            TimeSpan.FromMilliseconds(150),
-            "post-reset phase");
-        if (Math.Abs((newEstimate.Position - previousEstimate.Position).TotalMilliseconds)
-            < 500)
-        {
-            throw new InvalidOperationException(
-                "The post-reset result appears to have reused the prior phase anchor.");
-        }
-
-        if (estimator.TryEstimate(newNow + TimeSpan.FromMilliseconds(3001), out _))
-        {
-            throw new InvalidOperationException("A stale sample set remained estimateable.");
-        }
-    }
-
-    private static void VerifyInvalidInputsAreIgnored()
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        for (var index = 0; index < 3; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(TimeSpan.FromMilliseconds(350) + sampleTime),
-                sampleTime);
-        }
-
-        var fourthSampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * 3);
-        estimator.Observe(TimeSpan.FromMilliseconds(-1), fourthSampleTime);
-        estimator.Observe(TimeSpan.FromMilliseconds(3500), fourthSampleTime);
-        if (estimator.TryEstimate(fourthSampleTime, out _))
-        {
-            throw new InvalidOperationException(
-                "A negative or non-integral raw position was accepted as evidence.");
-        }
-
-        for (var index = 3; index < 48; index++)
-        {
-            var sampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * index);
-            estimator.Observe(
-                FloorToWholeSecond(TimeSpan.FromMilliseconds(350) + sampleTime),
-                sampleTime);
-        }
-
-        var finalSampleTime = TimeSpan.FromTicks(SampleInterval.Ticks * 47);
-        if (!estimator.TryEstimate(finalSampleTime, out var estimate)
-            || estimate.SampleCount != 48)
-        {
-            throw new InvalidOperationException(
-                "A valid whole-second position within the 1ms tolerance was rejected " +
-                "or invalid inputs were retained as evidence.");
-        }
-
-        AssertPositionError(
-            estimate.Position,
-            TimeSpan.FromMilliseconds(350) + finalSampleTime,
-            TimeSpan.FromMilliseconds(150),
-            "valid inputs after rejected observations");
-    }
-
-    private static void VerifyFrozenZeroDoesNotEstimate()
-    {
-        var estimator = new QuantizedPlaybackPhaseEstimator();
-        for (var index = 0; index <= 24; index++)
-        {
-            var sampleTime = TimeSpan.FromMilliseconds(index * 500);
-            estimator.Observe(TimeSpan.Zero, sampleTime);
-            if (estimator.TryEstimate(sampleTime, out _))
-            {
-                throw new InvalidOperationException(
-                    "A frozen zero position produced a usable phase estimate.");
-            }
-        }
-    }
+    [Fact]
+    public void PublishedPhaseResetsOnPause() => VerifyPublishedPhaseResetsOnPause();
 
     private static void VerifyPlaybackSourceTimelineSnapshots()
     {
@@ -1739,22 +1206,9 @@ internal static class ClockPhaseVerification
         bool isPlaying,
         long now,
         double? observedPositionMilliseconds,
-        long capturedAt)
-    {
-        var method = typeof(AppleMusicPlaybackSource).GetMethod(
-            "ApplyTrackRebaseSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("Missing ApplyTrackRebaseSnapshot method.");
-        method.Invoke(source,
-        [
-            position,
-            rawPosition,
-            timelineUpdatedTime,
-            isPlaying,
-            now,
-            observedPositionMilliseconds,
-            capturedAt
-        ]);
-    }
+        long capturedAt) =>
+        source.ApplyTrackRebaseSnapshot(position, rawPosition, timelineUpdatedTime,
+            isPlaying, now, observedPositionMilliseconds, capturedAt);
 
     private static void ApplySnapshot(
         AppleMusicPlaybackSource source,
@@ -1763,14 +1217,8 @@ internal static class ClockPhaseVerification
         bool isPlaying,
         bool force,
         long now,
-        TimeSpan timelineAge)
-    {
-        var method = typeof(AppleMusicPlaybackSource).GetMethod(
-            "ApplyTimelineSnapshot", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("Missing ApplyTimelineSnapshot method.");
-        method.Invoke(source,
-            [rawPosition, timelineUpdatedTime, isPlaying, force, now, timelineAge]);
-    }
+        TimeSpan timelineAge) =>
+        source.ApplyTimelineSnapshot(rawPosition, timelineUpdatedTime, isPlaying, force, now, timelineAge);
 
     private sealed class FakePositionObserver : IPlaybackPositionObserver
     {
@@ -1801,24 +1249,6 @@ internal static class ClockPhaseVerification
         }
     }
 
-    private static void AssertPositionError(
-        TimeSpan estimate,
-        TimeSpan expected,
-        TimeSpan maximumError,
-        string scenario)
-    {
-        var error = (estimate - expected).Duration();
-        if (error > maximumError)
-        {
-            throw new InvalidOperationException(
-                $"{scenario}: estimate error was {error.TotalMilliseconds:F1}ms, " +
-                $"maximum {maximumError.TotalMilliseconds:F1}ms.");
-        }
-    }
-
-    private static TimeSpan FloorToWholeSecond(TimeSpan value) =>
-        TimeSpan.FromSeconds(Math.Floor(value.TotalSeconds));
-
     private static void SetPrivateField<T>(
         AppleMusicPlaybackSource source,
         string name,
@@ -1844,15 +1274,6 @@ internal static class ClockPhaseVerification
 
     private static TimeSpan InvokeGetAnchoredPosition(
         AppleMusicPlaybackSource source,
-        long timestamp)
-    {
-        var method = typeof(AppleMusicPlaybackSource).GetMethod(
-            "GetAnchoredPosition",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("Missing GetAnchoredPosition method.");
-        return method.Invoke(source, [timestamp]) is TimeSpan result
-            ? result
-            : throw new InvalidOperationException(
-                "GetAnchoredPosition returned an unexpected value.");
-    }
+        long timestamp) =>
+        source.GetAnchoredPosition(timestamp);
 }

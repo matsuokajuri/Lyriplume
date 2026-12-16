@@ -554,14 +554,21 @@ Implementation (`PublishedPositionPhaseTracker`, used by `AppleMusicPlaybackSour
   detected stall. Audio-edge start/resume estimates still provide the initial
   position; the tracker corrects them within one skip cycle (<= ~36 s).
 
-Probe coverage: `--verify-clock-phase` now replays three recorded segments and
-requires the estimate to match the video within 60 ms (-96/-80, +230/+280,
--1374/-1347 ms), plus synthetic end-to-end runs (jittered 1.029 s timer, late
-deliveries) from +400, -300, +1500 ms and mid-track attach (-1440 ms), all
-converging to within 40 ms with the slew rate checked. `--replay-clock-phase <log>`
-reports per-segment estimates for any diagnostics log, and
-`--watch-playback-clock <seconds> <log>` runs the production clock headless
-against the live Apple Music session.
+Test coverage (`tests/AppleMusicDesktopLyrics.Core.Tests`, run with `dotnet test`;
+these replaced the Probe's former `--verify-clock-phase`): three recorded
+segments must match the video within 60 ms (-96/-80, +230/+280, -1374/-1347 ms),
+and synthetic end-to-end runs (jittered 1.029 s timer, late deliveries) from
++400, -300, +1500 ms and mid-track attach (-1440 ms) must converge to within
+40 ms with the slew rate checked. The Probe keeps live tools:
+`--replay-clock-phase <log>` reports per-segment estimates for a diagnostics log,
+and `--watch-playback-clock <seconds> <log>` runs the playback clock headless
+against the live session. The watch mode has no UI Automation or audio-activity
+observer (those live in the WPF app), so its start/resume anchors are the
+status-edge fallbacks; the published-phase tracking is the same as in the app.
+
+The earlier `QuantizedPlaybackPhaseEstimator` (and its tests) were removed: it
+assumed a report means progress in `[r, r + 1)` at publication time, which the
+recordings above contradict.
 
 Limits: the 1.029 s period is an observed property of Apple Music 1.179x on this
 machine. If the timer period became exactly 1 s, skips would stop and only the

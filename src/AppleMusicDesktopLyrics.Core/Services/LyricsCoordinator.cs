@@ -521,11 +521,6 @@ public sealed class LyricsCoordinator : IDisposable
         });
     }
 
-    public Task SelectCandidateAsync(LyricsCandidate candidate) =>
-        CurrentSelection is { } current
-            ? SelectCandidateAsync(current.Fingerprint, candidate)
-            : Task.CompletedTask;
-
     public async Task ResetToAutomaticAsync()
     {
         var current = CurrentSelection;
@@ -601,7 +596,7 @@ public sealed class LyricsCoordinator : IDisposable
                 cancellationToken);
     }
 
-    private async Task<bool> TryMigrateLegacyPreferencesAsync(
+    internal async Task<bool> TryMigrateLegacyPreferencesAsync(
         TrackMetadata track,
         string fingerprint,
         CancellationToken cancellationToken)

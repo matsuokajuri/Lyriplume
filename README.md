@@ -14,13 +14,17 @@ Apple Music 网页登录令牌后，会优先查询 Apple Music Catalog 的原�
 - 依据歌名、歌手、专辑、时长、版本标记和同步歌词可用性综合排名
 - 网易云桌面歌词风格的透明置顶悬浮层：当前句整句高亮大字、下一句小字，换句时向上滚动，带描边阴影
 - 上一句歌词结束后距离下一句开始超过 5 秒时，以 Apple Music 风格的三个圆点填充间奏；普通长句不会误触发
-- 鼠标悬停时显示控制层：上一首、播放/暂停、下一首、切换歌词、锁定和隐藏
-- 托盘菜单：显示/隐藏、切换歌词、重新查询、Apple Music 歌词授权、恢复自动匹配、鼠标穿透、退出
+- 鼠标悬停时显示控制层：上一首、播放/暂停、下一首、切换歌词来源、振假名开关、歌词提前/延后 0.5 秒、设置、锁定和隐藏；锁定后鼠标可穿透歌词层
+- 托盘菜单：打开桌面歌词、设置、退出；双击托盘图标显示或隐藏悬浮层
+- 设置窗口：歌词外观（字号、颜色、不透明度、描边、阴影、按语言选择字体）、应用主题（跟随系统/浅色/深色）、中文简繁转换、日语振假名、显示歌词的全局快捷键、切换歌词来源、重新查询全部来源、恢复自动匹配、Apple Music 歌词授权，以及非 Apple 歌词的时间偏移
 - 候选歌词窗口，可手动切换版本
+- 日语歌词可在含汉字的词语上方显示平假名读音；歌词语言自动识别，语言标签有误时也能纠正
+- 同一时间只运行一个实例；再次启动会把已运行的悬浮层调到前台
 - SQLite 分别记住每首歌的自动匹配结果和用户指定结果；下次播放优先恢复用户指定，否则直接套用自动结果
-- Apple Music TTML 时间轴直接使用系统媒体会话播放位置，不施加默认或按歌曲保存的同步补偿
+- 歌词时钟与 Apple Music 原生歌词对齐（误差约 ±30 ms），原理见下文“歌词时间”
 - 本地缓存自动匹配时的完整候选顺序，避免同一首歌重复查询，同时保留备选歌词切换能力
 - 自动匹配缓存记录歌词源配置签名；启用 Apple 来源后，旧来源集合产生的缓存会自动刷新一次
+- 某个歌词源因网络错误或超时失败时，结果只作为临时缓存：下次播放先显示缓存，再在后台重新搜索，不会把“没有找到歌词”永久记住；单个歌词源超过 8 秒未响应不会拖住其他来源
 - 可选的 Apple 原生同步歌词候选入口：双采样确认、切歌代际隔离、曲目标识/元数据/当前行评分、时间轴时长校验和上一首哈希拦截；验证失败会在 2 秒内回退已有缓存或网络源
 
 ## 运行
@@ -31,14 +35,25 @@ Apple Music 网页登录令牌后，会优先查询 Apple Music Catalog 的原�
 dotnet run --project .\src\AppleMusicDesktopLyrics.App -c Release
 ```
 
-或运行发布目录里的 `AppleMusicDesktopLyrics.App.exe`。
+或运行发布目录里的 `AppleMusicDesktopLyrics.App.exe`。安装包用
+`.\scripts\Build-Installer.ps1` 生成（需要 Inno Setup 6），版本号取自
+`Directory.Build.props`。
 
-悬浮层可以直接拖动。需要点穿歌词层时，在系统托盘图标的右键菜单中启用
-“鼠标穿透”；双击托盘图标可显示或隐藏悬浮层。
+悬浮层可以直接拖动。点击控制层的锁形按钮后，鼠标会穿透歌词层，悬停时出现解锁按钮；
+双击托盘图标可显示或隐藏悬浮层。
+
+## 歌词时间
+
+Apple Music 通过系统媒体会话只发布整秒位置，而且每次发布的是大约 1 秒前的进度；
+发布计时器的周期约为 1.029 秒，所以大约每 35 次发布会跳过一个整数。程序据此推算
+播放时钟的真实相位：每次正常发布都限定了时钟起点的范围，跳过整数之后的那次发布
+几乎正好落在整秒上，能把误差压到约 30 ms。偏差通过 0.9–1.1 倍速平滑追赶，歌词不会
+倒退回上一句。切歌和继续播放时，还会参考 Apple Music 音频会话的启动和出声时刻
+作为初始估计。详细的分析与校准数据见 `docs/playback-phase-calibration.md`。
 
 ## Apple Music 歌词授权
 
-在托盘菜单中选择“Apple Music 歌词授权…”，按照窗口提示从已经登录的
+在设置窗口中选择“Apple Music 歌词授权”，按照窗口提示从已经登录的
 `music.apple.com` 浏览器会话中复制 `media-user-token`。保存前程序会调用
 Apple Music storefront 接口验证令牌；通过后才会写入本机。
 
@@ -61,7 +76,9 @@ Apple Music storefront 接口验证令牌；通过后才会写入本机。
 %LOCALAPPDATA%\AppleMusicDesktopLyrics\apple-music-auth.bin
 ```
 
-令牌不会发送给其他歌词库或写入日志。音频数据和 Apple Music 进程内存不会被读取。
+令牌不会发送给其他歌词库或写入日志。为了对齐歌词时间，程序会读取 Apple Music
+窗口中进度条的数值（UI 自动化），以及 Apple Music 音频会话的状态和音量峰值
+（只用来判断是否在出声），不读取音频内容，也不读取 Apple Music 的进程内存。
 Apple 的网页接口并非稳定的公开歌词 API，未来若接口变化，程序会静默回退其他来源。
 
 ## 可选原生候选入口
@@ -83,9 +100,15 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
 
 ## 项目结构
 
-- `src/AppleMusicDesktopLyrics.App`：WPF 悬浮层、候选窗口和托盘交互
-- `src/AppleMusicDesktopLyrics.Core`：媒体会话、匹配、LRC 解析与 SQLite 记忆
-- `tools/AppleMusicDesktopLyrics.Probe`：使用与桌面程序相同链路读取当前曲目并输出 JSON
+- `src/AppleMusicDesktopLyrics.App`：WPF 悬浮层、设置、候选窗口、托盘交互，以及进度条和音频会话观察器
+- `src/AppleMusicDesktopLyrics.Core`：媒体会话与播放时钟、歌词源、匹配、LRC/TTML 解析、语言识别、振假名与 SQLite 记忆
+- `tests/AppleMusicDesktopLyrics.Core.Tests`：xUnit 单元测试（`dotnet test`），不需要 Apple Music 运行
+- `tools/AppleMusicDesktopLyrics.Probe`：实时诊断工具：读取当前曲目和歌词（默认）、
+  `--verify-cached-apple-ttml`（检查本机缓存）、`--smoke-providers`（联网检查各歌词源）、
+  `--watch-playback-clock <秒> <日志>`（无界面运行播放时钟并记录诊断）、
+  `--replay-clock-phase <日志>`（用诊断日志重放相位推算）
+- `tools/AppleMusicDesktopLyrics.VisualVerifier`：配合 `scripts/Analyze-VisualDiagnostics.py` 做录屏换行校验
+- `installer`、`scripts`：安装包脚本与播放诊断脚本；`docs`：时间同步与视觉回归的分析记录
 
 ## 第三方说明
 

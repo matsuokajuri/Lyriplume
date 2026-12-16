@@ -14,6 +14,9 @@
     <PackageReference Include="Lucene.Net.Analysis.Kuromoji" Version="4.8.0-beta00018" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
     <PackageReference Include="OpenccNetLib" Version="1.6.1" />
+    <!-- Explicitly newer than the 2.1.x bundle Microsoft.Data.Sqlite references
+         (pinned since the first commit). When upgrading either package, check
+         they still resolve together; the Core tests exercise the store. -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>

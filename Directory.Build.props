@@ -1,0 +1,7 @@
+<Project>
+  <!-- Single source of the product version: assemblies and the installer
+       (scripts/Build-Installer.ps1 reads it when -Version is omitted). -->
+  <PropertyGroup>
+    <Version>1.1.0</Version>
+  </PropertyGroup>
+</Project>

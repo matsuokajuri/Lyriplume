@@ -80,3 +80,8 @@ The analyzer writes `visual-report.json`, `visual-report.md`, OCR evidence frame
 and a full-desktop contact sheet. A passing run exits successfully only when all
 OCR-verifiable handoffs meet the timing threshold without reverting to an old
 line before the next legitimate transition.
+
+Since the overlay now requests frames only while a line transition animates,
+`ui.visual-frame` records appear during transitions and stop once the springs
+settle (marked by `ui.visual-settled`). The analyzer reads the latest frame
+before each boundary, so idle periods need no frames.

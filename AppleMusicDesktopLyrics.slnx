@@ -2,7 +2,6 @@
   <Folder Name="/src/">
     <Project Path="src/AppleMusicDesktopLyrics.App/AppleMusicDesktopLyrics.App.csproj" />
     <Project Path="src/AppleMusicDesktopLyrics.Core/AppleMusicDesktopLyrics.Core.csproj" />
-    <Project Path="src/AppleMusicDesktopLyrics.WinUI/AppleMusicDesktopLyrics.WinUI.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AppleMusicDesktopLyrics.Core.Tests/AppleMusicDesktopLyrics.Core.Tests.csproj" />

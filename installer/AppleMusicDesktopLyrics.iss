@@ -19,7 +19,9 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=AppleMusicDesktopLyrics
-DefaultDirName={localappdata}\Programs\AppleMusicDesktopLyrics
+; {autopf} follows the chosen install mode: the per-user Programs folder for
+; a per-user install, Program Files for an administrative one.
+DefaultDirName={autopf}\AppleMusicDesktopLyrics
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -49,6 +51,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

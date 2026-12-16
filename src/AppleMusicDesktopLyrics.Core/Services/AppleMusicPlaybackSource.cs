@@ -61,7 +61,6 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private volatile bool _disposed;
 
     public event EventHandler<TrackMetadata>? TrackChanged;
-    public event EventHandler? PlaybackStateChanged;
 
     /// <summary>Raised when the Apple Music session disappears (for example, the app exits).</summary>
     public event EventHandler? SessionEnded;
@@ -225,22 +224,14 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         GlobalSystemMediaTransportControlsSession sender,
         PlaybackInfoChangedEventArgs args)
     {
-        RunCallback(() =>
-        {
-            RefreshPositionAnchor(force: true);
-            PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
-        }, "playback-info-changed");
+        RunCallback(() => RefreshPositionAnchor(force: true), "playback-info-changed");
     }
 
     private void OnTimelinePropertiesChanged(
         GlobalSystemMediaTransportControlsSession sender,
         TimelinePropertiesChangedEventArgs args)
     {
-        RunCallback(() =>
-        {
-            RefreshPositionAnchor(force: false);
-            PlaybackStateChanged?.Invoke(this, EventArgs.Empty);
-        }, "timeline-properties-changed");
+        RunCallback(() => RefreshPositionAnchor(force: false), "timeline-properties-changed");
     }
 
     private async Task RunCallbackAsync(Func<Task> callback, string name)
@@ -420,7 +411,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             isPlaying, now, observedPositionMilliseconds, capturedAt);
     }
 
-    private void ApplyTrackRebaseSnapshot(TimeSpan position, TimeSpan rawPosition,
+    internal void ApplyTrackRebaseSnapshot(TimeSpan position, TimeSpan rawPosition,
         DateTimeOffset timelineUpdatedTime, bool isPlaying, long now,
         double? observedPositionMilliseconds, long capturedAt)
     {
@@ -566,7 +557,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     // Publication timestamps describe delivery, not necessarily the instant at
     // which Apple sampled audio progress. Keep delivery and playback clocks apart.
     // This boundary also permits deterministic replay of real delayed publications.
-    private void ApplyTimelineSnapshot(TimeSpan rawPosition, DateTimeOffset timelineUpdatedTime,
+    internal void ApplyTimelineSnapshot(TimeSpan rawPosition, DateTimeOffset timelineUpdatedTime,
         bool isPlaying, bool force, long now, TimeSpan timelineAge)
     {
         var timeline = (Position: rawPosition, LastUpdatedTime: timelineUpdatedTime);
@@ -1079,7 +1070,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         return position;
     }
 
-    private TimeSpan GetAnchoredPosition(long timestamp)
+    internal TimeSpan GetAnchoredPosition(long timestamp)
     {
         if (!_positionAnchorPlaying)
         {

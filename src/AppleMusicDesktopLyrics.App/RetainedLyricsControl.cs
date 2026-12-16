@@ -103,6 +103,8 @@ public sealed class RetainedLyricsControl : Grid
                 RenderingBias = RenderingBias.Quality
             }
             : null;
+        // One immutable effect is shared by every text layer.
+        _textEffect?.Freeze();
 
         foreach (var visual in _lines)
         {
