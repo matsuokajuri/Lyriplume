@@ -59,6 +59,7 @@ public partial class MainWindow : Window
         PlaybackDiagnostics.StartFromEnvironment();
         PlaybackDiagnostics.Write("app.start", new { frontend = "wpf" });
         InitializeComponent();
+        LyricsViewport.PlaybackPositionSource = _coordinator.GetLyricsPosition;
         _appearance = _appearanceStore.Load();
         Width = _appearance.OverlayWidth;
         ApplyLyricsAppearance(false);
@@ -235,7 +236,8 @@ public partial class MainWindow : Window
                     new LyricsDisplayLine(
                         entry.Text,
                         entry.Language,
-                        entry.FuriganaSegments)));
+                        entry.FuriganaSegments,
+                        entry.Words)));
                 UpdateCurrentLine();
             }
         }
@@ -300,6 +302,7 @@ public partial class MainWindow : Window
 
         if (index == _displayedLyricIndex)
         {
+            LyricsViewport.UpdatePlayback(lyricsPosition, isPlaying);
             return;
         }
 
@@ -324,6 +327,7 @@ public partial class MainWindow : Window
         });
         LyricsViewport.ShowIndex(index, shouldAnimate);
         _displayedLyricIndex = index;
+        LyricsViewport.UpdatePlayback(lyricsPosition, isPlaying);
     }
 
     private void BuildDisplayEntries(LyricsSelection selection)
@@ -370,11 +374,20 @@ public partial class MainWindow : Window
                 }
             }
 
+            // Word ranges index the source text. Display conversion that changes
+            // the length (some phrase conversions) falls back to whole-line
+            // highlighting for that line.
+            var words = _appearance.WordByWordEnabled
+                && line.Words is { Count: > 0 }
+                && displayText.Length == line.Text.Length
+                    ? line.Words
+                    : null;
             _displayEntries.Add(new LyricsDisplayEntry(
                 line.Start,
                 displayText,
                 displayLanguage,
-                furiganaSegments));
+                furiganaSegments,
+                words));
 
             var nextStart = index + 1 < selection.Lines.Count
                 ? selection.Lines[index + 1].Start
@@ -673,13 +686,14 @@ public partial class MainWindow : Window
             var furiganaChanged = _appearance.FuriganaEnabled
                 != settings.FuriganaEnabled;
             var themeChanged = _appearance.ThemeMode != settings.ThemeMode;
+            var wordByWordChanged = _appearance.WordByWordEnabled != settings.WordByWordEnabled;
             _appearance = settings.Normalize();
             if (themeChanged)
             {
                 AppThemeManager.SetMode(_appearance.ThemeMode);
             }
 
-            if (conversionChanged || furiganaChanged)
+            if (conversionChanged || furiganaChanged || wordByWordChanged)
             {
                 RebuildDisplayedLyrics();
             }
@@ -745,7 +759,8 @@ public partial class MainWindow : Window
             new LyricsDisplayLine(
                 entry.Text,
                 entry.Language,
-                entry.FuriganaSegments)));
+                entry.FuriganaSegments,
+                entry.Words)));
         UpdateCurrentLine();
     }
 
@@ -1207,5 +1222,6 @@ public partial class MainWindow : Window
         TimeSpan Start,
         string Text,
         LyricsLanguage Language,
-        IReadOnlyList<FuriganaSegment>? FuriganaSegments = null);
+        IReadOnlyList<FuriganaSegment>? FuriganaSegments = null,
+        IReadOnlyList<LyricWord>? Words = null);
 }

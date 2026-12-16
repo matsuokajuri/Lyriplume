@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
 using AppleMusicDesktopLyrics.Core.Services;
 using AppleMusicDesktopLyrics.Core.Models;
 using MediaBrush = System.Windows.Media.Brush;
@@ -16,7 +17,8 @@ namespace AppleMusicDesktopLyrics.App;
 public sealed record LyricsDisplayLine(
     string Text,
     LyricsLanguage Language,
-    IReadOnlyList<FuriganaSegment>? FuriganaSegments = null);
+    IReadOnlyList<FuriganaSegment>? FuriganaSegments = null,
+    IReadOnlyList<LyricWord>? Words = null);
 
 /// <summary>
 /// Keeps every lyric line alive for the lifetime of the current selection and
@@ -31,6 +33,8 @@ public sealed class RetainedLyricsControl : Grid
     private const double AdditionalViewportBottomPadding = 15;
     private const double DefaultFutureLineScale = 18d / 32d;
     private const double DefaultFutureLineOpacity = 0.78;
+    // Not-yet-sung text of a word-timed current line, relative to its opacity.
+    private const double UnsungOpacityFactor = 0.45;
     private static readonly Duration OpacityDuration =
         new(TimeSpan.FromMilliseconds(400));
 
@@ -46,6 +50,13 @@ public sealed class RetainedLyricsControl : Grid
     private TimeSpan? _lastRenderingTime;
     private bool _isLoaded;
     private bool _isRenderingSubscribed;
+    private bool _revealAnimating;
+    // The word fill moves slowly and has a soft edge: 30 steps a second look
+    // continuous and cost a fraction of rendering every display frame.
+    private readonly DispatcherTimer _revealTimer = new(DispatcherPriority.Render)
+    {
+        Interval = TimeSpan.FromSeconds(1.0 / 30)
+    };
     private long _lastVisualDiagnosticsTimestamp;
     private int _activeIndex = -1;
     private double _futureLineScale = DefaultFutureLineScale;
@@ -66,12 +77,19 @@ public sealed class RetainedLyricsControl : Grid
         Children.Add(_lineCanvas);
         SizeChanged += (_, _) => UpdateLineWidths();
         Loaded += OnLoaded;
+        _revealTimer.Tick += OnRevealTick;
         Unloaded += OnUnloaded;
     }
 
     public MediaBrush HighlightBrush { get; set; } = MediaBrushes.HotPink;
     public MediaBrush SecondaryBrush { get; set; } = MediaBrushes.White;
     public MediaBrush StrokeBrush { get; set; } = MediaBrushes.DarkRed;
+
+    /// <summary>
+    /// Reads the lyric position each frame while a word-timed line is being
+    /// sung, so the fill moves smoothly between the overlay's line updates.
+    /// </summary>
+    public Func<TimeSpan>? PlaybackPositionSource { get; set; }
 
     public double PreferredViewportHeight =>
         _lineSlotHeight * 2
@@ -123,6 +141,7 @@ public sealed class RetainedLyricsControl : Grid
         _lineCanvas.Children.Clear();
         _lines.Clear();
         _activeIndex = -1;
+        StopReveal();
         _scrollTransform.Y = 0;
         _scrollSpring.SetPosition(0);
         _hasFurigana = materializedLines.Any(line =>
@@ -155,6 +174,14 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         var shouldAnimate = animate && _activeIndex >= 0;
+        if (_activeIndex >= 0 && _activeIndex < _lines.Count)
+        {
+            // The line being left is shown fully sung while it fades out.
+            _lines[_activeIndex].Highlight.ClearReveal();
+        }
+
+        _lines[index].Highlight.ResetReveal();
+        StopReveal();
         AnimateScrollTo(-index * _lineSlotHeight, shouldAnimate);
         for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
         {
@@ -172,7 +199,7 @@ public sealed class RetainedLyricsControl : Grid
                 shouldAnimate);
             AnimateOpacity(
                 visual.Secondary,
-                isNext ? _futureLineOpacity : 0,
+                SecondaryOpacity(visual, isCurrent, isNext),
                 shouldAnimate);
         }
 
@@ -194,6 +221,69 @@ public sealed class RetainedLyricsControl : Grid
             visual.Container.Visibility = visibility;
         }
     }
+
+    /// <summary>
+    /// Advances the word-by-word fill of the current line. Called with the lyric
+    /// position on every overlay update; while playing, a 30 Hz timer keeps
+    /// the fill moving until the line's last word ends.
+    /// </summary>
+    public void UpdatePlayback(TimeSpan position, bool isPlaying)
+    {
+        if (_activeIndex < 0 || _activeIndex >= _lines.Count
+            || !_lines[_activeIndex].Highlight.HasWordTiming)
+        {
+            StopReveal();
+            return;
+        }
+
+        var highlight = _lines[_activeIndex].Highlight;
+        highlight.SetReveal(position);
+        if (isPlaying && position < highlight.WordsEnd)
+        {
+            _revealAnimating = true;
+            if (_isLoaded && !_revealTimer.IsEnabled)
+            {
+                _revealTimer.Start();
+            }
+        }
+        else
+        {
+            StopReveal();
+        }
+    }
+
+    private void StopReveal()
+    {
+        _revealAnimating = false;
+        _revealTimer.Stop();
+    }
+
+    private void OnRevealTick(object? sender, EventArgs e) => AdvanceReveal();
+
+    private void AdvanceReveal()
+    {
+        if (!_revealAnimating || PlaybackPositionSource is not { } positionSource
+            || _activeIndex < 0 || _activeIndex >= _lines.Count)
+        {
+            StopReveal();
+            return;
+        }
+
+        var highlight = _lines[_activeIndex].Highlight;
+        var position = positionSource();
+        highlight.SetReveal(position);
+        if (position >= highlight.WordsEnd)
+        {
+            StopReveal();
+        }
+    }
+
+    // A word-timed current line shows its unsung text dimmed underneath the
+    // progressively revealed highlight layer.
+    private double SecondaryOpacity(LineVisual visual, bool isCurrent, bool isNext) =>
+        isCurrent && visual.Highlight.HasWordTiming
+            ? _currentOpacity * UnsungOpacityFactor
+            : isNext ? _futureLineOpacity : 0;
 
     private LineVisual CreateLineVisual(LyricsDisplayLine line)
     {
@@ -218,6 +308,7 @@ public sealed class RetainedLyricsControl : Grid
             line.FuriganaSegments);
         secondary.Opacity = 0;
         highlight.Opacity = 0;
+        highlight.Words = line.Words;
         container.Children.Add(secondary);
         container.Children.Add(highlight);
         return new LineVisual(
@@ -316,7 +407,7 @@ public sealed class RetainedLyricsControl : Grid
             UpdateLineVisibility(visual, lineIndex, _activeIndex);
             AnimateScale(visual, isCurrent ? 1 : isNext ? _futureLineScale : 0.96, false);
             AnimateOpacity(visual.Highlight, isCurrent ? _currentOpacity : 0, false);
-            AnimateOpacity(visual.Secondary, isNext ? _futureLineOpacity : 0, false);
+            AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, isCurrent, isNext), false);
         }
     }
 
@@ -434,12 +525,18 @@ public sealed class RetainedLyricsControl : Grid
         {
             EnsureRendering();
         }
+
+        if (_revealAnimating)
+        {
+            _revealTimer.Start();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _isLoaded = false;
         StopRendering();
+        _revealTimer.Stop();
     }
 
     private void EnsureRendering()
@@ -517,6 +614,12 @@ public sealed class RetainedLyricsControl : Grid
             var scale = visual.ScaleSpring.CurrentPosition;
             visual.Scale.ScaleX = scale;
             visual.Scale.ScaleY = scale;
+        }
+
+        if (_revealAnimating)
+        {
+            // Frames are being drawn anyway while the line moves.
+            AdvanceReveal();
         }
 
         WriteVisualDiagnostics();

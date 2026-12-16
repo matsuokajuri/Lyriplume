@@ -86,6 +86,12 @@ public sealed class LyricsPreferenceStore
             );
             CREATE INDEX IF NOT EXISTS ix_track_matches_candidate
                 ON track_matches (provider, provider_id);
+            -- Apple lyrics fetched before word-timed lyrics were preferred are
+            -- re-fetched once; this records which song IDs have been checked.
+            CREATE TABLE IF NOT EXISTS apple_word_timing_checks (
+                provider_id TEXT PRIMARY KEY,
+                checked_at TEXT NOT NULL
+            );
             -- Re-searching replaces a track's ranking; lyrics no ranking or
             -- choice refers to any more are never read again.
             DELETE FROM lyrics_cache
@@ -332,6 +338,44 @@ public sealed class LyricsPreferenceStore
         command.Parameters.AddWithValue("$offsetMilliseconds", (long)Math.Round(offset.TotalMilliseconds));
         command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("O"));
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<bool> IsAppleWordTimingCheckedAsync(
+        string providerId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT 1 FROM apple_word_timing_checks WHERE provider_id = $providerId;";
+        command.Parameters.AddWithValue("$providerId", providerId);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
+    }
+
+    public async Task MarkAppleWordTimingCheckedAsync(
+        IEnumerable<string> providerIds,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var transaction =
+            (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        var checkedAt = DateTimeOffset.UtcNow.ToString("O");
+        foreach (var providerId in providerIds.Distinct(StringComparer.Ordinal))
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                """
+                INSERT INTO apple_word_timing_checks (provider_id, checked_at)
+                VALUES ($providerId, $checkedAt)
+                ON CONFLICT(provider_id) DO UPDATE SET checked_at = excluded.checked_at;
+                """;
+            command.Parameters.AddWithValue("$providerId", providerId);
+            command.Parameters.AddWithValue("$checkedAt", checkedAt);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     public async Task<LyricsOffsetTable> GetLyricsOffsetsAsync(

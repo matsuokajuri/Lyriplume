@@ -122,9 +122,7 @@ public sealed partial class LrcParser
             return null;
         }
 
-        var text = CollapseWhitespaceRegex().Replace(
-            string.Concat(element.DescendantNodes().OfType<XText>().Select(node => node.Value)),
-            " ").Trim();
+        var (text, words) = BuildTtmlLineText(element);
         if (text.Length == 0)
         {
             return null;
@@ -153,7 +151,81 @@ public sealed partial class LrcParser
             .FirstOrDefault(attribute => attribute.Name.LocalName == "lang")
             ?.Value;
 
-        return new LyricLine(start, text, end, languageTag);
+        return new LyricLine(start, text, end, languageTag, words);
+    }
+
+    /// <summary>
+    /// Builds the line text exactly as before (all text, whitespace runs collapsed
+    /// to one space, trimmed) while recording where each timed span's characters
+    /// land, so word-timed TTML yields per-word timing on the same text.
+    /// </summary>
+    private static (string Text, IReadOnlyList<LyricWord>? Words) BuildTtmlLineText(XElement line)
+    {
+        var builder = new System.Text.StringBuilder();
+        var pendingSpace = false;
+        var ranges = new Dictionary<XElement, (int Start, int End)>();
+        var order = new List<XElement>();
+        foreach (var node in line.DescendantNodes().OfType<XText>())
+        {
+            var span = node.Parent?.AncestorsAndSelf()
+                .TakeWhile(element => element != line)
+                .FirstOrDefault(element => element.Name.LocalName == "span"
+                    && element.Attributes().Any(attribute => attribute.Name.LocalName == "begin"));
+            foreach (var character in node.Value)
+            {
+                if (char.IsWhiteSpace(character))
+                {
+                    pendingSpace = true;
+                    continue;
+                }
+
+                if (pendingSpace && builder.Length > 0)
+                {
+                    builder.Append(' ');
+                }
+
+                pendingSpace = false;
+                var index = builder.Length;
+                builder.Append(character);
+                if (span is null)
+                {
+                    continue;
+                }
+
+                if (ranges.TryGetValue(span, out var range))
+                {
+                    ranges[span] = (range.Start, index + 1);
+                }
+                else
+                {
+                    ranges[span] = (index, index + 1);
+                    order.Add(span);
+                }
+            }
+        }
+
+        var words = new List<LyricWord>(order.Count);
+        foreach (var span in order)
+        {
+            var beginText = span.Attributes().First(attribute => attribute.Name.LocalName == "begin").Value;
+            var endText = span.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "end")?.Value;
+            if (!TryParseTtmlTime(beginText, out var begin)
+                || !TryParseTtmlTime(endText, out var end)
+                || end < begin)
+            {
+                // Without both times a span cannot be filled progressively.
+                return (builder.ToString(), null);
+            }
+
+            var (textStart, textEnd) = ranges[span];
+            var isBackground = span.AncestorsAndSelf()
+                .TakeWhile(element => element != line)
+                .Any(element => element.Attributes().Any(attribute =>
+                    attribute.Name.LocalName == "role" && attribute.Value == "x-bg"));
+            words.Add(new LyricWord(begin, end, textStart, textEnd - textStart, isBackground));
+        }
+
+        return (builder.ToString(), words.Count == 0 ? null : words);
     }
 
     private static bool TryParseTtmlTime(string? value, out TimeSpan result)
@@ -333,6 +405,4 @@ public sealed partial class LrcParser
     [GeneratedRegex(@"[A-Za-z0-9]+")]
     private static partial Regex LatinWordRegex();
 
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex CollapseWhitespaceRegex();
 }

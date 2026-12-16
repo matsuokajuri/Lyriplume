@@ -174,6 +174,88 @@ public sealed class LyricsCoordinator : IDisposable
         string.Equals(left.Provider, right.Provider, StringComparison.OrdinalIgnoreCase)
         && string.Equals(left.ProviderId, right.ProviderId, StringComparison.Ordinal);
 
+    private static bool IsAppleCatalog(LyricsCandidate candidate) =>
+        string.Equals(candidate.Provider, AppleMusicCatalogLyricsProvider.ProviderName,
+            StringComparison.OrdinalIgnoreCase);
+
+    private Task MarkAppleCandidatesCheckedAsync(
+        IEnumerable<LyricsCandidate> candidates,
+        CancellationToken cancellationToken)
+    {
+        // Fetched just now, so already with the word-timed preference.
+        var ids = candidates.Where(IsAppleCatalog).Select(candidate => candidate.ProviderId).ToArray();
+        return ids.Length == 0
+            ? Task.CompletedTask
+            : _store.MarkAppleWordTimingCheckedAsync(ids, cancellationToken);
+    }
+
+    /// <summary>
+    /// Apple lyrics cached before word-timed lyrics were preferred are line-timed.
+    /// Such a song is fetched once more after its cached lyrics are shown; if Apple
+    /// has word timing for it, the cache is updated and the lyrics are re-shown.
+    /// A failure here leaves the cached lyrics on screen.
+    /// </summary>
+    private async Task UpgradeAppleWordTimingAsync(
+        long generation,
+        LyricsCandidate shown,
+        CancellationToken cancellationToken)
+    {
+        if (!IsAppleCatalog(shown)
+            || AppleMusicCatalogLyricsProvider.HasWordTiming(shown.SyncedLyrics))
+        {
+            return;
+        }
+
+        try
+        {
+            if (await _store.IsAppleWordTimingCheckedAsync(shown.ProviderId, cancellationToken))
+            {
+                return;
+            }
+
+            var fetched = await _providers.GetByIdAsync(
+                AppleMusicCatalogLyricsProvider.ProviderName,
+                shown.ProviderId,
+                cancellationToken);
+            if (fetched is null)
+            {
+                // Not reachable now (no authorization, network): try again later.
+                return;
+            }
+
+            await _store.SaveCandidateAsync(fetched, cancellationToken);
+            await _store.MarkAppleWordTimingCheckedAsync([shown.ProviderId], cancellationToken);
+            if (!AppleMusicCatalogLyricsProvider.HasWordTiming(fetched.SyncedLyrics)
+                || CurrentSelection is not { Selected: { } selected } current
+                || !IsSameCandidate(selected, shown))
+            {
+                return;
+            }
+
+            var scored = _matcher.Score(current.Track, fetched);
+            PublishIfCurrent(generation, current with
+            {
+                Candidates = current.Candidates
+                    .Select(candidate => IsSameCandidate(candidate, scored) ? scored : candidate)
+                    .ToArray(),
+                Selected = scored,
+                Lines = _parser.Parse(scored)
+            });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            PlaybackDiagnostics.Write("lyrics.word-timing-upgrade-error", new
+            {
+                type = exception.GetType().FullName,
+                exception.Message
+            });
+        }
+    }
+
     public async Task LoadTrackAsync(TrackMetadata track)
     {
         var fingerprint = _matcher.CreateFingerprint(track);
@@ -271,6 +353,7 @@ public sealed class LyricsCoordinator : IDisposable
                     _parser.Parse(scoredSelection),
                     true,
                     null));
+                await UpgradeAppleWordTimingAsync(generation, scoredSelection, cancellationToken);
                 return;
             }
 
@@ -338,6 +421,7 @@ public sealed class LyricsCoordinator : IDisposable
                         null));
                     if (cacheIsComplete)
                     {
+                        await UpgradeAppleWordTimingAsync(generation, scoredSelection, cancellationToken);
                         return;
                     }
 
@@ -378,8 +462,12 @@ public sealed class LyricsCoordinator : IDisposable
                 selected,
                 StoredProviderSignature(search),
                 cancellationToken);
+            await MarkAppleCandidatesCheckedAsync(ranked, cancellationToken);
             if (shownCandidate is not null
-                && (selected is null || IsSameCandidate(selected, shownCandidate)))
+                && (selected is null
+                    || (IsSameCandidate(selected, shownCandidate)
+                        && string.Equals(selected.SyncedLyrics, shownCandidate.SyncedLyrics,
+                            StringComparison.Ordinal))))
             {
                 // Keep the lyrics already on screen instead of resetting the view.
                 return;
@@ -449,6 +537,7 @@ public sealed class LyricsCoordinator : IDisposable
                 automaticSelection,
                 StoredProviderSignature(search),
                 cancellationToken);
+            await MarkAppleCandidatesCheckedAsync(ranked, cancellationToken);
 
             // Read the manual choice after searching, so that a choice made while
             // the search was running is the one shown.

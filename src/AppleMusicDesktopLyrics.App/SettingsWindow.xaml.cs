@@ -137,6 +137,7 @@ public partial class SettingsWindow : Window
         SelectFont(KoreanFontBox, _settings.KoreanFontFamily);
         ChineseConversionBox.SelectedValue = _settings.ChineseConversionMode;
         FuriganaToggle.IsChecked = _settings.FuriganaEnabled;
+        WordByWordToggle.IsChecked = _settings.WordByWordEnabled;
 
         StrokeToggle.IsChecked = _settings.StrokeEnabled;
         StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
@@ -316,6 +317,7 @@ public partial class SettingsWindow : Window
                     ? conversionMode
                     : _settings.ChineseConversionMode,
             FuriganaEnabled = FuriganaToggle.IsChecked == true,
+            WordByWordEnabled = WordByWordToggle.IsChecked == true,
             StrokeEnabled = StrokeToggle.IsChecked == true,
             StrokeThickness = ReadNumber(StrokeThicknessBox, _settings.StrokeThickness),
             StrokeColor = StrokeColorBox.Text,

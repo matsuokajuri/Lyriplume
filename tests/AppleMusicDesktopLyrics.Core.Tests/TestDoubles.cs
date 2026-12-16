@@ -33,8 +33,15 @@ internal sealed class FakeProvider(string name) : ILyricsProvider
         return Search(track, cancellationToken);
     }
 
-    public Task<LyricsCandidate?> GetByIdAsync(string id, CancellationToken cancellationToken = default) =>
-        Task.FromResult<LyricsCandidate?>(null);
+    public Func<string, Task<LyricsCandidate?>> GetById { get; set; } =
+        _ => Task.FromResult<LyricsCandidate?>(null);
+    public int GetByIdCount { get; private set; }
+
+    public Task<LyricsCandidate?> GetByIdAsync(string id, CancellationToken cancellationToken = default)
+    {
+        GetByIdCount++;
+        return GetById(id);
+    }
 
     public void Dispose()
     {

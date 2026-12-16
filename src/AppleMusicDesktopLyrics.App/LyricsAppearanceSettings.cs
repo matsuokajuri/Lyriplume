@@ -28,6 +28,8 @@ public sealed record LyricsAppearanceSettings
     public ChineseLyricsConversionMode ChineseConversionMode { get; init; } =
         ChineseLyricsConversionMode.Unchanged;
     public bool FuriganaEnabled { get; init; }
+    // Fill word-timed lyrics (Apple Music) progressively as they are sung.
+    public bool WordByWordEnabled { get; init; } = true;
     public bool StrokeEnabled { get; init; } = true;
     public double StrokeThickness { get; init; } = 1.35;
     public string StrokeColor { get; init; } = "#D64B1C2A";

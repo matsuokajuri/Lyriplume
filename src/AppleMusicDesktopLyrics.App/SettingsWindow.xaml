@@ -362,6 +362,23 @@
                     </Border>
 
                     <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}" Text="逐字高亮" />
+                                <TextBlock Style="{StaticResource SettingHintStyle}"
+                                           Text="Apple Music 提供逐字时间轴的歌曲，当前句按演唱进度逐字填色。" />
+                            </StackPanel>
+                            <CheckBox x:Name="WordByWordToggle" Grid.Column="1"
+                                      Style="{StaticResource AppleToggleStyle}"
+                                      Click="AppearanceControl_OnChanged" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource AppleCardStyle}">
                         <StackPanel>
                             <TextBlock Style="{StaticResource SettingNameStyle}" Text="按歌词语言选择字体" />
                             <TextBlock Margin="0,0,0,14" Style="{StaticResource SettingHintStyle}"
