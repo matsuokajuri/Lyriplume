@@ -27,8 +27,6 @@ public sealed partial class MainWindow : Window
     private const int SwHide = 0;
     private const int SwShowNoActivate = 4;
     private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan LyricAnimationLead =
-        TimeSpan.FromMilliseconds(180);
 
     private readonly LyricsCoordinator _coordinator = new();
     private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
@@ -178,10 +176,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // Keep the lyric timeline tied to the track clock. Only begin the
-        // 400 ms visual transition slightly early so its motion, rather than
-        // its first frame, meets the timestamp.
-        var position = _coordinator.GetLyricsPosition() + LyricAnimationLead;
+        // Match the lyric timestamp without a separate presentation offset.
+        var position = _coordinator.GetLyricsPosition();
         var index = ResolveDisplayIndex(position);
         if (index == _displayedLyricIndex)
         {

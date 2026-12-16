@@ -20,11 +20,10 @@ public partial class MainWindow : Window
     private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
     private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan LyricAnimationLead =
-        TimeSpan.FromMilliseconds(180);
 
     private readonly LyricsCoordinator _coordinator = new(
-        new AppleMusicPlaybackSource(new AppleMusicProgressPositionObserver()));
+        new AppleMusicPlaybackSource(new AppleMusicProgressPositionObserver(),
+            new AppleMusicAudioActivityObserver()));
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
     private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
     private readonly LyricsLanguageService _lyricsLanguageService = new();
@@ -235,13 +234,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Keep the lyric timeline tied to the track clock. Only begin the
-        // 400 ms visual transition slightly early so its motion, rather than
-        // its first frame, meets the timestamp.
+        // Start on the lyric timestamp. An independent presentation lead would
+        // make an otherwise correct playback clock switch the visible line early.
         var lyricsPosition = _coordinator.GetLyricsPosition();
         var previousLyricsPosition = _lastLyricsPosition;
         _lastLyricsPosition = lyricsPosition;
-        var position = lyricsPosition + LyricAnimationLead;
+        var position = lyricsPosition;
         var index = ResolveDisplayIndex(position);
         var now = Stopwatch.GetTimestamp();
         if (PlaybackDiagnostics.Enabled

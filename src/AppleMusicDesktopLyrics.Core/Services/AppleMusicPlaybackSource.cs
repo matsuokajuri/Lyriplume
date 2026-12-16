@@ -9,12 +9,20 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private static readonly TimeSpan DiscontinuityThreshold = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan DiscontinuityEchoWindow = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan DiscontinuityEchoTolerance = TimeSpan.FromSeconds(1.5);
-    private static readonly TimeSpan PlaybackAdvanceThreshold = TimeSpan.FromSeconds(0.5);
-    private static readonly TimeSpan PlaybackAdvanceMaximumStep = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ReportMovementThreshold = TimeSpan.FromSeconds(0.5);
+    private static readonly TimeSpan PauseSettlementWindow = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan RecentAudioWindow = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan ResumeAudioObservationWindow = TimeSpan.FromMilliseconds(750);
+    private static readonly TimeSpan PhaseCorrectionDeadband = TimeSpan.FromMilliseconds(25);
+    private static readonly TimeSpan PhaseCorrectionJumpThreshold = TimeSpan.FromMilliseconds(600);
+    private static readonly TimeSpan MaximumPublicationAge = TimeSpan.FromSeconds(1);
+    private const double PhaseSlewRate = 0.1;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly PublishedPositionPhaseTracker _phaseTracker = new();
     private readonly object _positionGate = new();
     private readonly Queue<RecentDiscontinuityPosition> _recentDiscontinuityPositions = [];
     private readonly IPlaybackPositionObserver? _positionObserver;
+    private readonly IPlaybackActivityObserver? _activityObserver;
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
     private string? _lastTrackIdentity;
@@ -27,8 +35,25 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private bool _hasReportedTimelinePosition;
     private TimeSpan? _pendingDiscontinuityEchoPosition;
     private DateTimeOffset _pendingDiscontinuityEchoUpdatedTime;
-    private bool _waitingForPlaybackAdvance;
-    private TimeSpan _playbackAdvanceBaseline;
+    private long _lastDistinctReportTimestamp;
+    private long _lastPlaybackStateTimestamp;
+    private long _lastProcessedSnapshotTimestamp;
+    private long _playbackEpoch;
+    private string _anchorOrigin = "reported-estimate";
+    private bool _audibleBeforePause;
+    private bool _waitingForResumeAudio;
+    private long _resumeStatusTimestamp;
+    private bool _waitingForTrackAudio;
+    private bool _pendingTrackAudioStart;
+    private long _lastZeroResetTimestamp;
+    private long _lastTrackChangeTimestamp;
+    private long _trackAudioObservationTimestamp;
+    private long _trackAudioWaitTimestamp;
+    private long _trackAudioFallbackTimestamp;
+    private TimeSpan _trackAudioFallbackPosition;
+    private long _phaseTrackerEpoch = -1;
+    private TimeSpan _slewRemaining;
+    private long _slewStartTimestamp;
     private bool _disposed;
 
     public event EventHandler<TrackMetadata>? TrackChanged;
@@ -36,9 +61,11 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
     public TrackMetadata? CurrentTrack { get; private set; }
 
-    public AppleMusicPlaybackSource(IPlaybackPositionObserver? positionObserver = null)
+    public AppleMusicPlaybackSource(IPlaybackPositionObserver? positionObserver = null,
+        IPlaybackActivityObserver? activityObserver = null)
     {
         _positionObserver = positionObserver;
+        _activityObserver = activityObserver;
     }
 
     public bool IsPlaying
@@ -266,6 +293,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
         GlobalSystemMediaTransportControlsSessionTimelineProperties timeline;
         GlobalSystemMediaTransportControlsSessionPlaybackStatus playbackStatus;
+        var capturedAt = Stopwatch.GetTimestamp();
         try
         {
             timeline = session.GetTimelineProperties();
@@ -295,34 +323,118 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         }
 
         var now = Stopwatch.GetTimestamp();
+        ApplyTrackRebaseSnapshot(position, timeline.Position, timeline.LastUpdatedTime,
+            isPlaying, now, observedPositionMilliseconds, capturedAt);
+    }
+
+    private void ApplyTrackRebaseSnapshot(TimeSpan position, TimeSpan rawPosition,
+        DateTimeOffset timelineUpdatedTime, bool isPlaying, long now,
+        double? observedPositionMilliseconds, long capturedAt)
+    {
         lock (_positionGate)
         {
+            // Metadata/UIA reads can overlap timeline callbacks. A track-change
+            // notification does not make an older captured timeline authoritative.
+            if (capturedAt < _lastProcessedSnapshotTimestamp
+                || (_hasPositionAnchor && timelineUpdatedTime < _lastTimelineUpdatedTime))
+            {
+                BeginTrackAudioObservation(now);
+                PlaybackDiagnostics.Write("playback.anchor", new
+                {
+                    decision = "ignore-stale-track-rebase",
+                    rawPositionMilliseconds = rawPosition.TotalMilliseconds,
+                    observedPositionMilliseconds,
+                    timelineUpdatedTime,
+                    acceptedTimelineUpdatedTime = _lastTimelineUpdatedTime
+                });
+                return;
+            }
+            if (rawPosition == TimeSpan.Zero && _hasReportedTimelinePosition
+                && _lastReportedTimelinePosition > TimeSpan.Zero)
+            {
+                _lastZeroResetTimestamp = capturedAt;
+            }
+            ResetPhaseTracking();
             _positionAnchor = position < TimeSpan.Zero ? TimeSpan.Zero : position;
             _positionAnchorTimestamp = now;
             _positionAnchorPlaying = isPlaying;
             _hasPositionAnchor = true;
-            _lastTimelineUpdatedTime = timeline.LastUpdatedTime;
-            _lastReportedTimelinePosition = timeline.Position;
+            _lastTimelineUpdatedTime = timelineUpdatedTime;
+            _lastReportedTimelinePosition = rawPosition;
             _hasReportedTimelinePosition = true;
             _recentDiscontinuityPositions.Clear();
             _pendingDiscontinuityEchoPosition = null;
             _pendingDiscontinuityEchoUpdatedTime = DateTimeOffset.MinValue;
-            _playbackAdvanceBaseline = _positionAnchor;
-            _waitingForPlaybackAdvance = true;
+            _lastDistinctReportTimestamp = now;
+            _lastPlaybackStateTimestamp = now;
+            _lastProcessedSnapshotTimestamp = now;
+            _playbackEpoch++;
+            _anchorOrigin = "reported-estimate";
+            _waitingForResumeAudio = false;
+            _audibleBeforePause = false;
+            BeginTrackAudioObservation(now);
 
             PlaybackDiagnostics.Write("playback.anchor", new
             {
                 force = true,
                 decision = "track-change-rebase",
                 isPlaying,
-                rawPositionMilliseconds = timeline.Position.TotalMilliseconds,
+                rawPositionMilliseconds = rawPosition.TotalMilliseconds,
                 observedPositionMilliseconds,
-                waitingForPlaybackAdvance = true,
-                playbackAdvanceBaselineMilliseconds =
-                    _playbackAdvanceBaseline.TotalMilliseconds,
+                playbackEpoch = _playbackEpoch,
+                anchorOrigin = _anchorOrigin,
                 anchoredPositionMilliseconds = _positionAnchor.TotalMilliseconds,
-                timelineUpdatedTime = timeline.LastUpdatedTime
+                timelineUpdatedTime
             });
+        }
+    }
+
+    private void BeginTrackAudioObservation(long now)
+    {
+        _waitingForResumeAudio = false;
+        _audibleBeforePause = false;
+        _waitingForTrackAudio = false;
+        _pendingTrackAudioStart = false;
+        // A status edge is not a new zero-position report. Only a recent actual
+        // reset can associate a pre-metadata Active edge with this new track.
+        _trackAudioObservationTimestamp = _lastZeroResetTimestamp > _lastTrackChangeTimestamp
+            && Stopwatch.GetElapsedTime(_lastZeroResetTimestamp, now) < TimeSpan.FromSeconds(1)
+                ? _lastZeroResetTimestamp : now;
+        _lastTrackChangeTimestamp = now;
+        // A zero-position metadata change can precede stream startup. Session
+        // activity, unlike peak amplitude, also covers leading silence.
+        var activity = _activityObserver?.GetSnapshot() ?? default;
+        var nearStart = _hasPositionAnchor
+            && _lastReportedTimelinePosition == TimeSpan.Zero
+            && _positionAnchor + (_positionAnchorPlaying
+                ? Stopwatch.GetElapsedTime(_positionAnchorTimestamp, now) : TimeSpan.Zero)
+                < TimeSpan.FromSeconds(1)
+            && activity.IsAvailable;
+        _pendingTrackAudioStart = nearStart && !_positionAnchorPlaying;
+        if (nearStart && _positionAnchorPlaying)
+        {
+            ArmTrackAudioObservation(now, activity);
+        }
+    }
+
+    private void ArmTrackAudioObservation(long now, PlaybackActivitySnapshot activity)
+    {
+        _pendingTrackAudioStart = false;
+        _waitingForTrackAudio = _lastReportedTimelinePosition == TimeSpan.Zero
+            && _positionAnchor < TimeSpan.FromSeconds(1) && activity.IsAvailable
+            && (!activity.IsActive || (activity.LastActiveStartedTimestamp >= _trackAudioObservationTimestamp
+                && Stopwatch.GetElapsedTime(activity.LastActiveStartedTimestamp, now) < TimeSpan.FromSeconds(1)));
+        _trackAudioWaitTimestamp = now;
+        _trackAudioFallbackTimestamp = _positionAnchorTimestamp;
+        _trackAudioFallbackPosition = _positionAnchor;
+        if (_waitingForTrackAudio)
+        {
+            // This is the confirmed new-track boundary, before TrackChanged is
+            // published. Show zero while preparing, not an unconfirmed fraction
+            // which would have to run backwards when stream startup is observed.
+            ResetPhaseTracking();
+            _positionAnchor = TimeSpan.Zero;
+            _positionAnchorTimestamp = now;
         }
     }
 
@@ -348,20 +460,36 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
         var isPlaying =
             playbackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+        ApplyTimelineSnapshot(timeline.Position, timeline.LastUpdatedTime, isPlaying, force,
+            Stopwatch.GetTimestamp(), DateTimeOffset.UtcNow - timeline.LastUpdatedTime);
+    }
+
+    // Publication timestamps describe delivery, not necessarily the instant at
+    // which Apple sampled audio progress. Keep delivery and playback clocks apart.
+    // This boundary also permits deterministic replay of real delayed publications.
+    private void ApplyTimelineSnapshot(TimeSpan rawPosition, DateTimeOffset timelineUpdatedTime,
+        bool isPlaying, bool force, long now, TimeSpan timelineAge)
+    {
+        var timeline = (Position: rawPosition, LastUpdatedTime: timelineUpdatedTime);
         var reportedPosition = timeline.Position;
         if (isPlaying)
         {
-            var elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
-            if (elapsed > TimeSpan.Zero && elapsed < TimeSpan.FromMinutes(1))
+            if (timelineAge > TimeSpan.Zero && timelineAge < TimeSpan.FromMinutes(1))
             {
-                reportedPosition += elapsed;
+                reportedPosition += timelineAge;
             }
         }
 
-        var now = Stopwatch.GetTimestamp();
+        var sourceProjectedPosition = reportedPosition;
         lock (_positionGate)
         {
-            var timelineUpdatedTime = timeline.LastUpdatedTime;
+            // Event callbacks can overlap. An older capture must not manufacture
+            // a pause/resume edge after a newer snapshot has already been applied.
+            if (now < _lastProcessedSnapshotTimestamp)
+            {
+                return;
+            }
+            _lastProcessedSnapshotTimestamp = now;
             var hasValidTimelineTimestamp = timelineUpdatedTime > DateTimeOffset.MinValue;
             var rawPositionRepeated = _hasReportedTimelinePosition
                 && timeline.Position == _lastReportedTimelinePosition;
@@ -377,6 +505,12 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 || timelineUpdatedTime > _lastTimelineUpdatedTime;
             var playbackStateChanged = _hasPositionAnchor
                 && _positionAnchorPlaying != isPlaying;
+            if (!_hasPositionAnchor)
+            {
+                _lastPlaybackStateTimestamp = now;
+                _lastDistinctReportTimestamp = now;
+                _playbackEpoch++;
+            }
             if (_hasPositionAnchor && !hasFreshTimeline && !playbackStateChanged)
             {
                 // Reading the session does not make Apple Music publish a
@@ -403,47 +537,22 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             double? predictedPositionMilliseconds = null;
             double? correctionMilliseconds = null;
             double? observedPositionMilliseconds = null;
+            long observationElapsedTicks = 0;
             if (playbackStateChanged)
             {
                 // Playback-status and timeline events may arrive in either order.
                 // Changing only the playing state must never discard the
                 // fractional position kept by the local monotonic clock.
-                reportedPosition = GetAnchoredPosition(now);
-            }
-            else if (_waitingForPlaybackAdvance && isPlaying)
-            {
-                var actualPosition = timeline.Position;
-                if (_positionObserver?.TryGetPosition(out var observedPosition) == true)
+                reportedPosition = ApplyPlaybackStateChange(isPlaying, timeline.Position, now);
+                if (isPlaying)
                 {
-                    actualPosition = observedPosition;
-                    observedPositionMilliseconds = observedPosition.TotalMilliseconds;
+                    decision = _waitingForResumeAudio
+                        ? "resume-observe-audio-edge" : "resume-local-clock";
                 }
-
-                var advance = actualPosition - _playbackAdvanceBaseline;
-                if (advance.Duration() < PlaybackAdvanceThreshold)
-                {
-                    // Apple Music reports Playing before audio necessarily starts
-                    // moving after a track switch or seek. Hold the requested
-                    // position until its own progress control actually advances.
-                    reportedPosition = _playbackAdvanceBaseline;
-                    decision = "wait-for-playback-advance";
-                }
-                else if (advance > TimeSpan.Zero
-                    && advance <= PlaybackAdvanceMaximumStep)
-                {
-                    reportedPosition = actualPosition;
-                    _waitingForPlaybackAdvance = false;
-                    decision = "playback-advance-started";
-                }
-                else
-                {
-                    // A large movement while waiting is another seek or track
-                    // switch, not normal playback. Adopt it but keep waiting for
-                    // the first real forward tick from the new position.
-                    reportedPosition = actualPosition;
-                    _playbackAdvanceBaseline = actualPosition;
-                    decision = "retarget-playback-advance";
-                }
+                _lastPlaybackStateTimestamp = now;
+                _lastDistinctReportTimestamp = now;
+                _playbackEpoch++;
+                _anchorOrigin = "preserved-local";
             }
             else if (_hasPositionAnchor && _positionAnchorPlaying && isPlaying)
             {
@@ -451,17 +560,21 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 var correction = reportedPosition - predictedPosition;
                 predictedPositionMilliseconds = predictedPosition.TotalMilliseconds;
                 correctionMilliseconds = correction.TotalMilliseconds;
-                if (rawPositionRepeated
-                    || correction.Duration() < DiscontinuityThreshold)
+                var rawDelta = timeline.Position - _lastReportedTimelinePosition;
+                var reportElapsed = Stopwatch.GetElapsedTime(_lastDistinctReportTimestamp, now);
+                var rawDiscontinuity = _hasReportedTimelinePosition && !rawPositionRepeated
+                    && (rawDelta <= -ReportMovementThreshold
+                        || rawDelta > reportElapsed + DiscontinuityThreshold);
+                if (!rawDiscontinuity)
                 {
-                    // Apple Music refreshes LastUpdatedTime several times per
-                    // second while Position remains quantized to whole seconds.
-                    // Keep the monotonic clock instead of snapping it back to
-                    // the same integer second on every coarse update.
+                    // A late but ordinarily advancing report is not a seek, even
+                    // if its absolute distance from our local clock is large.
+                    // UIA agrees with this same delayed stream, so neither it nor
+                    // a narrow quantization fit can establish absolute phase.
                     reportedPosition = predictedPosition;
                     decision = rawPositionRepeated
                         ? "ignore-repeated-position"
-                        : "ignore-coarse";
+                        : "preserve-local-clock";
                 }
             }
             else if (_hasPositionAnchor && !isPlaying)
@@ -470,11 +583,22 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 var pausedCorrection = reportedPosition - pausedPosition;
                 predictedPositionMilliseconds = pausedPosition.TotalMilliseconds;
                 correctionMilliseconds = pausedCorrection.TotalMilliseconds;
-                if (!rawPositionRepeated
-                    && pausedCorrection.Duration() >= DiscontinuityThreshold)
+                var stablePausedMovement = !rawPositionRepeated
+                    && _hasReportedTimelinePosition
+                    && (timeline.Position - _lastReportedTimelinePosition).Duration()
+                        >= ReportMovementThreshold
+                    && Stopwatch.GetElapsedTime(_lastPlaybackStateTimestamp, now)
+                        >= PauseSettlementWindow;
+                var materialPausedMovement = !rawPositionRepeated
+                    && _hasReportedTimelinePosition
+                    && (timeline.Position - _lastReportedTimelinePosition).Duration()
+                        >= DiscontinuityThreshold;
+                if (stablePausedMovement || materialPausedMovement)
                 {
-                    // A material paused movement is a seek and must continue to
-                    // discontinuity validation below.
+                    // Small external paused seeks (e.g. Left/Right on LCDScrubber)
+                    // are real changes too. The immediate pause-edge integer echo
+                    // is filtered separately, not by a blanket 1.5-second dead zone.
+                    decision = "validate-paused-seek";
                 }
                 else
                 {
@@ -489,15 +613,28 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 }
             }
 
-            if (decision == "accept" && _hasPositionAnchor && !playbackStateChanged)
+            if (decision is "accept" or "validate-paused-seek"
+                && _hasPositionAnchor && !playbackStateChanged)
             {
                 var predictedPosition = GetAnchoredPosition(now);
                 var correction = reportedPosition - predictedPosition;
                 predictedPositionMilliseconds ??= predictedPosition.TotalMilliseconds;
                 correctionMilliseconds ??= correction.TotalMilliseconds;
-                if (correction.Duration() >= DiscontinuityThreshold)
+                if (decision == "validate-paused-seek"
+                    || correction.Duration() >= ReportMovementThreshold)
                 {
-                    if (ShouldIgnoreDiscontinuityEcho(
+                    TimeSpan? observedTarget = null;
+                    var observationStarted = Stopwatch.GetTimestamp();
+                    if (_positionObserver?.TryGetPosition(out var candidateTarget) == true)
+                    {
+                        observedTarget = candidateTarget;
+                    }
+                    observationElapsedTicks = Stopwatch.GetTimestamp() - observationStarted;
+                    var settledPausedSeek = !isPlaying
+                        && Stopwatch.GetElapsedTime(_lastPlaybackStateTimestamp, now)
+                            >= PauseSettlementWindow
+                        && observedTarget.HasValue;
+                    if (!settledPausedSeek && ShouldIgnoreDiscontinuityEcho(
                             reportedPosition,
                             timelineUpdatedTime,
                             now))
@@ -520,15 +657,19 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                         return;
                     }
 
-                    if (_positionObserver?.TryGetPosition(out var observedPosition) == true)
+                    if (observedTarget is { } observedPosition)
                     {
                         observedPositionMilliseconds = observedPosition.TotalMilliseconds;
                         if ((timeline.Position - observedPosition).Duration()
-                            <= DiscontinuityEchoTolerance)
+                            <= (isPlaying ? DiscontinuityEchoTolerance
+                                : TimeSpan.FromMilliseconds(250)))
                         {
                             RememberDiscontinuityPosition(predictedPosition, now);
                             _pendingDiscontinuityEchoPosition = null;
                             decision = "accept-observed-discontinuity";
+                            // The observation validates the target, not its sample
+                            // time. Never add the blocking UIA query duration to it.
+                            reportedPosition = observedPosition;
                         }
                         else
                         {
@@ -553,24 +694,52 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                     }
                     else
                     {
-                        RememberDiscontinuityPosition(predictedPosition, now);
-                        decision = "accept-discontinuity";
+                        if (!isPlaying && _hasReportedTimelinePosition
+                            && (timeline.Position - _lastReportedTimelinePosition).Duration()
+                                < DiscontinuityThreshold)
+                        {
+                            reportedPosition = predictedPosition;
+                            decision = "ambiguous-paused-change";
+                        }
+                        else
+                        {
+                            RememberDiscontinuityPosition(predictedPosition, now);
+                            decision = "accept-discontinuity";
+                        }
                     }
                 }
             }
 
             if (decision is "accept-observed-discontinuity" or "accept-discontinuity")
             {
-                _playbackAdvanceBaseline = TimeSpan.FromMilliseconds(
-                    observedPositionMilliseconds
-                    ?? timeline.Position.TotalMilliseconds);
-                _waitingForPlaybackAdvance = true;
+                _waitingForTrackAudio = false;
+                _pendingTrackAudioStart = false;
+                _playbackEpoch++;
+                _anchorOrigin = "observed-seek-estimate";
+                _waitingForResumeAudio = false;
+            }
+
+            // Ordinary reports only re-express the same local clock. Everything
+            // else (state edges, seeks, paused changes) starts a new phase segment.
+            var continuesLocalClock = decision is "preserve-local-clock"
+                or "ignore-repeated-position";
+            if (continuesLocalClock)
+            {
+                FoldAppliedSlew(now);
+            }
+            else
+            {
+                ResetPhaseTracking();
             }
 
             _positionAnchor = reportedPosition < TimeSpan.Zero
                 ? TimeSpan.Zero
                 : reportedPosition;
             _positionAnchorTimestamp = now;
+            if (decision == "accept-observed-discontinuity")
+            {
+                _positionAnchorTimestamp += observationElapsedTicks;
+            }
             _positionAnchorPlaying = isPlaying;
             _hasPositionAnchor = true;
             if (hasValidTimelineTimestamp && timelineUpdatedTime > _lastTimelineUpdatedTime)
@@ -579,8 +748,25 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             }
             if (hasFreshTimeline)
             {
+                if (!rawPositionRepeated)
+                {
+                    _lastDistinctReportTimestamp = now;
+                    if (timeline.Position == TimeSpan.Zero && _hasReportedTimelinePosition
+                        && _lastReportedTimelinePosition > TimeSpan.Zero
+                        && decision is "accept" or "accept-observed-discontinuity" or "accept-discontinuity")
+                    {
+                        _lastZeroResetTimestamp = now;
+                    }
+                }
                 _lastReportedTimelinePosition = timeline.Position;
                 _hasReportedTimelinePosition = true;
+            }
+
+            if (playbackStateChanged && isPlaying && _pendingTrackAudioStart)
+            {
+                ArmTrackAudioObservation(now, _activityObserver?.GetSnapshot() ?? default);
+                _waitingForResumeAudio = false;
+                decision = _waitingForTrackAudio ? "track-observe-stream-start" : decision;
             }
 
             PlaybackDiagnostics.Write("playback.anchor", new
@@ -593,27 +779,292 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 rawPositionRepeated,
                 rawPositionDeltaMilliseconds,
                 projectedPositionMilliseconds = reportedPosition.TotalMilliseconds,
+                sourceProjectedPositionMilliseconds = sourceProjectedPosition.TotalMilliseconds,
                 predictedPositionMilliseconds,
                 correctionMilliseconds,
                 observedPositionMilliseconds,
-                waitingForPlaybackAdvance = _waitingForPlaybackAdvance,
-                playbackAdvanceBaselineMilliseconds =
-                    _playbackAdvanceBaseline.TotalMilliseconds,
+                playbackEpoch = _playbackEpoch,
+                anchorOrigin = _anchorOrigin,
+                waitingForResumeAudio = _waitingForResumeAudio,
                 anchoredPositionMilliseconds = _positionAnchor.TotalMilliseconds,
                 timelineUpdatedTime
+            });
+
+            if (continuesLocalClock && isPlaying && !rawPositionRepeated
+                && !_waitingForTrackAudio && !_waitingForResumeAudio)
+            {
+                ApplyPublishedPhase(now, timeline.Position, timelineAge);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Uses the timing pattern of steady whole-second publications to bound the
+    /// real playback phase, and moves the local clock into those bounds.
+    /// </summary>
+    private void ApplyPublishedPhase(long now, TimeSpan rawPosition, TimeSpan timelineAge)
+    {
+        if (_phaseTrackerEpoch != _playbackEpoch)
+        {
+            _phaseTracker.Reset();
+            _phaseTrackerEpoch = _playbackEpoch;
+        }
+
+        // LastUpdatedTime is Apple's publication instant; it is normally a few
+        // milliseconds before our callback runs.
+        var publication = timelineAge >= TimeSpan.Zero && timelineAge < MaximumPublicationAge
+            ? now - ToStopwatchTicks(timelineAge)
+            : now;
+        _phaseTracker.Observe(publication, rawPosition);
+        if (!_phaseTracker.TryGetEstimate(out var estimate))
+        {
+            return;
+        }
+
+        var position = GetAnchoredPosition(now);
+        var pendingSlew = _slewRemaining - GetAppliedSlew(now);
+        var eventualOrigin = now - ToStopwatchTicks(position + pendingSlew);
+        var deadband = ToStopwatchTicks(PhaseCorrectionDeadband);
+        long? targetOrigin = estimate.TightOrigin;
+        var mode = "tight";
+        if (targetOrigin is null)
+        {
+            mode = "bounds";
+            var lower = estimate.LowerOrigin;
+            if (eventualOrigin > estimate.UpperOrigin + deadband
+                || (lower is { } lowerOrigin && eventualOrigin < lowerOrigin - deadband))
+            {
+                // Outside the feasible interval: move to its centre rather than
+                // only to the violated edge, which could be up to a second away.
+                targetOrigin = lower is { } low
+                    ? low + (estimate.UpperOrigin - low) / 2
+                    : estimate.UpperOrigin;
+            }
+        }
+
+        var correction = targetOrigin is { } target
+            ? FromStopwatchTicks(eventualOrigin - target)
+            : TimeSpan.Zero;
+        var applyCorrection = correction.Duration() >= PhaseCorrectionDeadband;
+        var action = "none";
+        if (applyCorrection)
+        {
+            // A positive correction means the local clock is behind playback.
+            _positionAnchor = position;
+            _positionAnchorTimestamp = now;
+            var total = pendingSlew + correction;
+            if (total.Duration() >= PhaseCorrectionJumpThreshold)
+            {
+                _positionAnchor += total;
+                CancelSlew();
+                action = "jump";
+            }
+            else
+            {
+                _slewRemaining = total;
+                _slewStartTimestamp = now;
+                action = "slew";
+            }
+        }
+
+        if (PlaybackDiagnostics.Enabled)
+        {
+            // Errors are local minus estimated playback: positive means early.
+            PlaybackDiagnostics.Write("playback.phase", new
+            {
+                mode,
+                action,
+                playbackEpoch = _playbackEpoch,
+                rawPositionMilliseconds = rawPosition.TotalMilliseconds,
+                sampleCount = estimate.SampleCount,
+                tickExcessMilliseconds = FromStopwatchTicks(estimate.TickExcess).TotalMilliseconds,
+                maximumErrorMilliseconds = FromStopwatchTicks(
+                    estimate.UpperOrigin - eventualOrigin).TotalMilliseconds,
+                minimumErrorMilliseconds = estimate.LowerOrigin is { } lowerBound
+                    ? FromStopwatchTicks(lowerBound - eventualOrigin).TotalMilliseconds
+                    : (double?)null,
+                estimatedErrorMilliseconds = estimate.TightOrigin is { } tightOrigin
+                    ? FromStopwatchTicks(tightOrigin - eventualOrigin).TotalMilliseconds
+                    : (double?)null,
+                correctionMilliseconds = applyCorrection ? correction.TotalMilliseconds : 0,
+                pendingSlewMilliseconds = _slewRemaining.TotalMilliseconds
             });
         }
     }
 
+    private TimeSpan GetAppliedSlew(long timestamp)
+    {
+        if (_slewRemaining == TimeSpan.Zero || timestamp <= _slewStartTimestamp)
+        {
+            return TimeSpan.Zero;
+        }
+
+        // Bounded rate change (0.9x-1.1x): the position stays monotonic, so a
+        // correction never makes the overlay step back to an earlier line.
+        var elapsed = Stopwatch.GetElapsedTime(_slewStartTimestamp, timestamp);
+        var magnitude = TimeSpan.FromTicks((long)(elapsed.Ticks * PhaseSlewRate));
+        if (magnitude >= _slewRemaining.Duration())
+        {
+            return _slewRemaining;
+        }
+
+        return _slewRemaining < TimeSpan.Zero ? -magnitude : magnitude;
+    }
+
+    private void FoldAppliedSlew(long now)
+    {
+        // The caller re-anchors at the current position, which already contains
+        // the applied part. Continue only the part still outstanding.
+        _slewRemaining -= GetAppliedSlew(now);
+        _slewStartTimestamp = now;
+    }
+
+    private void CancelSlew()
+    {
+        _slewRemaining = TimeSpan.Zero;
+        _slewStartTimestamp = 0;
+    }
+
+    private void ResetPhaseTracking()
+    {
+        CancelSlew();
+        _phaseTracker.Reset();
+        _phaseTrackerEpoch = -1;
+    }
+
+    private static long ToStopwatchTicks(TimeSpan value) =>
+        (long)Math.Round(value.TotalSeconds * Stopwatch.Frequency);
+
+    private static TimeSpan FromStopwatchTicks(long ticks) =>
+        TimeSpan.FromSeconds(ticks / (double)Stopwatch.Frequency);
+
+    private TimeSpan ApplyPlaybackStateChange(bool isPlaying, TimeSpan rawPosition, long timestamp)
+    {
+        // Native frame evidence shows that progress publication can stop while
+        // playback continues. Resume at the status edge, preserving the fraction;
+        // do not wait for, or re-anchor to, the first delayed integer update.
+        var position = GetAnchoredPosition(timestamp);
+        if (!isPlaying && _waitingForTrackAudio)
+        {
+            _waitingForTrackAudio = false;
+            _positionAnchor = _trackAudioFallbackPosition;
+            _positionAnchorTimestamp = _trackAudioFallbackTimestamp;
+            position = GetAnchoredPosition(timestamp);
+        }
+        if (!isPlaying && _waitingForResumeAudio)
+        {
+            // A rapid pause can arrive before activity is resolved. Preserve the
+            // same status-edge fallback as a timeout, rather than permanently
+            // losing the whole short interval because the deadline is cancelled.
+            _waitingForResumeAudio = false;
+            _positionAnchorTimestamp = _resumeStatusTimestamp;
+            position = GetAnchoredPosition(timestamp);
+        }
+        var activity = _activityObserver?.GetSnapshot() ?? default;
+        if (isPlaying)
+        {
+            // Only use an observed silence -> sound edge when this same stream
+            // was audible just before pausing. Initial attach, silent passages,
+            // unavailable meters and rapid toggles keep the status-edge fallback.
+            _waitingForResumeAudio = _audibleBeforePause && activity.IsAvailable
+                && !activity.IsAudible;
+            _resumeStatusTimestamp = timestamp;
+        }
+        else
+        {
+            _audibleBeforePause = activity.IsAvailable && activity.LastAudibleTimestamp > 0
+                && Stopwatch.GetElapsedTime(activity.LastAudibleTimestamp, timestamp)
+                    is var age && age >= TimeSpan.Zero && age <= RecentAudioWindow;
+            _waitingForResumeAudio = false;
+        }
+        return position;
+    }
+
     private TimeSpan GetAnchoredPosition(long timestamp)
     {
-        if (!_positionAnchorPlaying || _waitingForPlaybackAdvance)
+        if (!_positionAnchorPlaying)
         {
             return _positionAnchor;
         }
 
+        if (_waitingForTrackAudio)
+        {
+            var activity = _activityObserver?.GetSnapshot() ?? default;
+            var elapsed = Stopwatch.GetElapsedTime(_trackAudioWaitTimestamp, timestamp);
+            if (activity.IsAvailable && activity.IsActive
+                && activity.LastActiveStartedTimestamp >= _trackAudioObservationTimestamp
+                && activity.LastActiveStartedTimestamp <= timestamp
+                && Stopwatch.GetElapsedTime(activity.LastActiveStartedTimestamp, timestamp)
+                    >= TimeSpan.FromMilliseconds(100)
+                && Stopwatch.GetElapsedTime(_trackAudioWaitTimestamp,
+                    activity.LastActiveStartedTimestamp) <= TimeSpan.FromSeconds(3))
+            {
+                _positionAnchor = TimeSpan.Zero;
+                _positionAnchorTimestamp = activity.LastActiveStartedTimestamp;
+                _waitingForTrackAudio = false;
+                _anchorOrigin = "track-stream-start-estimate";
+                PlaybackDiagnostics.Write("playback.audio-edge", new
+                {
+                    decision = "track-stream-start",
+                    playbackEpoch = _playbackEpoch,
+                    positionMilliseconds = _positionAnchor.TotalMilliseconds,
+                    observedDelayMilliseconds = Stopwatch.GetElapsedTime(
+                        _trackAudioObservationTimestamp, activity.LastActiveStartedTimestamp).TotalMilliseconds
+                });
+            }
+            else if (!activity.IsAvailable || elapsed >= TimeSpan.FromSeconds(3.1))
+            {
+                _positionAnchor = _trackAudioFallbackPosition;
+                _positionAnchorTimestamp = _trackAudioFallbackTimestamp;
+                _waitingForTrackAudio = false;
+            }
+            else
+            {
+                return _positionAnchor;
+            }
+        }
+
+        if (_waitingForResumeAudio)
+        {
+            var activity = _activityObserver?.GetSnapshot() ?? default;
+            var elapsed = Stopwatch.GetElapsedTime(_resumeStatusTimestamp, timestamp);
+            if (activity.IsAvailable && activity.IsAudible
+                && activity.LastAudibleStartedTimestamp >= _resumeStatusTimestamp
+                && activity.LastAudibleStartedTimestamp <= timestamp)
+            {
+                _positionAnchorTimestamp = activity.LastAudibleStartedTimestamp;
+                _waitingForResumeAudio = false;
+                _anchorOrigin = "audio-resume-edge";
+                PlaybackDiagnostics.Write("playback.audio-edge", new
+                {
+                    decision = "resume-audible-edge",
+                    playbackEpoch = _playbackEpoch,
+                    observedDelayMilliseconds = Stopwatch.GetElapsedTime(
+                        _resumeStatusTimestamp, activity.LastAudibleStartedTimestamp).TotalMilliseconds
+                });
+            }
+            else if (!activity.IsAvailable || elapsed >= ResumeAudioObservationWindow)
+            {
+                // Silence is not proof of buffering. Restore the original edge
+                // (including elapsed time), rather than inventing a fixed delay
+                // or waiting until a later lyric/vocal starts.
+                _positionAnchorTimestamp = _resumeStatusTimestamp;
+                _waitingForResumeAudio = false;
+                PlaybackDiagnostics.Write("playback.audio-edge", new
+                {
+                    decision = "resume-audio-unavailable-or-silent",
+                    playbackEpoch = _playbackEpoch
+                });
+            }
+            else
+            {
+                return _positionAnchor;
+            }
+        }
+
         return _positionAnchor
-            + Stopwatch.GetElapsedTime(_positionAnchorTimestamp, timestamp);
+            + Stopwatch.GetElapsedTime(_positionAnchorTimestamp, timestamp)
+            + GetAppliedSlew(timestamp);
     }
 
     private bool ShouldIgnoreDiscontinuityEcho(
@@ -679,8 +1130,23 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             _recentDiscontinuityPositions.Clear();
             _pendingDiscontinuityEchoPosition = null;
             _pendingDiscontinuityEchoUpdatedTime = DateTimeOffset.MinValue;
-            _waitingForPlaybackAdvance = false;
-            _playbackAdvanceBaseline = TimeSpan.Zero;
+            _lastDistinctReportTimestamp = 0;
+            _lastPlaybackStateTimestamp = 0;
+            _lastProcessedSnapshotTimestamp = 0;
+            _playbackEpoch++;
+            _anchorOrigin = "reported-estimate";
+            _audibleBeforePause = false;
+            _waitingForResumeAudio = false;
+            _resumeStatusTimestamp = 0;
+            _waitingForTrackAudio = false;
+            _pendingTrackAudioStart = false;
+            _lastZeroResetTimestamp = 0;
+            _lastTrackChangeTimestamp = 0;
+            _trackAudioObservationTimestamp = 0;
+            _trackAudioWaitTimestamp = 0;
+            _trackAudioFallbackTimestamp = 0;
+            _trackAudioFallbackPosition = TimeSpan.Zero;
+            ResetPhaseTracking();
         }
     }
 
@@ -714,6 +1180,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         }
 
         _refreshGate.Dispose();
+        (_activityObserver as IDisposable)?.Dispose();
     }
 
     private readonly record struct RecentDiscontinuityPosition(

@@ -25,3 +25,15 @@ Manzana Apple Music Lyrics is licensed under the MIT License:
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
+
+## NAudio
+
+The read-only audio activity observer uses NAudio.Wasapi and NAudio.Core 2.2.1.
+
+- Copyright 2020 Mark Heath
+- https://github.com/naudio/NAudio
+- https://github.com/naudio/NAudio/blob/v2.2.1/license.txt
+
+NAudio is distributed under the MIT License. The complete permission grant,
+notice-retention condition, and warranty disclaimer quoted above also apply
+to NAudio, with the NAudio copyright notice given in this section.

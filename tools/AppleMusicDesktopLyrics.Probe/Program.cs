@@ -6,6 +6,62 @@ using Microsoft.Data.Sqlite;
 
 Console.OutputEncoding = Encoding.UTF8;
 
+if (args.Contains("--compare-apple-lyrics", StringComparer.OrdinalIgnoreCase))
+{
+    await AppleLyricsVariantComparison.RunAsync();
+    return;
+}
+
+if (args.Contains("--watch-playback-clock", StringComparer.OrdinalIgnoreCase))
+{
+    var watchFlagIndex = Array.FindIndex(args, argument =>
+        string.Equals(argument, "--watch-playback-clock", StringComparison.OrdinalIgnoreCase));
+    if (watchFlagIndex + 2 >= args.Length
+        || !double.TryParse(args[watchFlagIndex + 1], System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var watchSeconds))
+    {
+        throw new ArgumentException("--watch-playback-clock requires <seconds> <log path>.");
+    }
+
+    await PlaybackClockWatch.RunAsync(TimeSpan.FromSeconds(watchSeconds), args[watchFlagIndex + 2]);
+    return;
+}
+
+if (args.Contains("--verify-clock-phase", StringComparer.OrdinalIgnoreCase))
+{
+    ClockPhaseVerification.Run();
+    return;
+}
+
+if (args.Contains("--replay-clock-phase", StringComparer.OrdinalIgnoreCase))
+{
+    var replayFlagIndex = Array.FindIndex(args, argument =>
+        string.Equals(argument, "--replay-clock-phase", StringComparison.OrdinalIgnoreCase));
+    if (replayFlagIndex + 1 >= args.Length)
+    {
+        throw new ArgumentException("--replay-clock-phase requires a log path.");
+    }
+
+    DateTimeOffset? before = null;
+    var beforeFlagIndex = Array.FindIndex(args, argument =>
+        string.Equals(argument, "--before", StringComparison.OrdinalIgnoreCase));
+    if (beforeFlagIndex >= 0)
+    {
+        if (beforeFlagIndex + 1 >= args.Length)
+        {
+            throw new ArgumentException("--before requires an ISO timestamp.");
+        }
+
+        before = DateTimeOffset.Parse(
+            args[beforeFlagIndex + 1],
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None);
+    }
+
+    ClockPhaseReplay.Run(args[replayFlagIndex + 1], before);
+    return;
+}
+
 if (args.Contains("--verify-ttml-clock", StringComparer.OrdinalIgnoreCase))
 {
     const string clockTtml = """
