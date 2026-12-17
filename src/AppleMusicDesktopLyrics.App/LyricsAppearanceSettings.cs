@@ -30,6 +30,9 @@ public sealed record LyricsAppearanceSettings
     public bool FuriganaEnabled { get; init; }
     // Fill word-timed lyrics (Apple Music) progressively as they are sung.
     public bool WordByWordEnabled { get; init; } = true;
+
+    /// <summary>Sung words rise slightly, swell and glow (with word-by-word on).</summary>
+    public bool WordMotionEnabled { get; init; } = true;
     public bool StrokeEnabled { get; init; } = true;
     public double StrokeThickness { get; init; } = 1.35;
     public string StrokeColor { get; init; } = "#D64B1C2A";

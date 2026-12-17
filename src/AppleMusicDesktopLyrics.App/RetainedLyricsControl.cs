@@ -51,6 +51,7 @@ public sealed class RetainedLyricsControl : Grid
     private bool _isLoaded;
     private bool _isRenderingSubscribed;
     private bool _revealAnimating;
+    private bool _wordMotionEnabled = true;
     // The word fill moves slowly and has a soft edge: 30 steps a second look
     // continuous and cost a fraction of rendering every display frame.
     private readonly DispatcherTimer _revealTimer = new(DispatcherPriority.Render)
@@ -98,6 +99,13 @@ public sealed class RetainedLyricsControl : Grid
 
     public void ApplyAppearance(LyricsAppearanceSettings settings)
     {
+        _wordMotionEnabled = settings.WordMotionEnabled;
+        foreach (var visual in _lines)
+        {
+            visual.Highlight.WordMotionEnabled = _wordMotionEnabled;
+            visual.Secondary.WordMotionEnabled = _wordMotionEnabled;
+        }
+
         settings = settings.Normalize();
         _appearance = settings;
         _fontFamilies.Clear();
@@ -174,13 +182,33 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         var shouldAnimate = animate && _activeIndex >= 0;
-        if (_activeIndex >= 0 && _activeIndex < _lines.Count)
+        // Earlier lines stay sung (words risen) while they fade out, the new
+        // current line starts unsung, later lines are at rest.
+        for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
         {
-            // The line being left is shown fully sung while it fades out.
-            _lines[_activeIndex].Highlight.ClearReveal();
+            var visual = _lines[lineIndex];
+            if (!visual.Highlight.HasWordTiming)
+            {
+                continue;
+            }
+
+            foreach (var layer in (ReadOnlySpan<KaraokeTextControl>)[visual.Highlight, visual.Secondary])
+            {
+                if (lineIndex < index)
+                {
+                    layer.CompleteReveal();
+                }
+                else if (lineIndex == index)
+                {
+                    layer.ResetReveal();
+                }
+                else
+                {
+                    layer.ClearReveal();
+                }
+            }
         }
 
-        _lines[index].Highlight.ResetReveal();
         StopReveal();
         AnimateScrollTo(-index * _lineSlotHeight, shouldAnimate);
         for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
@@ -236,9 +264,10 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
-        var highlight = _lines[_activeIndex].Highlight;
-        highlight.SetReveal(position);
-        if (isPlaying && position < highlight.WordsEnd)
+        var visual = _lines[_activeIndex];
+        visual.Highlight.SetReveal(position);
+        visual.Secondary.SetReveal(position);
+        if (isPlaying && position < visual.Highlight.MotionEnd)
         {
             _revealAnimating = true;
             if (_isLoaded && !_revealTimer.IsEnabled)
@@ -269,10 +298,11 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
-        var highlight = _lines[_activeIndex].Highlight;
+        var visual = _lines[_activeIndex];
         var position = positionSource();
-        highlight.SetReveal(position);
-        if (position >= highlight.WordsEnd)
+        visual.Highlight.SetReveal(position);
+        visual.Secondary.SetReveal(position);
+        if (position >= visual.Highlight.MotionEnd)
         {
             StopReveal();
         }
@@ -308,7 +338,14 @@ public sealed class RetainedLyricsControl : Grid
             line.FuriganaSegments);
         secondary.Opacity = 0;
         highlight.Opacity = 0;
+        // Both layers move each sung word together; only the top one is
+        // revealed progressively and glows.
         highlight.Words = line.Words;
+        highlight.GlowEnabled = true;
+        highlight.WordMotionEnabled = _wordMotionEnabled;
+        secondary.Words = line.Words;
+        secondary.MasksUnsungText = false;
+        secondary.WordMotionEnabled = _wordMotionEnabled;
         container.Children.Add(secondary);
         container.Children.Add(highlight);
         return new LineVisual(

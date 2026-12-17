@@ -111,6 +111,43 @@ public sealed class WordTimingTests
     }
 
     [Fact]
+    public void SungWordsRiseAndStayRisenWhileTheSwellFades()
+    {
+        var start = TimeSpan.FromSeconds(10);
+        var end = TimeSpan.FromSeconds(11);
+        TimeSpan At(double seconds) => TimeSpan.FromSeconds(seconds);
+
+        Assert.Equal(0, WordMotion.Rise(start, end, At(9.9)));
+        Assert.Equal(0, WordMotion.Emphasis(start, end, At(9.9)));
+        Assert.InRange(WordMotion.Rise(start, end, At(10.5)), 0.4, 0.6);
+        Assert.Equal(1, WordMotion.Emphasis(start, end, At(10.5)), 3);
+        // After the word: fully risen for good, swell gone after the release.
+        Assert.Equal(1, WordMotion.Rise(start, end, At(30)));
+        Assert.InRange(WordMotion.Emphasis(start, end, At(11.1)), 0.1, 0.99);
+        Assert.Equal(0, WordMotion.Emphasis(start, end, end + WordMotion.Release));
+        // Short words swell less than held notes.
+        Assert.True(WordMotion.Emphasis(start, At(10.2), At(10.15))
+            < WordMotion.Emphasis(start, end, At(10.5)));
+    }
+
+    [Fact]
+    public void PiecesCoverTheTextAndKeepReadingsWhole()
+    {
+        var words = _parser.ParseSynced(WordTtml)[0].Words!;
+
+        var pieces = WordMotion.Pieces(words, "Hello bright world".Length);
+        Assert.Equal([(0, 6), (6, 13), (13, 18)], pieces.Select(piece => (piece.TextStart, piece.TextEnd)));
+
+        // A reading over "bright world" moves both words as one piece.
+        var merged = WordMotion.Pieces(words, 18, [(6, 18)]);
+        Assert.Equal(2, merged.Count);
+        Assert.Equal([1, 2], merged[1].WordIndices);
+        var (rise, emphasis) = WordMotion.Evaluate(words, merged[1], TimeSpan.FromSeconds(11.9));
+        Assert.True(rise is > 0 and < 1);
+        Assert.True(emphasis > 0);
+    }
+
+    [Fact]
     public async Task CachedLineTimedAppleLyricsAreUpgradedOnce()
     {
         var track = TestData.Track("Hello bright world", "Test Artist");

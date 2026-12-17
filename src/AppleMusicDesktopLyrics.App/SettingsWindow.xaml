@@ -379,6 +379,24 @@
                     </Border>
 
                     <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}" Text="逐字动效" />
+                                <TextBlock Style="{StaticResource SettingHintStyle}"
+                                           Text="唱到的字微微上浮、放大并发光，唱完后放大和发光消失，字停在上浮后的位置。" />
+                            </StackPanel>
+                            <CheckBox x:Name="WordMotionToggle" Grid.Column="1"
+                                      Style="{StaticResource AppleToggleStyle}"
+                                      IsEnabled="{Binding IsChecked, ElementName=WordByWordToggle}"
+                                      Click="AppearanceControl_OnChanged" />
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource AppleCardStyle}">
                         <StackPanel>
                             <TextBlock Style="{StaticResource SettingNameStyle}" Text="按歌词语言选择字体" />
                             <TextBlock Margin="0,0,0,14" Style="{StaticResource SettingHintStyle}"

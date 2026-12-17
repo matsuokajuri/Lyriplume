@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
 using Brush = System.Windows.Media.Brush;
@@ -20,11 +21,36 @@ public sealed class KaraokeTextControl : FrameworkElement
     // Soft edge of the word-by-word fill, relative to the font size.
     private const double RevealFeatherRatio = 0.35;
     private const double MinimumRevealStep = 0.3;
+    // Word motion: how far a sung word rises (relative to the font size), how
+    // much it swells while sung, and its glow at the peak of the swell.
+    private const double RiseRatio = 0.07;
+    private const double SwellScale = 0.06;
+    private const double GlowRadiusRatio = 0.5;
+    private const double GlowOpacity = 0.85;
+    private readonly VisualCollection _pieceVisuals;
     private IReadOnlyList<FuriganaSegment>? _furiganaSegments;
     private IReadOnlyList<LyricWord>? _words;
     private (double Left, double Right)[]? _wordBounds;
-    private TimeSpan? _revealPosition;
+    private PieceVisual[]? _pieces;
+    private RevealState _revealState = RevealState.Rest;
+    private TimeSpan _revealPosition;
     private LinearGradientBrush? _revealMask;
+    private bool _wordMotionEnabled = true;
+
+    public KaraokeTextControl()
+    {
+        _pieceVisuals = new VisualCollection(this);
+    }
+
+    private enum RevealState
+    {
+        // Not the current line: whole text, words at rest.
+        Rest,
+        // Current line, sung up to the reveal position.
+        Singing,
+        // Already sung: whole text, every word risen.
+        Sung
+    }
 
     public static readonly DependencyProperty TextProperty = DependencyProperty.Register(
         nameof(Text),
@@ -153,8 +179,9 @@ public sealed class KaraokeTextControl : FrameworkElement
     }
 
     /// <summary>
-    /// Per-word timing of <see cref="Text"/>. When set, <see cref="SetReveal"/>
-    /// shows only the part of the line sung by a given playback position.
+    /// Per-word timing of <see cref="Text"/>. When set, each word is drawn as its
+    /// own layer so it can move, and <see cref="SetReveal"/> shows only the part
+    /// of the line sung by a given playback position.
     /// </summary>
     public IReadOnlyList<LyricWord>? Words
     {
@@ -162,9 +189,27 @@ public sealed class KaraokeTextControl : FrameworkElement
         set
         {
             _words = value is { Count: > 0 } ? value : null;
-            _wordBounds = null;
+            ClearPieces();
             InvalidateVisual();
             ApplyReveal();
+        }
+    }
+
+    /// <summary>False for the layer under the sung text: it moves with the
+    /// words but always shows the whole line.</summary>
+    public bool MasksUnsungText { get; set; } = true;
+
+    /// <summary>Whether swelling words glow (in a lighter shade of the text).</summary>
+    public bool GlowEnabled { get; set; }
+
+    /// <summary>Whether sung words rise, swell and glow.</summary>
+    public bool WordMotionEnabled
+    {
+        get => _wordMotionEnabled;
+        set
+        {
+            _wordMotionEnabled = value;
+            ApplyMotion();
         }
     }
 
@@ -172,30 +217,42 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     public TimeSpan WordsEnd => _words is null ? TimeSpan.Zero : WordReveal.End(_words);
 
+    /// <summary>When the last word's motion has settled.</summary>
+    public TimeSpan MotionEnd => WordsEnd + (_wordMotionEnabled ? WordMotion.Release : TimeSpan.Zero);
+
     /// <summary>Shows the part of the line sung by <paramref name="position"/>.</summary>
-    public void SetReveal(TimeSpan position)
+    public void SetReveal(TimeSpan position) => SetRevealState(RevealState.Singing, position);
+
+    /// <summary>Shows nothing sung yet (the line has just become current).</summary>
+    public void ResetReveal() => SetRevealState(RevealState.Singing, TimeSpan.MinValue);
+
+    /// <summary>Shows the line as sung: whole text, every word risen.</summary>
+    public void CompleteReveal() => SetRevealState(RevealState.Sung, TimeSpan.Zero);
+
+    /// <summary>Shows the line at rest: whole text, no word risen.</summary>
+    public void ClearReveal() => SetRevealState(RevealState.Rest, TimeSpan.Zero);
+
+    private void SetRevealState(RevealState state, TimeSpan position)
     {
+        if (state == _revealState && position == _revealPosition)
+        {
+            return;
+        }
+
+        _revealState = state;
         _revealPosition = position;
         ApplyReveal();
+        ApplyMotion();
     }
 
-    /// <summary>Shows nothing yet (the line has just become current).</summary>
-    public void ResetReveal()
-    {
-        _revealPosition = TimeSpan.MinValue;
-        ApplyReveal();
-    }
+    protected override int VisualChildrenCount => _pieceVisuals.Count;
 
-    /// <summary>Shows the whole line, as without word timing.</summary>
-    public void ClearReveal()
-    {
-        _revealPosition = null;
-        ApplyReveal();
-    }
+    protected override Visual GetVisualChild(int index) => _pieceVisuals[index];
 
     private void ApplyReveal()
     {
-        if (_words is null || _revealPosition is not { } position)
+        var position = _revealPosition;
+        if (_words is null || !MasksUnsungText || _revealState != RevealState.Singing)
         {
             if (OpacityMask is not null)
             {
@@ -244,6 +301,46 @@ public sealed class KaraokeTextControl : FrameworkElement
         return mask;
     }
 
+    private void ApplyMotion()
+    {
+        if (_pieces is null || _words is null)
+        {
+            return;
+        }
+
+        var riseDistance = FontSize * RiseRatio;
+        var glowColor = BaseBrush is SolidColorBrush solid
+            ? Color.FromRgb(Lighten(solid.Color.R), Lighten(solid.Color.G), Lighten(solid.Color.B))
+            : Colors.White;
+        var glowRadius = FontSize * GlowRadiusRatio;
+        foreach (var piece in _pieces)
+        {
+            var (rise, emphasis) = !_wordMotionEnabled || _revealState == RevealState.Rest
+                ? (0, 0)
+                : _revealState == RevealState.Sung
+                    ? (1, 0)
+                    : WordMotion.Evaluate(_words, piece.Piece, _revealPosition);
+            piece.Apply(
+                rise * riseDistance,
+                1 + SwellScale * emphasis,
+                GlowEnabled ? GlowOpacity * emphasis : 0,
+                glowColor,
+                glowRadius);
+        }
+
+        static byte Lighten(byte channel) => (byte)(channel + (255 - channel) * 0.4);
+    }
+
+    private void ClearPieces()
+    {
+        _wordBounds = null;
+        _pieces = null;
+        if (_pieceVisuals.Count > 0)
+        {
+            _pieceVisuals.Clear();
+        }
+    }
+
     private (double Left, double Right)[] MeasureWords(
         Func<int, int, Rect?> measureRange)
     {
@@ -282,7 +379,7 @@ public sealed class KaraokeTextControl : FrameworkElement
         base.OnRender(drawingContext);
         if (string.IsNullOrWhiteSpace(Text) || ActualWidth <= 16 || ActualHeight <= 8)
         {
-            _wordBounds = null;
+            ClearPieces();
             return;
         }
 
@@ -292,6 +389,15 @@ public sealed class KaraokeTextControl : FrameworkElement
             FontStyles.Normal,
             FontWeight,
             FontStretches.Normal);
+        if (_words is not null)
+        {
+            BuildWordPieces(pixelsPerDip, typeface);
+            ApplyReveal();
+            ApplyMotion();
+            return;
+        }
+
+        ClearPieces();
         if (FuriganaSegments is { Count: > 0 }
             && FuriganaSegments.Any(segment => segment.HasReading))
         {
@@ -310,34 +416,172 @@ public sealed class KaraokeTextControl : FrameworkElement
         formattedText.Trimming = TextTrimming.CharacterEllipsis;
         var origin = new Point(8, Math.Max(1, (ActualHeight - formattedText.Height) / 2));
         DrawTextGeometry(drawingContext, formattedText, origin, StrokeThickness);
-        if (_words is not null)
-        {
-            _wordBounds = MeasureWords((start, length) =>
-                formattedText.BuildHighlightGeometry(origin, start, length)?.Bounds);
-            ApplyReveal();
-        }
     }
 
-    private void DrawWithFurigana(
-        System.Windows.Media.DrawingContext drawingContext,
-        double pixelsPerDip,
-        Typeface typeface)
+    /// <summary>
+    /// Lays the line out on one line (scaled down to fit when too wide) and
+    /// draws each word, with any furigana over it, as its own visual.
+    /// </summary>
+    private void BuildWordPieces(double pixelsPerDip, Typeface typeface)
+    {
+        ClearPieces();
+        IReadOnlyList<FuriganaSegment> segments =
+            FuriganaSegments is { Count: > 0 } furigana
+            && furigana.Any(segment => segment.HasReading)
+            && furigana.Sum(segment => segment.Text.Length) == Text.Length
+                ? furigana
+                : [new FuriganaSegment(Text, null)];
+        var layouts = CreateRubyLayouts(segments, typeface, pixelsPerDip);
+        var totalWidth = layouts.Sum(layout => layout.Width);
+        if (totalWidth <= 0)
+        {
+            return;
+        }
+
+        var fit = Math.Min(1, Math.Max(1, ActualWidth - 16) / totalWidth);
+        var baseHeight = layouts.Max(layout => layout.Base.Height);
+        var rubyHeight = layouts
+            .Where(layout => layout.Ruby is not null)
+            .Select(layout => layout.Ruby!.Height)
+            .DefaultIfEmpty(0)
+            .Max();
+        var gap = rubyHeight > 0 ? Math.Max(1, FontSize * 0.035) : 0;
+        var rubyY = Math.Max(0, (ActualHeight / fit - (baseHeight + rubyHeight + gap)) / 2);
+        var baseY = rubyY + rubyHeight + gap;
+        var segmentStarts = new int[layouts.Length];
+        var baseOrigins = new Point[layouts.Length];
+        var rubyOrigins = new Point[layouts.Length];
+        var textIndex = 0;
+        var x = (ActualWidth / fit - totalWidth) / 2;
+        for (var index = 0; index < layouts.Length; index++)
+        {
+            var layout = layouts[index];
+            segmentStarts[index] = textIndex;
+            textIndex += segments[index].Text.Length;
+            baseOrigins[index] = new Point(
+                x + (layout.Width - layout.Base.WidthIncludingTrailingWhitespace) / 2, baseY);
+            rubyOrigins[index] = new Point(
+                x + (layout.Width - (layout.Ruby?.WidthIncludingTrailingWhitespace ?? 0)) / 2, rubyY);
+            x += layout.Width;
+        }
+
+        // Word extents for the reveal mask, in this element's coordinates.
+        _wordBounds = MeasureWords((start, length) =>
+        {
+            Rect? union = null;
+            for (var index = 0; index < layouts.Length; index++)
+            {
+                var segmentStart = segmentStarts[index];
+                var from = Math.Max(start, segmentStart);
+                var to = Math.Min(start + length, segmentStart + segments[index].Text.Length);
+                if (from >= to
+                    || layouts[index].Base.BuildHighlightGeometry(
+                        baseOrigins[index], from - segmentStart, to - from)?.Bounds
+                        is not { IsEmpty: false } rect)
+                {
+                    continue;
+                }
+
+                var scaled = new Rect(rect.Left * fit, rect.Top * fit, rect.Width * fit, rect.Height * fit);
+                union = union is { } existing ? Rect.Union(existing, scaled) : scaled;
+            }
+
+            return union;
+        });
+
+        // A reading stays whole, so words under one reading move together.
+        var unbreakable = segments
+            .Select((segment, index) => (segment, index))
+            .Where(item => item.segment.HasReading)
+            .Select(item => (segmentStarts[item.index], segmentStarts[item.index] + item.segment.Text.Length));
+        var pen = StrokeThickness > 0 ? new System.Windows.Media.Pen(StrokeBrush, StrokeThickness) : null;
+        var rubyPen = StrokeThickness > 0 ? new System.Windows.Media.Pen(StrokeBrush, StrokeThickness * 0.65) : null;
+        var pieces = new List<PieceVisual>();
+        foreach (var piece in WordMotion.Pieces(_words!, Text.Length, unbreakable))
+        {
+            var baseGeometry = new GeometryGroup();
+            var rubyGeometry = new GeometryGroup();
+            for (var index = 0; index < layouts.Length; index++)
+            {
+                var segmentStart = segmentStarts[index];
+                var from = Math.Max(piece.TextStart, segmentStart);
+                var to = Math.Min(piece.TextEnd, segmentStart + segments[index].Text.Length);
+                if (from >= to)
+                {
+                    continue;
+                }
+
+                baseGeometry.Children.Add(BuildRangeGeometry(
+                    layouts[index].Base,
+                    segments[index].Text,
+                    baseOrigins[index],
+                    from - segmentStart,
+                    to - from,
+                    typeface,
+                    pixelsPerDip));
+                if (layouts[index].Ruby is { } ruby && from == segmentStart)
+                {
+                    rubyGeometry.Children.Add(ruby.BuildGeometry(rubyOrigins[index]));
+                }
+            }
+
+            var visual = new DrawingVisual();
+            using (var context = visual.RenderOpen())
+            {
+                context.DrawGeometry(BaseBrush, pen, baseGeometry);
+                if (rubyGeometry.Children.Count > 0)
+                {
+                    context.DrawGeometry(BaseBrush, rubyPen, rubyGeometry);
+                }
+            }
+
+            var bounds = baseGeometry.Bounds;
+            var center = bounds.IsEmpty
+                ? new Point(0, 0)
+                : new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
+            _pieceVisuals.Add(visual);
+            pieces.Add(new PieceVisual(piece, visual, center, fit));
+        }
+
+        _pieces = [.. pieces];
+    }
+
+    /// <summary>
+    /// Geometry of characters [from, from + length) of a laid-out text, at the
+    /// place they occupy in the whole text.
+    /// </summary>
+    private Geometry BuildRangeGeometry(
+        FormattedText whole,
+        string text,
+        Point origin,
+        int from,
+        int length,
+        Typeface typeface,
+        double pixelsPerDip)
+    {
+        if (from == 0 && length == text.Length)
+        {
+            return whole.BuildGeometry(origin);
+        }
+
+        var part = CreateFormattedText(text.Substring(from, length), typeface, FontSize, pixelsPerDip);
+        var left = whole.BuildHighlightGeometry(origin, from, length)?.Bounds.Left ?? origin.X;
+        // Align baselines: fallback fonts can give the part different metrics.
+        return part.BuildGeometry(new Point(left, origin.Y + whole.Baseline - part.Baseline));
+    }
+
+    private RubyLayoutSegment[] CreateRubyLayouts(
+        IReadOnlyList<FuriganaSegment> segments,
+        Typeface typeface,
+        double pixelsPerDip)
     {
         var rubyFontSize = Math.Max(8, FontSize * RubyFontScale);
-        var layouts = FuriganaSegments!
+        return segments
             .Select(segment =>
             {
-                var baseText = CreateFormattedText(
-                    segment.Text,
-                    typeface,
-                    FontSize,
-                    pixelsPerDip);
+                var baseText = CreateFormattedText(segment.Text, typeface, FontSize, pixelsPerDip);
                 var rubyText = segment.HasReading
-                    ? CreateFormattedText(
-                        segment.Reading!,
-                        typeface,
-                        rubyFontSize,
-                        pixelsPerDip)
+                    ? CreateFormattedText(segment.Reading!, typeface, rubyFontSize, pixelsPerDip)
                     : null;
                 return new RubyLayoutSegment(
                     baseText,
@@ -347,6 +591,14 @@ public sealed class KaraokeTextControl : FrameworkElement
                         rubyText?.WidthIncludingTrailingWhitespace ?? 0));
             })
             .ToArray();
+    }
+
+    private void DrawWithFurigana(
+        System.Windows.Media.DrawingContext drawingContext,
+        double pixelsPerDip,
+        Typeface typeface)
+    {
+        var layouts = CreateRubyLayouts(FuriganaSegments!, typeface, pixelsPerDip);
         var totalWidth = layouts.Sum(layout => layout.Width);
         if (totalWidth <= 0)
         {
@@ -368,50 +620,6 @@ public sealed class KaraokeTextControl : FrameworkElement
         var x = (logicalWidth - totalWidth) / 2;
         var rubyY = Math.Max(0, (logicalHeight - contentHeight) / 2);
         var baseY = rubyY + rubyHeight + gap;
-
-        var segmentStarts = new int[layouts.Length];
-        var baseOrigins = new Point[layouts.Length];
-        var textIndex = 0;
-        var segmentX = x;
-        for (var index = 0; index < layouts.Length; index++)
-        {
-            segmentStarts[index] = textIndex;
-            textIndex += FuriganaSegments![index].Text.Length;
-            baseOrigins[index] = new Point(
-                segmentX + (layouts[index].Width - layouts[index].Base.WidthIncludingTrailingWhitespace) / 2,
-                baseY);
-            segmentX += layouts[index].Width;
-        }
-
-        if (_words is not null)
-        {
-            // Union of the base-text bounds of every segment a word overlaps, in
-            // this element's (scaled) coordinates.
-            _wordBounds = MeasureWords((start, length) =>
-            {
-                Rect? union = null;
-                for (var index = 0; index < layouts.Length; index++)
-                {
-                    var segmentStart = segmentStarts[index];
-                    var segmentEnd = segmentStart + FuriganaSegments![index].Text.Length;
-                    var from = Math.Max(start, segmentStart);
-                    var to = Math.Min(start + length, segmentEnd);
-                    if (from >= to
-                        || layouts[index].Base.BuildHighlightGeometry(
-                            baseOrigins[index], from - segmentStart, to - from)?.Bounds
-                            is not { IsEmpty: false } rect)
-                    {
-                        continue;
-                    }
-
-                    var scaled = new Rect(rect.Left * scale, rect.Top * scale,
-                        rect.Width * scale, rect.Height * scale);
-                    union = union is { } existing ? Rect.Union(existing, scaled) : scaled;
-                }
-
-                return union;
-            });
-        }
 
         drawingContext.PushTransform(new ScaleTransform(scale, scale));
         foreach (var layout in layouts)
@@ -438,7 +646,6 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         drawingContext.Pop();
-        ApplyReveal();
     }
 
     private FormattedText CreateFormattedText(
@@ -468,6 +675,68 @@ public sealed class KaraokeTextControl : FrameworkElement
                 ? new System.Windows.Media.Pen(StrokeBrush, strokeThickness)
                 : null,
             geometry);
+    }
+
+    /// <summary>One piece of a word-timed line, drawn as its own visual.</summary>
+    private sealed class PieceVisual
+    {
+        private readonly DrawingVisual _visual;
+        private readonly MatrixTransform _transform = new();
+        private readonly Point _center;
+        private readonly double _fit;
+        private DropShadowEffect? _glow;
+        private double _rise = double.NaN;
+        private double _scale = double.NaN;
+
+        public PieceVisual(WordPiece piece, DrawingVisual visual, Point center, double fit)
+        {
+            Piece = piece;
+            _visual = visual;
+            _center = center;
+            _fit = fit;
+            _visual.Transform = _transform;
+            Apply(0, 1, 0, Colors.White, 0);
+        }
+
+        public WordPiece Piece { get; }
+
+        public void Apply(double rise, double scale, double glowOpacity, Color glowColor, double glowRadius)
+        {
+            // Changes too small to see do not cost a frame.
+            if (!(Math.Abs(rise - _rise) < 0.03 && Math.Abs(scale - _scale) < 0.0005))
+            {
+                var matrix = Matrix.Identity;
+                matrix.ScaleAt(scale, scale, _center.X, _center.Y);
+                matrix.Translate(0, -rise);
+                matrix.Scale(_fit, _fit);
+                _transform.Matrix = matrix;
+                _rise = rise;
+                _scale = scale;
+            }
+
+            if (glowOpacity < 0.01)
+            {
+                if (_visual.Effect is not null)
+                {
+                    _visual.Effect = null;
+                }
+
+                return;
+            }
+
+            _glow ??= new DropShadowEffect
+            {
+                ShadowDepth = 0,
+                RenderingBias = RenderingBias.Performance
+            };
+            if (Math.Abs(_glow.Opacity - glowOpacity) >= 0.01 || _visual.Effect is null)
+            {
+                _glow.Color = glowColor;
+                _glow.BlurRadius = glowRadius;
+                _glow.Opacity = glowOpacity;
+                _visual.Effect = _glow;
+            }
+        }
     }
 
     private sealed record RubyLayoutSegment(
