@@ -33,8 +33,6 @@ public sealed class RetainedLyricsControl : Grid
     private const double AdditionalViewportBottomPadding = 15;
     private const double DefaultFutureLineScale = 18d / 32d;
     private const double DefaultFutureLineOpacity = 0.78;
-    // Not-yet-sung text of a word-timed current line, relative to its opacity.
-    private const double UnsungOpacityFactor = 0.45;
     private static readonly Duration OpacityDuration =
         new(TimeSpan.FromMilliseconds(400));
 
@@ -308,12 +306,10 @@ public sealed class RetainedLyricsControl : Grid
         }
     }
 
-    // A word-timed current line shows its unsung text dimmed underneath the
-    // progressively revealed highlight layer.
+    // A word-timed current line shows its not-yet-sung text as the next line
+    // looks (colour and opacity), next to the progressively revealed highlight.
     private double SecondaryOpacity(LineVisual visual, bool isCurrent, bool isNext) =>
-        isCurrent && visual.Highlight.HasWordTiming
-            ? _currentOpacity * UnsungOpacityFactor
-            : isNext ? _futureLineOpacity : 0;
+        (isCurrent && visual.Highlight.HasWordTiming) || isNext ? _futureLineOpacity : 0;
 
     private LineVisual CreateLineVisual(LyricsDisplayLine line)
     {
@@ -338,13 +334,13 @@ public sealed class RetainedLyricsControl : Grid
             line.FuriganaSegments);
         secondary.Opacity = 0;
         highlight.Opacity = 0;
-        // Both layers move each sung word together; only the top one is
-        // revealed progressively and glows.
+        // Both layers move each sung word together: the top one shows the sung
+        // text and glows, the one underneath the text not sung yet.
         highlight.Words = line.Words;
         highlight.GlowEnabled = true;
         highlight.WordMotionEnabled = _wordMotionEnabled;
         secondary.Words = line.Words;
-        secondary.MasksUnsungText = false;
+        secondary.RevealPart = RevealPart.Unsung;
         secondary.WordMotionEnabled = _wordMotionEnabled;
         container.Children.Add(secondary);
         container.Children.Add(highlight);

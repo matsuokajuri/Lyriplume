@@ -15,6 +15,12 @@ using SolidColorBrush = System.Windows.Media.SolidColorBrush;
 
 namespace AppleMusicDesktopLyrics.App;
 
+public enum RevealPart
+{
+    Sung,
+    Unsung
+}
+
 public sealed class KaraokeTextControl : FrameworkElement
 {
     private const double RubyFontScale = 0.42;
@@ -195,9 +201,9 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
     }
 
-    /// <summary>False for the layer under the sung text: it moves with the
-    /// words but always shows the whole line.</summary>
-    public bool MasksUnsungText { get; set; } = true;
+    /// <summary>Which part of a line being sung this layer shows: the sung
+    /// text, or (for the layer underneath) the text not sung yet.</summary>
+    public RevealPart RevealPart { get; set; } = RevealPart.Sung;
 
     /// <summary>Whether swelling words glow (in a lighter shade of the text).</summary>
     public bool GlowEnabled { get; set; }
@@ -252,7 +258,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     private void ApplyReveal()
     {
         var position = _revealPosition;
-        if (_words is null || !MasksUnsungText || _revealState != RevealState.Singing)
+        if (_words is null || _revealState != RevealState.Singing)
         {
             if (OpacityMask is not null)
             {
@@ -269,35 +275,42 @@ public sealed class KaraokeTextControl : FrameworkElement
             ? double.NegativeInfinity
             : WordReveal.RevealedX(_words, _wordBounds, position) ?? double.NegativeInfinity;
         var edge = double.IsNegativeInfinity(x) ? -2 * feather : x;
-        _revealMask ??= CreateRevealMask();
-        // Absolute mapping in this element's coordinates: opaque left of the
-        // start point, transparent right of the end point. Moving the points
-        // changes the mask only; text geometry is not rebuilt.
+        _revealMask ??= CreateRevealMask(RevealPart);
+        // Absolute mapping in this element's coordinates; moving the points
+        // changes the mask only, text geometry is not rebuilt. The sung text
+        // fades out across the soft edge. The unsung text starts where the sung
+        // text stops being fully opaque, so the two never show through each
+        // other and the soft edge blends into the unsung colour.
+        var (from, to) = RevealPart == RevealPart.Sung
+            ? (edge - feather, edge + feather)
+            : (edge - feather, edge - feather + 1);
         // Sub-pixel moves (and pauses between words) do not need a new frame.
         if (ReferenceEquals(OpacityMask, _revealMask)
-            && Math.Abs(_revealMask.StartPoint.X - (edge - feather)) < MinimumRevealStep
-            && Math.Abs(_revealMask.EndPoint.X - (edge + feather)) < MinimumRevealStep)
+            && Math.Abs(_revealMask.StartPoint.X - from) < MinimumRevealStep
+            && Math.Abs(_revealMask.EndPoint.X - to) < MinimumRevealStep)
         {
             return;
         }
 
-        _revealMask.StartPoint = new Point(edge - feather, 0);
-        _revealMask.EndPoint = new Point(edge + feather, 0);
+        _revealMask.StartPoint = new Point(from, 0);
+        _revealMask.EndPoint = new Point(to, 0);
         if (!ReferenceEquals(OpacityMask, _revealMask))
         {
             OpacityMask = _revealMask;
         }
     }
 
-    private static LinearGradientBrush CreateRevealMask()
+    private static LinearGradientBrush CreateRevealMask(RevealPart part)
     {
         var mask = new LinearGradientBrush
         {
             MappingMode = BrushMappingMode.Absolute,
             SpreadMethod = GradientSpreadMethod.Pad
         };
-        mask.GradientStops.Add(new GradientStop(Color.FromArgb(255, 0, 0, 0), 0));
-        mask.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0, 0, 0), 1));
+        var opaque = Color.FromArgb(255, 0, 0, 0);
+        var transparent = Color.FromArgb(0, 0, 0, 0);
+        mask.GradientStops.Add(new GradientStop(part == RevealPart.Sung ? opaque : transparent, 0));
+        mask.GradientStops.Add(new GradientStop(part == RevealPart.Sung ? transparent : opaque, 1));
         return mask;
     }
 
