@@ -86,9 +86,15 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
                 <Grid Grid.Row="3" Margin="0,18,0,0">
-                    <Button HorizontalAlignment="Left"
-                            Style="{StaticResource AppleSecondaryButtonStyle}"
-                            Click="AutomaticButton_OnClick" Content="恢复自动匹配" />
+                    <StackPanel HorizontalAlignment="Left" Orientation="Horizontal">
+                        <Button Margin="0,0,10,0"
+                                Style="{StaticResource AppleSecondaryButtonStyle}"
+                                Click="AutomaticButton_OnClick" Content="恢复自动匹配" />
+                        <Button x:Name="RematchButton"
+                                Style="{StaticResource AppleSecondaryButtonStyle}"
+                                ToolTip="重新查询全部歌词来源并重新排名；你记住的版本会保留"
+                                Click="RematchButton_OnClick" Content="重新匹配来源" />
+                    </StackPanel>
                     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
                         <Button Margin="0,0,10,0"
                                 Style="{StaticResource AppleSecondaryButtonStyle}"

@@ -499,13 +499,19 @@ public sealed class LyricsCoordinator : IDisposable
         }
     }
 
-    public async Task RefreshFromProvidersAsync()
+    /// <summary>
+    /// Searches every lyrics source again for the current track and stores the
+    /// new automatic match. A remembered manual choice stays selected.
+    /// </summary>
+    /// <param name="announce">Replace the lyrics with a "searching" notice while
+    /// the search runs. Callers that show their own progress keep the lyrics.</param>
+    public async Task<ProviderRefreshResult> RefreshFromProvidersAsync(bool announce = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var current = CurrentSelection;
         if (current is null)
         {
-            return;
+            return ProviderRefreshResult.Superseded;
         }
 
         var operation = BeginOperation(current.Fingerprint);
@@ -514,10 +520,13 @@ public sealed class LyricsCoordinator : IDisposable
         var track = current.Track;
         var fingerprint = current.Fingerprint;
 
-        PublishIfCurrent(generation, current with
+        if (announce)
         {
-            StatusMessage = "正在搜索歌词"
-        });
+            PublishIfCurrent(generation, current with
+            {
+                StatusMessage = "正在搜索歌词"
+            });
+        }
 
         try
         {
@@ -526,8 +535,12 @@ public sealed class LyricsCoordinator : IDisposable
             if (ranked.Count == 0 && !search.IsComplete)
             {
                 // Nothing reachable: keep what was shown and the stored match.
-                PublishIfCurrent(generation, current);
-                return;
+                if (announce)
+                {
+                    PublishIfCurrent(generation, current);
+                }
+
+                return ProviderRefreshResult.Failed;
             }
 
             var automaticSelection = ranked.FirstOrDefault();
@@ -557,7 +570,7 @@ public sealed class LyricsCoordinator : IDisposable
             var selected = manualSelection is null
                 ? automaticSelection
                 : _matcher.Score(track, manualSelection);
-            PublishIfCurrent(generation, new LyricsSelection(
+            var published = PublishIfCurrent(generation, new LyricsSelection(
                 track,
                 fingerprint,
                 candidates,
@@ -565,9 +578,15 @@ public sealed class LyricsCoordinator : IDisposable
                 selected is null ? [] : _parser.Parse(selected),
                 manualSelection is not null,
                 selected is null ? NoLyricsMessage(search) : null));
+            return !published
+                ? ProviderRefreshResult.Superseded
+                : search.IsComplete
+                    ? ProviderRefreshResult.Complete
+                    : ProviderRefreshResult.Partial;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            return ProviderRefreshResult.Superseded;
         }
         catch (Exception exception)
         {
@@ -576,7 +595,12 @@ public sealed class LyricsCoordinator : IDisposable
                 type = exception.GetType().FullName,
                 exception.Message
             });
-            PublishIfCurrent(generation, current);
+            if (announce)
+            {
+                PublishIfCurrent(generation, current);
+            }
+
+            return ProviderRefreshResult.Failed;
         }
     }
 
