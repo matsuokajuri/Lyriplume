@@ -24,6 +24,8 @@ public enum RevealPart
 public sealed class KaraokeTextControl : FrameworkElement
 {
     private const double RubyFontScale = 0.42;
+    // Space between furigana and kanji as seen, relative to the font size.
+    private const double RubyGapRatio = 0.2;
     // Soft edge of the word-by-word fill, relative to the font size.
     private const double RevealFeatherRatio = 0.35;
     private const double MinimumRevealStep = 0.3;
@@ -453,14 +455,9 @@ public sealed class KaraokeTextControl : FrameworkElement
 
         var fit = Math.Min(1, Math.Max(1, ActualWidth - 16) / totalWidth);
         var baseHeight = layouts.Max(layout => layout.Base.Height);
-        var rubyHeight = layouts
-            .Where(layout => layout.Ruby is not null)
-            .Select(layout => layout.Ruby!.Height)
-            .DefaultIfEmpty(0)
-            .Max();
-        var gap = rubyHeight > 0 ? Math.Max(1, FontSize * 0.035) : 0;
-        var rubyY = Math.Max(0, (ActualHeight / fit - (baseHeight + rubyHeight + gap)) / 2);
-        var baseY = rubyY + rubyHeight + gap;
+        var rubySpace = MeasureRubySpace(layouts, typeface, pixelsPerDip);
+        var rubyY = Math.Max(0, (ActualHeight / fit - (baseHeight + rubySpace)) / 2);
+        var baseY = rubyY + rubySpace;
         var segmentStarts = new int[layouts.Length];
         var baseOrigins = new Point[layouts.Length];
         var rubyOrigins = new Point[layouts.Length];
@@ -583,6 +580,34 @@ public sealed class KaraokeTextControl : FrameworkElement
         return part.BuildGeometry(new Point(left, origin.Y + whole.Baseline - part.Baseline));
     }
 
+    /// <summary>
+    /// How far below the furigana the text starts. Line boxes include the font's
+    /// own leading, up to half a character in some fonts, so the distance is
+    /// measured between the glyphs. It is never wider than the line boxes need.
+    /// </summary>
+    private double MeasureRubySpace(
+        RubyLayoutSegment[] layouts,
+        Typeface typeface,
+        double pixelsPerDip)
+    {
+        var rubies = layouts.Where(layout => layout.Ruby is not null).Select(layout => layout.Ruby!).ToArray();
+        if (rubies.Length == 0)
+        {
+            return 0;
+        }
+
+        var kana = CreateFormattedText(
+            "あ", typeface, Math.Max(8, FontSize * RubyFontScale), pixelsPerDip);
+        var kanji = CreateFormattedText("国", typeface, FontSize, pixelsPerDip);
+        var rubyBottom = rubies.Max(ruby => ruby.Baseline)
+            + kana.BuildGeometry(new Point()).Bounds.Bottom - kana.Baseline;
+        var textTop = layouts.Min(layout => layout.Base.Baseline)
+            + kanji.BuildGeometry(new Point()).Bounds.Top - kanji.Baseline;
+        return Math.Min(
+            rubies.Max(ruby => ruby.Height) + Math.Max(1, FontSize * 0.035),
+            rubyBottom + FontSize * RubyGapRatio - textTop);
+    }
+
     private RubyLayoutSegment[] CreateRubyLayouts(
         IReadOnlyList<FuriganaSegment> segments,
         Typeface typeface,
@@ -621,18 +646,13 @@ public sealed class KaraokeTextControl : FrameworkElement
         var availableWidth = Math.Max(1, ActualWidth - 16);
         var scale = Math.Min(1, availableWidth / totalWidth);
         var baseHeight = layouts.Max(layout => layout.Base.Height);
-        var rubyHeight = layouts
-            .Where(layout => layout.Ruby is not null)
-            .Select(layout => layout.Ruby!.Height)
-            .DefaultIfEmpty(0)
-            .Max();
-        var gap = Math.Max(1, FontSize * 0.035);
-        var contentHeight = baseHeight + rubyHeight + gap;
+        var rubySpace = MeasureRubySpace(layouts, typeface, pixelsPerDip);
+        var contentHeight = baseHeight + rubySpace;
         var logicalWidth = ActualWidth / scale;
         var logicalHeight = ActualHeight / scale;
         var x = (logicalWidth - totalWidth) / 2;
         var rubyY = Math.Max(0, (logicalHeight - contentHeight) / 2);
-        var baseY = rubyY + rubyHeight + gap;
+        var baseY = rubyY + rubySpace;
 
         drawingContext.PushTransform(new ScaleTransform(scale, scale));
         foreach (var layout in layouts)
