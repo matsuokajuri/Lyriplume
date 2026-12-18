@@ -7,6 +7,12 @@ public sealed record TrackMetadata(
     TimeSpan Duration,
     string SourceAppId)
 {
+    /// <summary>
+    /// Typed by the user instead of reported by Apple Music: blank fields are
+    /// unknown and must not count against a result.
+    /// </summary>
+    public bool IsCustomQuery { get; init; }
+
     public string DisplayName => string.IsNullOrWhiteSpace(Artist)
         ? Title
         : $"{Title} — {Artist}";

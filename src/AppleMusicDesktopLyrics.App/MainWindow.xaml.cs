@@ -218,7 +218,9 @@ public partial class MainWindow : Window
             (selection.Selected is null
                 ? string.Empty
                 : $" · {selection.Selected.ProviderDisplayName}");
-        ChooseButton.IsEnabled = selection.Candidates.Count > 0;
+        // Also without any candidate: the window can search with other details.
+        ChooseButton.IsEnabled = selection.Candidates.Count > 0
+            || _coordinator.Playback.CurrentTrack is not null;
         if (!string.IsNullOrWhiteSpace(selection.StatusMessage))
         {
             LyricsViewport.ShowMessage(selection.StatusMessage);

@@ -30,13 +30,16 @@ public sealed class KugouLyricsProvider : ILyricsProvider
         TrackMetadata track,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(track.Title))
+        // Kugou expects "artist - title"; without a title, any known words.
+        var keyword = string.IsNullOrWhiteSpace(track.Title)
+            ? LyricsKeywords.For(track)
+            : string.Join(" - ", new[] { track.Artist, track.Title }
+                .Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (keyword is null)
         {
             return [];
         }
 
-        var keyword = string.Join(" - ", new[] { track.Artist, track.Title }
-            .Where(value => !string.IsNullOrWhiteSpace(value)));
         var uri = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc" +
             $"&keyword={Uri.EscapeDataString(keyword)}" +
             $"&duration={Math.Max(0, (long)Math.Round(track.Duration.TotalMilliseconds))}&hash=";

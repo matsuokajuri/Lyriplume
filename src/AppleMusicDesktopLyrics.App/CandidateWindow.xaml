@@ -35,6 +35,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
@@ -49,7 +50,71 @@
                                FontSize="12" TextWrapping="Wrap"
                                Text="选中的歌词版本会被记住。" />
                 </StackPanel>
-                <ListBox x:Name="CandidateList" Grid.Row="2"
+                <Border x:Name="CustomPanel" Grid.Row="2"
+                        Style="{StaticResource AppleCardStyle}"
+                        Margin="0,0,0,14" Visibility="Collapsed"
+                        KeyDown="CustomPanel_OnKeyDown">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="5*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="4*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="4*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="84" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Margin="1,0,0,5" FontSize="12" Text="歌名"
+                                   Foreground="{DynamicResource AppleSecondaryTextBrush}" />
+                        <TextBlock Grid.Column="2" Margin="1,0,0,5" FontSize="12" Text="歌手"
+                                   Foreground="{DynamicResource AppleSecondaryTextBrush}" />
+                        <TextBlock Grid.Column="4" Margin="1,0,0,5" FontSize="12" Text="专辑"
+                                   Foreground="{DynamicResource AppleSecondaryTextBrush}" />
+                        <TextBlock Grid.Column="6" Margin="1,0,0,5" FontSize="12" Text="时长"
+                                   Foreground="{DynamicResource AppleSecondaryTextBrush}" />
+                        <TextBox x:Name="CustomTitleBox" Grid.Row="1"
+                                 Style="{StaticResource AppleTextBoxStyle}" MinWidth="0"
+                                 AutomationProperties.Name="歌名"
+                                 TextChanged="CustomField_OnTextChanged" />
+                        <TextBox x:Name="CustomArtistBox" Grid.Row="1" Grid.Column="2"
+                                 Style="{StaticResource AppleTextBoxStyle}" MinWidth="0"
+                                 AutomationProperties.Name="歌手"
+                                 TextChanged="CustomField_OnTextChanged" />
+                        <TextBox x:Name="CustomAlbumBox" Grid.Row="1" Grid.Column="4"
+                                 Style="{StaticResource AppleTextBoxStyle}" MinWidth="0"
+                                 AutomationProperties.Name="专辑"
+                                 TextChanged="CustomField_OnTextChanged" />
+                        <TextBox x:Name="CustomDurationBox" Grid.Row="1" Grid.Column="6"
+                                 Style="{StaticResource AppleTextBoxStyle}" MinWidth="0"
+                                 AutomationProperties.Name="时长"
+                                 ToolTip="例如 3:45，或秒数 225"
+                                 TextChanged="CustomField_OnTextChanged" />
+                        <Grid Grid.Row="2" Grid.ColumnSpan="7" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CustomHintText" Margin="1,0,12,0"
+                                       VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource AppleSecondaryTextBrush}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Button Margin="0,0,10,0"
+                                        Style="{StaticResource AppleSecondaryButtonStyle}"
+                                        ToolTip="填入正在播放的歌曲信息，再按需要修改"
+                                        Click="FillCurrentButton_OnClick" Content="填入当前歌曲" />
+                                <Button x:Name="CustomSearchButton"
+                                        Style="{StaticResource ApplePrimaryButtonStyle}"
+                                        Click="CustomSearchButton_OnClick" Content="搜索歌词" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Border>
+                <ListBox x:Name="CandidateList" Grid.Row="3"
                          Padding="0" Background="Transparent" BorderThickness="0"
                          Foreground="{DynamicResource AppleTextBrush}"
                          ItemContainerStyle="{StaticResource AppleListBoxItemStyle}"
@@ -85,15 +150,19 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <Grid Grid.Row="3" Margin="0,18,0,0">
+                <Grid Grid.Row="4" Margin="0,18,0,0">
                     <StackPanel HorizontalAlignment="Left" Orientation="Horizontal">
                         <Button Margin="0,0,10,0"
                                 Style="{StaticResource AppleSecondaryButtonStyle}"
                                 Click="AutomaticButton_OnClick" Content="恢复自动匹配" />
-                        <Button x:Name="RematchButton"
+                        <Button x:Name="RematchButton" Margin="0,0,10,0"
                                 Style="{StaticResource AppleSecondaryButtonStyle}"
                                 ToolTip="重新查询全部歌词来源并重新排名；你记住的版本会保留"
                                 Click="RematchButton_OnClick" Content="重新匹配来源" />
+                        <Button x:Name="CustomToggleButton"
+                                Style="{StaticResource AppleSecondaryButtonStyle}"
+                                ToolTip="自己填写歌名、歌手、专辑或时长来查找歌词"
+                                Click="CustomToggleButton_OnClick" Content="自定义匹配" />
                     </StackPanel>
                     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
                         <Button Margin="0,0,10,0"

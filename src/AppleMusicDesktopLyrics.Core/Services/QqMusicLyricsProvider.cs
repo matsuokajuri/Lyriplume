@@ -45,14 +45,12 @@ public sealed partial class QqMusicLyricsProvider : ILyricsProvider
         TrackMetadata track,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(track.Title))
+        if (LyricsKeywords.For(track) is not { } query)
         {
             return [];
         }
 
         await EnsureSessionAsync(cancellationToken);
-        var query = string.Join(' ', new[] { track.Title, track.Artist }
-            .Where(value => !string.IsNullOrWhiteSpace(value)));
         var data = await PostApiAsync(
             "DoSearchForQQMusicLite",
             "music.search.SearchCgiService",

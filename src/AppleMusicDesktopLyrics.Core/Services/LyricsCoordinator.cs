@@ -12,6 +12,7 @@ public sealed class LyricsCoordinator : IDisposable
     private readonly INativeLyricsCandidateSource _nativeLyrics;
     private readonly NativeLyricsCandidateValidator _nativeValidator;
     private const string IncompleteSearchSuffix = "|incomplete";
+    private const string NoLyricsFoundMessage = "没有找到匹配歌词，可在“切换歌词”中自定义匹配";
     private readonly object _operationGate = new();
     private CancellationTokenSource? _trackCancellation;
     private string? _operationFingerprint;
@@ -167,7 +168,7 @@ public sealed class LyricsCoordinator : IDisposable
 
     private static string NoLyricsMessage(LyricsSearchResult search) =>
         search.IsComplete
-            ? "没有找到匹配歌词"
+            ? NoLyricsFoundMessage
             : "部分歌词源暂时无法访问，下次播放这首歌时会重新搜索";
 
     private static bool IsSameCandidate(LyricsCandidate left, LyricsCandidate right) =>
@@ -436,7 +437,7 @@ public sealed class LyricsCoordinator : IDisposable
                         null,
                         [],
                         false,
-                        "没有找到匹配歌词"));
+                        NoLyricsFoundMessage));
                     return;
                 }
             }
@@ -605,6 +606,27 @@ public sealed class LyricsCoordinator : IDisposable
     }
 
     /// <summary>
+    /// Searches every lyrics source with details typed by the user, best match
+    /// first. Nothing is shown or stored until one of the results is passed to
+    /// <see cref="SelectCandidateAsync"/>.
+    /// </summary>
+    public async Task<LyricsSearchResult> SearchCustomAsync(
+        LyricsSearchQuery query,
+        TrackMetadata playing,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (query.IsEmpty)
+        {
+            throw new ArgumentException("At least one search field is required.", nameof(query));
+        }
+
+        var track = query.ToSearchTrack(playing);
+        var search = await _providers.SearchWithStatusAsync(track, cancellationToken);
+        return search with { Candidates = _matcher.Rank(track, search.Candidates) };
+    }
+
+    /// <summary>
     /// Remembers <paramref name="candidate"/> for the track identified by
     /// <paramref name="fingerprint"/> (the track the picker was showing). It is
     /// shown only if that track is still the current one.
@@ -627,6 +649,10 @@ public sealed class LyricsCoordinator : IDisposable
         var scored = _matcher.Score(current.Track, candidate);
         PublishIfCurrent(started.Generation, current with
         {
+            // A version found by a custom search is not in the list yet.
+            Candidates = current.Candidates.Any(item => IsSameCandidate(item, candidate))
+                ? current.Candidates
+                : _matcher.Rank(current.Track, current.Candidates.Concat([candidate])),
             Selected = scored,
             Lines = _parser.Parse(scored),
             IsRememberedChoice = true,

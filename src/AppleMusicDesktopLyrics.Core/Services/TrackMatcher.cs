@@ -72,9 +72,23 @@ public sealed partial class TrackMatcher
             _ => -25
         };
 
+        // Title, artist, album and duration make up 95 points. A custom search
+        // is scored on the fields that were filled in, on the same scale.
+        var metadataScore = track.IsCustomQuery
+            ? ScoreFilledFields(
+                (track.Title, titleSimilarity, 45),
+                (track.Artist, artistSimilarity, 30),
+                (track.Album, albumSimilarity, 5),
+                (track.Duration > TimeSpan.Zero ? "filled" : null, Math.Max(0, durationScore) / 15d, 15))
+            : titleSimilarity * 45 +
+              artistSimilarity * 30 +
+              albumSimilarity * 5 +
+              durationScore;
+
         var versionPenalty = HasVersionConflict(track.Title, candidate.TrackName)
-            ? -30
-            : 0;
+            && !(track.IsCustomQuery && string.IsNullOrWhiteSpace(track.Title))
+                ? -30
+                : 0;
         var instrumentalPenalty = candidate.Instrumental
             && !ExtractVersionTags(track.Title).Contains("instrumental")
             && !ExtractVersionTags(track.Title).Contains("伴奏")
@@ -88,10 +102,7 @@ public sealed partial class TrackMatcher
                 : 0;
 
         var score =
-            titleSimilarity * 45 +
-            artistSimilarity * 30 +
-            albumSimilarity * 5 +
-            durationScore +
+            metadataScore +
             (candidate.IsSynced ? 5 : 0) +
             trustedSourceBonus +
             versionPenalty +
@@ -107,9 +118,27 @@ public sealed partial class TrackMatcher
             .Select(candidate => Score(track, candidate))
             .OrderByDescending(IsPreferredAppleMusicCandidate)
             .ThenByDescending(candidate => candidate.Score)
-            .ThenBy(candidate => Math.Abs(
-                candidate.DurationSeconds - track.Duration.TotalSeconds))
+            .ThenBy(candidate => track.IsCustomQuery && track.Duration <= TimeSpan.Zero
+                ? 0
+                : Math.Abs(candidate.DurationSeconds - track.Duration.TotalSeconds))
             .ToArray();
+
+    private static double ScoreFilledFields(
+        params ReadOnlySpan<(string? Value, double Match, double Weight)> fields)
+    {
+        var score = 0d;
+        var weight = 0d;
+        foreach (var field in fields)
+        {
+            if (!string.IsNullOrWhiteSpace(field.Value))
+            {
+                score += field.Match * field.Weight;
+                weight += field.Weight;
+            }
+        }
+
+        return weight == 0 ? 0 : score / weight * 95;
+    }
 
     private static bool IsPreferredAppleMusicCandidate(LyricsCandidate candidate) =>
         string.Equals(

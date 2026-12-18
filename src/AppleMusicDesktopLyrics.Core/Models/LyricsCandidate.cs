@@ -36,7 +36,10 @@ public sealed record LyricsCandidate(
         _ => Provider
     };
 
+    private string DurationText =>
+        $"{(int)Math.Round(DurationSeconds) / 60}:{(int)Math.Round(DurationSeconds) % 60:00}";
+
     public string DisplayName =>
-        $"[{ProviderDisplayName}] {TrackName} — {ArtistName} · {DurationSeconds / 60:0}:{DurationSeconds % 60:00}" +
+        $"[{ProviderDisplayName}] {TrackName} — {ArtistName} · {DurationText}" +
         (IsSynced ? " · 同步" : " · 静态");
 }

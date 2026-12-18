@@ -73,7 +73,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
         TrackMetadata track,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(track.Title))
+        if (LyricsKeywords.For(track) is not { } query)
         {
             return [];
         }
@@ -90,7 +90,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
             mediaUserToken,
             cancellationToken);
         var hits = await SearchCatalogAsync(
-            track,
+            query,
             storefront,
             developerToken,
             mediaUserToken,
@@ -101,11 +101,13 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
                 Hit = hit,
                 Candidate = _matcher.Score(track, hit.ToCandidate(null))
             })
-            .Where(item => item.Candidate.Score >= 55)
+            // The user picks from a custom search, which can name the song in
+            // another language or script; leave judging those to the catalog.
+            .Where(item => track.IsCustomQuery || item.Candidate.Score >= 55)
             .OrderByDescending(item => item.Candidate.Score)
             .ThenBy(item => Math.Abs(
                 item.Hit.DurationSeconds - track.Duration.TotalSeconds))
-            .Take(4)
+            .Take(track.IsCustomQuery ? 8 : 4)
             .Select(item => item.Hit)
             .ToArray();
 
@@ -162,14 +164,12 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
     }
 
     private async Task<IReadOnlyList<SongHit>> SearchCatalogAsync(
-        TrackMetadata track,
+        string query,
         StorefrontInfo storefront,
         string developerToken,
         string mediaUserToken,
         CancellationToken cancellationToken)
     {
-        var query = string.Join(' ', new[] { track.Title, track.Artist }
-            .Where(value => !string.IsNullOrWhiteSpace(value)));
         var url = ApiOrigin + "/v1/catalog/" + Uri.EscapeDataString(storefront.Id)
             + "/search?types=songs&limit=10&term=" + Uri.EscapeDataString(query)
             + "&l=" + Uri.EscapeDataString(storefront.Language);

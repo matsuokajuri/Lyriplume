@@ -39,13 +39,11 @@ public sealed class NeteaseLyricsProvider : ILyricsProvider
         TrackMetadata track,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(track.Title))
+        if (LyricsKeywords.For(track) is not { } query)
         {
             return [];
         }
 
-        var query = string.Join(' ', new[] { track.Title, track.Artist }
-            .Where(value => !string.IsNullOrWhiteSpace(value)));
         using var document = await PostEapiAsync(
             "/api/cloudsearch/pc",
             new Dictionary<string, object?>

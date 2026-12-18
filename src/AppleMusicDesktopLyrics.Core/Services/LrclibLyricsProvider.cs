@@ -108,18 +108,24 @@ public sealed class LrclibLyricsProvider : ILyricsProvider
         TrackMetadata track,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(track.Title))
+        if (LyricsKeywords.For(track) is not { } keywords)
         {
             return [];
         }
 
-        var uri = $"/api/search?track_name={Escape(track.Title)}";
-        if (!string.IsNullOrWhiteSpace(track.Artist))
+        // Field search needs a title; "q" looks in title, artist and album.
+        var uri = string.IsNullOrWhiteSpace(track.Title)
+            ? $"/api/search?q={Escape(keywords)}"
+            : $"/api/search?track_name={Escape(track.Title)}";
+        if (!string.IsNullOrWhiteSpace(track.Title) && !string.IsNullOrWhiteSpace(track.Artist))
         {
             uri += $"&artist_name={Escape(track.Artist)}";
         }
 
-        if (!string.IsNullOrWhiteSpace(track.Album))
+        // The album is an exact filter here. In a custom search with title and
+        // artist it only ranks, so an unusual album name cannot hide the song.
+        if (!string.IsNullOrWhiteSpace(track.Title) && !string.IsNullOrWhiteSpace(track.Album)
+            && (!track.IsCustomQuery || string.IsNullOrWhiteSpace(track.Artist)))
         {
             uri += $"&album_name={Escape(track.Album)}";
         }

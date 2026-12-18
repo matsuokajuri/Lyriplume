@@ -34,7 +34,9 @@ public sealed class MusixmatchLyricsProvider : ILyricsProvider
         TrackMetadata track,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(track.Title))
+        // Musixmatch searches by title and artist, not by album.
+        if (string.IsNullOrWhiteSpace(track.Title)
+            && (!track.IsCustomQuery || string.IsNullOrWhiteSpace(track.Artist)))
         {
             return [];
         }
