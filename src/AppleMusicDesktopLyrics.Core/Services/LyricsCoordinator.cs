@@ -12,6 +12,8 @@ public sealed class LyricsCoordinator : IDisposable
     private readonly INativeLyricsCandidateSource _nativeLyrics;
     private readonly NativeLyricsCandidateValidator _nativeValidator;
     private const string IncompleteSearchSuffix = "|incomplete";
+    // Songs checked for pronunciation, next to those checked for word timing.
+    private const string PronunciationCheckSuffix = "#ja-Latn";
     private const string NoLyricsFoundMessage = "没有找到匹配歌词，可在“切换歌词”中自定义匹配";
     private readonly object _operationGate = new();
     private CancellationTokenSource? _trackCancellation;
@@ -183,33 +185,46 @@ public sealed class LyricsCoordinator : IDisposable
         IEnumerable<LyricsCandidate> candidates,
         CancellationToken cancellationToken)
     {
-        // Fetched just now, so already with the word-timed preference.
-        var ids = candidates.Where(IsAppleCatalog).Select(candidate => candidate.ProviderId).ToArray();
+        // Fetched just now, so already with word timing and pronunciation.
+        var ids = candidates.Where(IsAppleCatalog)
+            .SelectMany(candidate => new[]
+            {
+                candidate.ProviderId,
+                candidate.ProviderId + PronunciationCheckSuffix
+            })
+            .ToArray();
         return ids.Length == 0
             ? Task.CompletedTask
             : _store.MarkAppleWordTimingCheckedAsync(ids, cancellationToken);
     }
 
     /// <summary>
-    /// Apple lyrics cached before word-timed lyrics were preferred are line-timed.
-    /// Such a song is fetched once more after its cached lyrics are shown; if Apple
-    /// has word timing for it, the cache is updated and the lyrics are re-shown.
-    /// A failure here leaves the cached lyrics on screen.
+    /// Apple lyrics cached by earlier versions can lack word timing, or for
+    /// Japanese how they are sung. Such a song is fetched once more after its
+    /// cached lyrics are shown; if Apple has more for it, the cache is updated and
+    /// the lyrics are re-shown. A failure here leaves the cached lyrics on screen.
     /// </summary>
-    private async Task UpgradeAppleWordTimingAsync(
+    private async Task UpgradeAppleLyricsAsync(
         long generation,
         LyricsCandidate shown,
         CancellationToken cancellationToken)
     {
-        if (!IsAppleCatalog(shown)
-            || AppleMusicCatalogLyricsProvider.HasWordTiming(shown.SyncedLyrics))
+        if (!IsAppleCatalog(shown))
         {
             return;
         }
 
+        var hadWordTiming = AppleMusicCatalogLyricsProvider.HasWordTiming(shown.SyncedLyrics);
+        var lacksPronunciation = shown.SyncedLyrics is { } lyrics
+            && !AppleMusicCatalogLyricsProvider.HasPronunciation(lyrics)
+            && lyrics.Any(character => character is >= '\u3041' and <= '\u30fa');
         try
         {
-            if (await _store.IsAppleWordTimingCheckedAsync(shown.ProviderId, cancellationToken))
+            if ((hadWordTiming
+                    || await _store.IsAppleWordTimingCheckedAsync(shown.ProviderId, cancellationToken))
+                && (!lacksPronunciation
+                    || await _store.IsAppleWordTimingCheckedAsync(
+                        shown.ProviderId + PronunciationCheckSuffix, cancellationToken)))
             {
                 return;
             }
@@ -225,8 +240,11 @@ public sealed class LyricsCoordinator : IDisposable
             }
 
             await _store.SaveCandidateAsync(fetched, cancellationToken);
-            await _store.MarkAppleWordTimingCheckedAsync([shown.ProviderId], cancellationToken);
-            if (!AppleMusicCatalogLyricsProvider.HasWordTiming(fetched.SyncedLyrics)
+            await MarkAppleCandidatesCheckedAsync([fetched], cancellationToken);
+            var gained =
+                (!hadWordTiming && AppleMusicCatalogLyricsProvider.HasWordTiming(fetched.SyncedLyrics))
+                || (lacksPronunciation && AppleMusicCatalogLyricsProvider.HasPronunciation(fetched.SyncedLyrics));
+            if (!gained
                 || CurrentSelection is not { Selected: { } selected } current
                 || !IsSameCandidate(selected, shown))
             {
@@ -354,7 +372,7 @@ public sealed class LyricsCoordinator : IDisposable
                     _parser.Parse(scoredSelection),
                     true,
                     null));
-                await UpgradeAppleWordTimingAsync(generation, scoredSelection, cancellationToken);
+                await UpgradeAppleLyricsAsync(generation, scoredSelection, cancellationToken);
                 return;
             }
 
@@ -422,7 +440,7 @@ public sealed class LyricsCoordinator : IDisposable
                         null));
                     if (cacheIsComplete)
                     {
-                        await UpgradeAppleWordTimingAsync(generation, scoredSelection, cancellationToken);
+                        await UpgradeAppleLyricsAsync(generation, scoredSelection, cancellationToken);
                         return;
                     }
 

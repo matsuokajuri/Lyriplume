@@ -369,7 +369,9 @@ public partial class MainWindow : Window
             if (_appearance.FuriganaEnabled
                 && displayLanguage == LyricsLanguage.Japanese)
             {
-                var generated = _furiganaService.CreateSegments(displayText);
+                var generated = _furiganaService.CreateSegments(
+                    displayText,
+                    displayText.Length == line.Text.Length ? line.Readings : null);
                 if (generated.Any(segment => segment.HasReading))
                 {
                     furiganaSegments = generated;

@@ -95,9 +95,10 @@ public sealed partial class LrcParser
         try
         {
             var document = XDocument.Parse(ttml, LoadOptions.PreserveWhitespace);
+            var pronunciations = FindJapanesePronunciations(document);
             var lines = document.Descendants()
                 .Where(element => element.Name.LocalName == "p")
-                .Select(ParseTtmlLine)
+                .Select(element => ParseTtmlLine(element, pronunciations))
                 .Where(line => line is not null)
                 .Cast<LyricLine>()
                 .OrderBy(line => line.Start)
@@ -113,7 +114,68 @@ public sealed partial class LrcParser
         }
     }
 
-    private static LyricLine? ParseTtmlLine(XElement element)
+    /// <summary>
+    /// Apple Music's romanisation of Japanese lyrics, by line key. Other
+    /// languages (pinyin, jyutping) are not used.
+    /// </summary>
+    private static IReadOnlyDictionary<string, XElement> FindJapanesePronunciations(XDocument document)
+    {
+        var result = new Dictionary<string, XElement>(StringComparer.Ordinal);
+        var lines = document.Descendants()
+            .Where(element => element.Name.LocalName == "transliteration"
+                && element.Attributes().Any(attribute => attribute.Name.LocalName == "lang"
+                    && attribute.Value.StartsWith("ja-Latn", StringComparison.OrdinalIgnoreCase)))
+            .Take(1)
+            .Elements();
+        foreach (var line in lines)
+        {
+            if (line.Attribute("for")?.Value is { Length: > 0 } key)
+            {
+                result.TryAdd(key, line);
+            }
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<LyricReading>? ReadPronunciation(
+        XElement line,
+        string text,
+        IReadOnlyList<LyricWord>? words,
+        IReadOnlyDictionary<string, XElement> pronunciations)
+    {
+        if (pronunciations.Count == 0
+            || line.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "key")?.Value
+                is not { } key
+            || !pronunciations.TryGetValue(key, out var pronunciation))
+        {
+            return null;
+        }
+
+        var (romaji, parts) = BuildTtmlLineText(pronunciation);
+        if (romaji.Length == 0)
+        {
+            return null;
+        }
+
+        // Timed in the same parts as the text: each part has its own reading.
+        if (words is not null && parts is not null && words.Count == parts.Count
+            && words.Zip(parts).All(pair => pair.First.Start == pair.Second.Start))
+        {
+            return words
+                .Zip(parts, (word, part) => new LyricReading(
+                    word.TextStart,
+                    word.TextLength,
+                    romaji.Substring(part.TextStart, part.TextLength)))
+                .ToArray();
+        }
+
+        return [new LyricReading(0, text.Length, romaji)];
+    }
+
+    private static LyricLine? ParseTtmlLine(
+        XElement element,
+        IReadOnlyDictionary<string, XElement> pronunciations)
     {
         var beginText = element.Attributes()
             .FirstOrDefault(attribute => attribute.Name.LocalName == "begin")?.Value;
@@ -151,7 +213,9 @@ public sealed partial class LrcParser
             .FirstOrDefault(attribute => attribute.Name.LocalName == "lang")
             ?.Value;
 
-        return new LyricLine(start, text, end, languageTag, words);
+        return new LyricLine(
+            start, text, end, languageTag, words,
+            ReadPronunciation(element, text, words, pronunciations));
     }
 
     /// <summary>

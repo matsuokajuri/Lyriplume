@@ -244,7 +244,9 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
         var url = ApiOrigin + "/v1/catalog/" + Uri.EscapeDataString(storefront.Id)
             + "/songs/" + Uri.EscapeDataString(id)
             + "?" + include + "=" + Uri.EscapeDataString("albums,lyrics,syllable-lyrics")
-            + "&l=" + Uri.EscapeDataString(storefront.Language);
+            + "&l=" + Uri.EscapeDataString(storefront.Language)
+            // Adds how Japanese lyrics are sung, for furigana.
+            + "&" + Uri.EscapeDataString("l[script]") + "=ja-Latn&extend=ttmlLocalizations";
         using var document = await SendJsonAsync(
             url,
             developerToken,
@@ -273,11 +275,13 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
     /// <summary>
     /// Prefers the word-timed variant when Apple has one. Its line timing matches
     /// the line-timed variant (checked on 22 songs: identical or within 20 ms),
-    /// so word-by-word display does not change line synchronisation.
+    /// so word-by-word display does not change line synchronisation. Without word
+    /// timing, a variant that says how the lyrics are sung is preferred.
     /// </summary>
     internal static string? ChooseTtml(string? lineTtml, string? syllableTtml)
     {
-        if (HasWordTiming(syllableTtml) && HasTimedLines(syllableTtml))
+        if ((HasWordTiming(syllableTtml) || HasPronunciation(syllableTtml))
+            && HasTimedLines(syllableTtml))
         {
             return syllableTtml;
         }
@@ -292,6 +296,10 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
 
     public static bool HasWordTiming(string? ttml) =>
         ttml is not null && ttml.Contains("itunes:timing=\"Word\"", StringComparison.Ordinal);
+
+    /// <summary>Whether the lyrics include how their Japanese text is sung.</summary>
+    public static bool HasPronunciation(string? ttml) =>
+        ttml is not null && ttml.Contains("<transliteration xml:lang=\"ja-Latn\"", StringComparison.Ordinal);
 
     private async Task<StorefrontInfo> GetStorefrontAsync(
         string developerToken,
@@ -490,13 +498,14 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
             || !relationship.TryGetProperty("data", out var data)
             || data.ValueKind != JsonValueKind.Array
             || data.GetArrayLength() == 0
-            || !data[0].TryGetProperty("attributes", out var attributes)
-            || !attributes.TryGetProperty("ttml", out var ttml))
+            || !data[0].TryGetProperty("attributes", out var attributes))
         {
             return null;
         }
 
-        return ttml.GetString();
+        return GetString(attributes, "ttmlLocalizations") is { Length: > 0 } localized
+            ? localized
+            : attributes.TryGetProperty("ttml", out var ttml) ? ttml.GetString() : null;
     }
 
     private static bool HasTimedLines(string? ttml)
