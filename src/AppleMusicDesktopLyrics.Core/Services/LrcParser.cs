@@ -213,9 +213,12 @@ public sealed partial class LrcParser
             .FirstOrDefault(attribute => attribute.Name.LocalName == "lang")
             ?.Value;
 
+        var singer = element.Attributes()
+            .FirstOrDefault(attribute => attribute.Name.LocalName == "agent")?.Value;
         return new LyricLine(
             start, text, end, languageTag, words,
-            ReadPronunciation(element, text, words, pronunciations));
+            ReadPronunciation(element, text, words, pronunciations),
+            string.IsNullOrWhiteSpace(singer) ? null : singer);
     }
 
     /// <summary>
@@ -402,9 +405,15 @@ public sealed partial class LrcParser
         for (var index = 0; index < lines.Count; index++)
         {
             var line = lines[index];
-            var estimatedEnd = line.End is not null && line.End > line.Start
-                ? line.End.Value
-                : line.Start + EstimateLineDuration(line.Text);
+            if (line.End > line.Start)
+            {
+                // Given by the source. It can lie after the start of the next
+                // line, when two voices overlap.
+                result[index] = line;
+                continue;
+            }
+
+            var estimatedEnd = line.Start + EstimateLineDuration(line.Text);
             var nextStart = lines
                 .Skip(index + 1)
                 .FirstOrDefault(candidate => candidate.Start > line.Start)?.Start;

@@ -22,8 +22,9 @@ public sealed record LyricsDisplayLine(
 
 /// <summary>
 /// Keeps every lyric line alive for the lifetime of the current selection and
-/// transitions by scrolling the retained list and updating per-line visual state.
-/// Text is never replaced while an animation is running.
+/// shows up to two of them, one per row. Each line moves to its row on its own, so
+/// that while two voices sing, one row can change without the other. Text is never
+/// replaced while an animation is running.
 /// </summary>
 public sealed class RetainedLyricsControl : Grid
 {
@@ -35,14 +36,14 @@ public sealed class RetainedLyricsControl : Grid
     private const double DefaultFutureLineOpacity = 0.78;
     private static readonly Duration OpacityDuration =
         new(TimeSpan.FromMilliseconds(400));
+    // A line leaving the lower row makes way for another line in the same place.
+    private static readonly Duration ReplacedOpacityDuration =
+        new(TimeSpan.FromMilliseconds(180));
+    // Where a line starts from that enters the upper row without having been the
+    // preview, in line heights.
+    private const double DirectEntryOffset = 0.35;
 
     private readonly Canvas _lineCanvas = new();
-    private readonly TranslateTransform _scrollTransform = new();
-    private readonly SpringValue _scrollSpring = new(
-        0,
-        0.9,
-        Math.Sqrt(170) * 2.2,
-        170);
     private readonly List<LineVisual> _lines = [];
     private readonly Dictionary<LyricsLanguage, MediaFontFamily> _fontFamilies = [];
     private TimeSpan? _lastRenderingTime;
@@ -57,7 +58,7 @@ public sealed class RetainedLyricsControl : Grid
         Interval = TimeSpan.FromSeconds(1.0 / 30)
     };
     private long _lastVisualDiagnosticsTimestamp;
-    private int _activeIndex = -1;
+    private LyricsStage? _stage;
     private double _futureLineScale = DefaultFutureLineScale;
     private double _currentOpacity = 1;
     private double _futureLineOpacity = DefaultFutureLineOpacity;
@@ -72,7 +73,6 @@ public sealed class RetainedLyricsControl : Grid
     {
         ClipToBounds = true;
         IsHitTestVisible = false;
-        _lineCanvas.RenderTransform = _scrollTransform;
         Children.Add(_lineCanvas);
         SizeChanged += (_, _) => UpdateLineWidths();
         Loaded += OnLoaded;
@@ -146,10 +146,8 @@ public sealed class RetainedLyricsControl : Grid
         StopAnimations();
         _lineCanvas.Children.Clear();
         _lines.Clear();
-        _activeIndex = -1;
+        _stage = null;
         StopReveal();
-        _scrollTransform.Y = 0;
-        _scrollSpring.SetPosition(0);
         _hasFurigana = materializedLines.Any(line =>
             line.FuriganaSegments?.Any(segment => segment.HasReading) == true);
         RecalculateLineSlotHeight();
@@ -157,12 +155,10 @@ public sealed class RetainedLyricsControl : Grid
         foreach (var line in materializedLines)
         {
             var visual = CreateLineVisual(line);
-            Canvas.SetTop(visual.Container, _lines.Count * _lineSlotHeight);
             _lineCanvas.Children.Add(visual.Container);
             _lines.Add(visual);
         }
 
-        _lineCanvas.Height = _lines.Count * _lineSlotHeight;
         UpdateLineWidths();
     }
 
@@ -172,76 +168,155 @@ public sealed class RetainedLyricsControl : Grid
         ShowIndex(0, false);
     }
 
-    public void ShowIndex(int index, bool animate)
+    /// <summary>Shows one line as the current one and the line after it as the
+    /// preview.</summary>
+    public void ShowIndex(int index, bool animate) => ShowStage(
+        new LyricsStage(TimeSpan.Zero, index, index + 1 < _lines.Count ? index + 1 : -1, false),
+        animate);
+
+    public void ShowStage(LyricsStage stage, bool animate)
     {
-        if (index < 0 || index >= _lines.Count || index == _activeIndex)
+        if (stage.Top < 0 || stage.Top >= _lines.Count || stage.Bottom >= _lines.Count
+            || stage == _stage)
         {
             return;
         }
 
-        var shouldAnimate = animate && _activeIndex >= 0;
-        // Earlier lines stay sung (words risen) while they fade out, the new
-        // current line starts unsung, later lines are at rest.
-        for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
+        var previous = _stage;
+        var shouldAnimate = animate && previous is not null;
+        var newest = NewestSung(stage);
+        var isForward = previous is null || newest >= NewestSung(previous);
+        _stage = stage;
+        StopReveal();
+        for (var index = 0; index < _lines.Count; index++)
         {
-            var visual = _lines[lineIndex];
-            if (!visual.Highlight.HasWordTiming)
+            var visual = _lines[index];
+            var placement = PlacementOf(stage, index);
+            var before = visual.Placement;
+            visual.Placement = placement;
+            if (placement == LinePlacement.None)
             {
+                Leave(visual, before, isForward, shouldAnimate);
+                // The line after the shown ones is laid out ahead of time.
+                SetVisible(visual, before != LinePlacement.None || index == Math.Max(newest, stage.Bottom) + 1);
+                SetRevealState(visual, index < newest ? RevealState.Sung : RevealState.Rest);
                 continue;
             }
 
-            foreach (var layer in (ReadOnlySpan<KaraokeTextControl>)[visual.Highlight, visual.Secondary])
+            SetVisible(visual, true);
+            if (before == LinePlacement.None)
             {
-                if (lineIndex < index)
-                {
-                    layer.CompleteReveal();
-                }
-                else if (lineIndex == index)
-                {
-                    layer.ResetReveal();
-                }
-                else
-                {
-                    layer.ClearReveal();
-                }
+                MoveTo(visual, EntryPosition(placement, isForward), false);
+            }
+
+            MoveTo(visual, RowPosition(placement), shouldAnimate);
+            AnimateScale(visual, TargetScale(placement), shouldAnimate);
+            AnimateOpacity(visual.Highlight, HighlightOpacity(placement), shouldAnimate);
+            AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, placement), shouldAnimate);
+            if (!IsSung(placement))
+            {
+                SetRevealState(visual, RevealState.Rest);
+            }
+            else if (!IsSung(before))
+            {
+                SetRevealState(visual, RevealState.Unsung);
             }
         }
-
-        StopReveal();
-        AnimateScrollTo(-index * _lineSlotHeight, shouldAnimate);
-        for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
-        {
-            var isCurrent = lineIndex == index;
-            var isNext = lineIndex == index + 1;
-            var visual = _lines[lineIndex];
-            UpdateLineVisibility(visual, lineIndex, index);
-            AnimateScale(
-                visual,
-                isCurrent ? 1 : isNext ? _futureLineScale : 0.96,
-                shouldAnimate);
-            AnimateOpacity(
-                visual.Highlight,
-                isCurrent ? _currentOpacity : 0,
-                shouldAnimate);
-            AnimateOpacity(
-                visual.Secondary,
-                SecondaryOpacity(visual, isCurrent, isNext),
-                shouldAnimate);
-        }
-
-        _activeIndex = index;
     }
 
-    /// <summary>
-    /// Only the lines that can be on screen take part in layout and rendering:
-    /// the previous one (fading out while the list scrolls), the current one
-    /// and the next two. Animated transitions move by one line at most.
-    /// </summary>
-    private static void UpdateLineVisibility(LineVisual visual, int lineIndex, int activeIndex)
+    private static int NewestSung(LyricsStage stage) =>
+        stage.BottomIsSung ? Math.Max(stage.Top, stage.Bottom) : stage.Top;
+
+    private static LinePlacement PlacementOf(LyricsStage stage, int index) =>
+        index == stage.Top ? LinePlacement.Top
+        : index != stage.Bottom ? LinePlacement.None
+        : stage.BottomIsSung ? LinePlacement.Bottom
+        : LinePlacement.Preview;
+
+    private static bool IsSung(LinePlacement placement) =>
+        placement is LinePlacement.Top or LinePlacement.Bottom;
+
+    private double RowPosition(LinePlacement placement) =>
+        placement == LinePlacement.Top ? 0 : _lineSlotHeight;
+
+    private double EntryPosition(LinePlacement placement, bool isForward) => placement switch
     {
-        var visibility = lineIndex >= activeIndex - 1 && lineIndex <= activeIndex + 2
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        LinePlacement.Top => _lineSlotHeight * (isForward ? DirectEntryOffset : -1),
+        _ => _lineSlotHeight * 2
+    };
+
+    private double TargetScale(LinePlacement placement) =>
+        placement == LinePlacement.Preview ? _futureLineScale : 1;
+
+    private double HighlightOpacity(LinePlacement placement) =>
+        IsSung(placement) ? _currentOpacity : 0;
+
+    // A word-timed current line shows its not-yet-sung text as the next line
+    // looks (colour and opacity), next to the progressively revealed highlight.
+    private double SecondaryOpacity(LineVisual visual, LinePlacement placement) =>
+        placement == LinePlacement.Preview || (IsSung(placement) && visual.Highlight.HasWordTiming)
+            ? _futureLineOpacity
+            : 0;
+
+    private void Leave(LineVisual visual, LinePlacement before, bool isForward, bool animate)
+    {
+        var duration = OpacityDuration;
+        if (before == LinePlacement.Top)
+        {
+            MoveTo(visual, isForward ? -_lineSlotHeight : _lineSlotHeight, animate);
+        }
+        else if (before != LinePlacement.None)
+        {
+            MoveTo(visual, isForward ? _lineSlotHeight : _lineSlotHeight * 2, animate);
+            duration = ReplacedOpacityDuration;
+        }
+
+        if (before != LinePlacement.None)
+        {
+            // Below full size only where the line moves away as it fades.
+            AnimateScale(visual, before == LinePlacement.Preview ? _futureLineScale : 0.96, animate);
+        }
+
+        AnimateOpacity(visual.Highlight, 0, animate, duration);
+        AnimateOpacity(visual.Secondary, 0, animate, duration);
+    }
+
+    private enum RevealState
+    {
+        Rest,
+        Unsung,
+        Sung
+    }
+
+    private static void SetRevealState(LineVisual visual, RevealState state)
+    {
+        if (!visual.Highlight.HasWordTiming)
+        {
+            return;
+        }
+
+        foreach (var layer in (ReadOnlySpan<KaraokeTextControl>)[visual.Highlight, visual.Secondary])
+        {
+            switch (state)
+            {
+                // Sung lines keep their risen words while they fade out.
+                case RevealState.Sung:
+                    layer.CompleteReveal();
+                    break;
+                case RevealState.Unsung:
+                    layer.ResetReveal();
+                    break;
+                default:
+                    layer.ClearReveal();
+                    break;
+            }
+        }
+    }
+
+    // Only lines that can be on screen take part in layout and rendering.
+    private static void SetVisible(LineVisual visual, bool isVisible)
+    {
+        var visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
         if (visual.Container.Visibility != visibility)
         {
             visual.Container.Visibility = visibility;
@@ -249,23 +324,13 @@ public sealed class RetainedLyricsControl : Grid
     }
 
     /// <summary>
-    /// Advances the word-by-word fill of the current line. Called with the lyric
-    /// position on every overlay update; while playing, a 30 Hz timer keeps
-    /// the fill moving until the line's last word ends.
+    /// Advances the word-by-word fill of the lines being sung. Called with the
+    /// lyric position on every overlay update; while playing, a 30 Hz timer keeps
+    /// the fill moving until the last word ends.
     /// </summary>
     public void UpdatePlayback(TimeSpan position, bool isPlaying)
     {
-        if (_activeIndex < 0 || _activeIndex >= _lines.Count
-            || !_lines[_activeIndex].Highlight.HasWordTiming)
-        {
-            StopReveal();
-            return;
-        }
-
-        var visual = _lines[_activeIndex];
-        visual.Highlight.SetReveal(position);
-        visual.Secondary.SetReveal(position);
-        if (isPlaying && position < visual.Highlight.MotionEnd)
+        if (RevealSungLines(position) && isPlaying)
         {
             _revealAnimating = true;
             if (_isLoaded && !_revealTimer.IsEnabled)
@@ -276,6 +341,31 @@ public sealed class RetainedLyricsControl : Grid
         else
         {
             StopReveal();
+        }
+    }
+
+    /// <returns>Whether any word is still to be sung or settling.</returns>
+    private bool RevealSungLines(TimeSpan position)
+    {
+        if (_stage is not { } stage)
+        {
+            return false;
+        }
+
+        var continues = Reveal(stage.Top);
+        return (stage.BottomIsSung && Reveal(stage.Bottom)) || continues;
+
+        bool Reveal(int index)
+        {
+            var visual = _lines[index];
+            if (!visual.Highlight.HasWordTiming)
+            {
+                return false;
+            }
+
+            visual.Highlight.SetReveal(position);
+            visual.Secondary.SetReveal(position);
+            return position < visual.Highlight.MotionEnd;
         }
     }
 
@@ -290,34 +380,20 @@ public sealed class RetainedLyricsControl : Grid
     private void AdvanceReveal()
     {
         if (!_revealAnimating || PlaybackPositionSource is not { } positionSource
-            || _activeIndex < 0 || _activeIndex >= _lines.Count)
-        {
-            StopReveal();
-            return;
-        }
-
-        var visual = _lines[_activeIndex];
-        var position = positionSource();
-        visual.Highlight.SetReveal(position);
-        visual.Secondary.SetReveal(position);
-        if (position >= visual.Highlight.MotionEnd)
+            || !RevealSungLines(positionSource()))
         {
             StopReveal();
         }
     }
 
-    // A word-timed current line shows its not-yet-sung text as the next line
-    // looks (colour and opacity), next to the progressively revealed highlight.
-    private double SecondaryOpacity(LineVisual visual, bool isCurrent, bool isNext) =>
-        (isCurrent && visual.Highlight.HasWordTiming) || isNext ? _futureLineOpacity : 0;
-
     private LineVisual CreateLineVisual(LyricsDisplayLine line)
     {
         var scale = new ScaleTransform(0.96, 0.96);
+        var offset = new TranslateTransform();
         var container = new Grid
         {
             Height = _lineSlotHeight,
-            RenderTransform = scale,
+            RenderTransform = new TransformGroup { Children = { scale, offset } },
             RenderTransformOrigin = new System.Windows.Point(0.5, 0.5),
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed
@@ -350,6 +426,8 @@ public sealed class RetainedLyricsControl : Grid
             secondary,
             scale,
             new SpringValue(0.96, 2, 25, 100),
+            offset,
+            new SpringValue(0, 0.9, Math.Sqrt(170) * 2.2, 170),
             line.Language);
     }
 
@@ -427,20 +505,17 @@ public sealed class RetainedLyricsControl : Grid
 
     private void ApplyCurrentVisualState()
     {
-        if (_activeIndex < 0)
+        foreach (var visual in _lines)
         {
-            return;
-        }
+            if (visual.Placement == LinePlacement.None)
+            {
+                continue;
+            }
 
-        for (var lineIndex = 0; lineIndex < _lines.Count; lineIndex++)
-        {
-            var visual = _lines[lineIndex];
-            var isCurrent = lineIndex == _activeIndex;
-            var isNext = lineIndex == _activeIndex + 1;
-            UpdateLineVisibility(visual, lineIndex, _activeIndex);
-            AnimateScale(visual, isCurrent ? 1 : isNext ? _futureLineScale : 0.96, false);
-            AnimateOpacity(visual.Highlight, isCurrent ? _currentOpacity : 0, false);
-            AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, isCurrent, isNext), false);
+            MoveTo(visual, RowPosition(visual.Placement), false);
+            AnimateScale(visual, TargetScale(visual.Placement), false);
+            AnimateOpacity(visual.Highlight, HighlightOpacity(visual.Placement), false);
+            AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, visual.Placement), false);
         }
     }
 
@@ -474,32 +549,22 @@ public sealed class RetainedLyricsControl : Grid
 
     private void UpdateLineLayout()
     {
-        for (var index = 0; index < _lines.Count; index++)
+        foreach (var visual in _lines)
         {
-            var visual = _lines[index];
             visual.Container.Height = _lineSlotHeight;
-            Canvas.SetTop(visual.Container, index * _lineSlotHeight);
-        }
-
-        _lineCanvas.Height = _lines.Count * _lineSlotHeight;
-        if (_activeIndex >= 0)
-        {
-            var target = -_activeIndex * _lineSlotHeight;
-            _scrollSpring.SetPosition(target);
-            _scrollTransform.Y = target;
         }
     }
 
-    private void AnimateScrollTo(double target, bool animate)
+    private void MoveTo(LineVisual visual, double target, bool animate)
     {
         if (!animate)
         {
-            _scrollSpring.SetPosition(target);
-            _scrollTransform.Y = target;
+            visual.OffsetSpring.SetPosition(target);
+            visual.Offset.Y = target;
             return;
         }
 
-        _scrollSpring.SetTargetPosition(target);
+        visual.OffsetSpring.SetTargetPosition(target);
         EnsureRendering();
     }
 
@@ -517,7 +582,11 @@ public sealed class RetainedLyricsControl : Grid
         EnsureRendering();
     }
 
-    private static void AnimateOpacity(UIElement element, double target, bool animate)
+    private static void AnimateOpacity(
+        UIElement element,
+        double target,
+        bool animate,
+        Duration? duration = null)
     {
         var current = element.Opacity;
         element.BeginAnimation(OpacityProperty, null);
@@ -527,10 +596,14 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
-        element.BeginAnimation(OpacityProperty, CreateOpacityAnimation(current, target));
+        element.BeginAnimation(OpacityProperty, CreateOpacityAnimation(
+            current, target, duration ?? OpacityDuration));
     }
 
-    private static DoubleAnimationUsingKeyFrames CreateOpacityAnimation(double from, double to)
+    private static DoubleAnimationUsingKeyFrames CreateOpacityAnimation(
+        double from,
+        double to,
+        Duration duration)
     {
         // AMLL uses the CSS default "ease" curve for lyric-line opacity.
         // KeySpline is the WPF equivalent of cubic-bezier(.25, .1, .25, 1).
@@ -543,7 +616,7 @@ public sealed class RetainedLyricsControl : Grid
             KeyTime.FromTimeSpan(TimeSpan.Zero)));
         animation.KeyFrames.Add(new SplineDoubleKeyFrame(
             to,
-            KeyTime.FromTimeSpan(OpacityDuration.TimeSpan),
+            KeyTime.FromTimeSpan(duration.TimeSpan),
             new KeySpline(0.25, 0.1, 0.25, 1)));
         return animation;
     }
@@ -598,14 +671,9 @@ public sealed class RetainedLyricsControl : Grid
 
     private bool AreSpringsSettled()
     {
-        if (!_scrollSpring.IsSettled)
-        {
-            return false;
-        }
-
         foreach (var visual in _lines)
         {
-            if (!visual.ScaleSpring.IsSettled)
+            if (!visual.ScaleSpring.IsSettled || !visual.OffsetSpring.IsSettled)
             {
                 return false;
             }
@@ -634,10 +702,14 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
-        _scrollSpring.Update(delta);
-        _scrollTransform.Y = _scrollSpring.CurrentPosition;
         foreach (var visual in _lines)
         {
+            if (!visual.OffsetSpring.IsSettled)
+            {
+                visual.OffsetSpring.Update(delta);
+                visual.Offset.Y = visual.OffsetSpring.CurrentPosition;
+            }
+
             if (visual.ScaleSpring.IsSettled)
             {
                 continue;
@@ -661,16 +733,15 @@ public sealed class RetainedLyricsControl : Grid
             StopRendering();
             PlaybackDiagnostics.Write("ui.visual-settled", new
             {
-                activeIndex = _activeIndex,
-                scrollY = _scrollTransform.Y,
-                expectedScrollY = -_activeIndex * _lineSlotHeight
+                activeIndex = _stage?.Top ?? -1,
+                activeOffset = _stage is { } shown ? _lines[shown.Top].Offset.Y : 0
             });
         }
     }
 
     private void WriteVisualDiagnostics()
     {
-        if (!PlaybackDiagnostics.Enabled || _activeIndex < 0)
+        if (!PlaybackDiagnostics.Enabled || _stage is not { } stage)
         {
             return;
         }
@@ -684,14 +755,15 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         _lastVisualDiagnosticsTimestamp = timestamp;
-        var active = _lines[_activeIndex];
-        var previous = _activeIndex > 0 ? _lines[_activeIndex - 1] : null;
-        var next = _activeIndex + 1 < _lines.Count ? _lines[_activeIndex + 1] : null;
+        var active = _lines[stage.Top];
+        var previous = stage.Top > 0 ? _lines[stage.Top - 1] : null;
+        var next = stage.Bottom >= 0 ? _lines[stage.Bottom] : null;
         PlaybackDiagnostics.Write("ui.visual-frame", new
         {
-            activeIndex = _activeIndex,
+            activeIndex = stage.Top,
             activeText = active.Highlight.Text,
-            scrollY = _scrollTransform.Y,
+            bottomIsSung = stage.BottomIsSung,
+            activeOffset = active.Offset.Y,
             activeHighlightOpacity = active.Highlight.Opacity,
             activeSecondaryOpacity = active.Secondary.Opacity,
             activeScale = active.Scale.ScaleX,
@@ -717,7 +789,23 @@ public sealed class RetainedLyricsControl : Grid
         KaraokeTextControl Secondary,
         ScaleTransform Scale,
         SpringValue ScaleSpring,
-        LyricsLanguage Language);
+        TranslateTransform Offset,
+        SpringValue OffsetSpring,
+        LyricsLanguage Language)
+    {
+        public LinePlacement Placement { get; set; }
+    }
+
+    private enum LinePlacement
+    {
+        None,
+        // Sung, in the upper row.
+        Top,
+        // Sung at the same time as the upper row.
+        Bottom,
+        // The next line, small, in the lower row.
+        Preview
+    }
 
     /// <summary>
     /// Analytic damped spring that preserves velocity when its target changes.

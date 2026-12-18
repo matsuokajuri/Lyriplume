@@ -37,7 +37,9 @@ public partial class MainWindow : Window
     private SettingsWindow? _settingsWindow;
     private TrayMenuWindow? _trayMenuWindow;
     private LyricsAppearanceSettings _appearance = new();
-    private int _displayedLyricIndex = int.MinValue;
+    // What the two lyric rows show over time (see LyricsStaging).
+    private IReadOnlyList<LyricsStage> _stages = [];
+    private int _displayedStage = int.MinValue;
     private bool _isLocked;
     private bool _clickThroughEnabled;
     private bool _disposed;
@@ -210,7 +212,7 @@ public partial class MainWindow : Window
         // A newer selection replaces any pending transient notice.
         _transientMessageTimer?.Stop();
         _transientMessageTimer = null;
-        _displayedLyricIndex = int.MinValue;
+        _displayedStage = int.MinValue;
         _lastLyricsPosition = null;
         _displayEntries.Clear();
         _hasJapaneseLyrics = false;
@@ -283,7 +285,8 @@ public partial class MainWindow : Window
         var previousLyricsPosition = _lastLyricsPosition;
         _lastLyricsPosition = lyricsPosition;
         var position = lyricsPosition;
-        var index = ResolveDisplayIndex(position);
+        var stageIndex = LyricsStaging.Find(_stages, position);
+        var stage = _stages[stageIndex];
         var now = Stopwatch.GetTimestamp();
         if (PlaybackDiagnostics.Enabled
             && (_lastDiagnosticsSampleTimestamp == 0
@@ -296,13 +299,14 @@ public partial class MainWindow : Window
                 isPlaying = _coordinator.Playback.IsPlaying,
                 lyricsPositionMilliseconds = lyricsPosition.TotalMilliseconds,
                 animationPositionMilliseconds = position.TotalMilliseconds,
-                resolvedIndex = index,
-                displayedIndex = _displayedLyricIndex,
-                resolvedLineStartMilliseconds = _displayEntries[index].Start.TotalMilliseconds
+                resolvedIndex = stage.Top,
+                resolvedStage = stageIndex,
+                displayedStage = _displayedStage,
+                resolvedLineStartMilliseconds = _displayEntries[stage.Top].Start.TotalMilliseconds
             });
         }
 
-        if (index == _displayedLyricIndex)
+        if (stageIndex == _displayedStage)
         {
             LyricsViewport.UpdatePlayback(lyricsPosition, isPlaying);
             return;
@@ -313,22 +317,25 @@ public partial class MainWindow : Window
             : lyricsPosition - previousLyricsPosition.Value;
         var isTimelineDiscontinuity = previousLyricsPosition is not null
             && positionDelta.Duration() >= TimeSpan.FromSeconds(1.5);
-        var shouldAnimate = _displayedLyricIndex != int.MinValue
+        var shouldAnimate = _displayedStage != int.MinValue
             && !isTimelineDiscontinuity
-            && Math.Abs(index - _displayedLyricIndex) == 1;
+            && Math.Abs(stageIndex - _displayedStage) == 1;
         PlaybackDiagnostics.Write("ui.line-change", new
         {
-            previousIndex = _displayedLyricIndex,
-            index,
+            previousStage = _displayedStage,
+            stage = stageIndex,
+            index = stage.Top,
+            lowerIndex = stage.Bottom,
+            lowerIsSung = stage.BottomIsSung,
             lyricsPositionMilliseconds = lyricsPosition.TotalMilliseconds,
             animationPositionMilliseconds = position.TotalMilliseconds,
-            lineStartMilliseconds = _displayEntries[index].Start.TotalMilliseconds,
+            lineStartMilliseconds = _displayEntries[stage.Top].Start.TotalMilliseconds,
             positionDeltaMilliseconds = positionDelta.TotalMilliseconds,
             isTimelineDiscontinuity,
             animate = shouldAnimate
         });
-        LyricsViewport.ShowIndex(index, shouldAnimate);
-        _displayedLyricIndex = index;
+        LyricsViewport.ShowStage(stage, shouldAnimate);
+        _displayedStage = stageIndex;
         LyricsViewport.UpdatePlayback(lyricsPosition, isPlaying);
     }
 
@@ -354,6 +361,7 @@ public partial class MainWindow : Window
                 interludeLanguage));
         }
 
+        var sungUntil = TimeSpan.Zero;
         for (var index = 0; index < selection.Lines.Count; index++)
         {
             var line = selection.Lines[index];
@@ -391,21 +399,28 @@ public partial class MainWindow : Window
                 displayText,
                 displayLanguage,
                 furiganaSegments,
-                words));
+                words,
+                line.End,
+                line.Singer));
 
             var nextStart = index + 1 < selection.Lines.Count
                 ? selection.Lines[index + 1].Start
                 : selection.Track.Duration;
+            // Another voice can still be singing an earlier line.
             var lineEnd = line.End ?? nextStart;
-            if (nextStart > lineEnd && nextStart - lineEnd > InterludeThreshold)
+            sungUntil = lineEnd > sungUntil ? lineEnd : sungUntil;
+            if (nextStart > sungUntil && nextStart - sungUntil > InterludeThreshold)
             {
                 _displayEntries.Add(new LyricsDisplayEntry(
-                    lineEnd,
+                    sungUntil,
                     "•••",
                     interludeLanguage));
             }
         }
 
+        _stages = LyricsStaging.Build(_displayEntries
+            .Select(entry => new StagedLine(entry.Start, entry.End, entry.Singer))
+            .ToArray());
         if (PlaybackDiagnostics.Enabled)
         {
             PlaybackDiagnostics.Write("lyrics.language", new
@@ -417,28 +432,6 @@ public partial class MainWindow : Window
                     .ToDictionary(group => group.Key.ToString(), group => group.Count())
             });
         }
-    }
-
-    private int ResolveDisplayIndex(TimeSpan position)
-    {
-        var low = 0;
-        var high = _displayEntries.Count - 1;
-        var answer = 0;
-        while (low <= high)
-        {
-            var middle = low + (high - low) / 2;
-            if (_displayEntries[middle].Start <= position)
-            {
-                answer = middle;
-                low = middle + 1;
-            }
-            else
-            {
-                high = middle - 1;
-            }
-        }
-
-        return answer;
     }
 
     private void ChooseButton_OnClick(object sender, RoutedEventArgs e) => OpenCandidateWindow();
@@ -756,7 +749,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _displayedLyricIndex = int.MinValue;
+        _displayedStage = int.MinValue;
         _displayEntries.Clear();
         BuildDisplayEntries(selection);
         LyricsViewport.SetLines(_displayEntries.Select(entry =>
@@ -1227,5 +1220,7 @@ public partial class MainWindow : Window
         string Text,
         LyricsLanguage Language,
         IReadOnlyList<FuriganaSegment>? FuriganaSegments = null,
-        IReadOnlyList<LyricWord>? Words = null);
+        IReadOnlyList<LyricWord>? Words = null,
+        TimeSpan? End = null,
+        string? Singer = null);
 }
