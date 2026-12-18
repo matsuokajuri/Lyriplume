@@ -18,7 +18,11 @@ public sealed record LyricsDisplayLine(
     string Text,
     LyricsLanguage Language,
     IReadOnlyList<FuriganaSegment>? FuriganaSegments = null,
-    IReadOnlyList<LyricWord>? Words = null);
+    IReadOnlyList<LyricWord>? Words = null)
+{
+    /// <summary>Set for an interlude, shown as three dots instead of text.</summary>
+    public (TimeSpan Start, TimeSpan End)? Interlude { get; init; }
+}
 
 /// <summary>
 /// Keeps every lyric line alive for the lifetime of the current selection and
@@ -134,6 +138,7 @@ public sealed class RetainedLyricsControl : Grid
         {
             ApplyAppearance(visual.Highlight, HighlightBrush, visual.Language);
             ApplyAppearance(visual.Secondary, SecondaryBrush, visual.Language);
+            ApplyAppearance(visual.Dots);
         }
 
         UpdateLineLayout();
@@ -213,6 +218,7 @@ public sealed class RetainedLyricsControl : Grid
             AnimateScale(visual, TargetScale(placement), shouldAnimate);
             AnimateOpacity(visual.Highlight, HighlightOpacity(placement), shouldAnimate);
             AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, placement), shouldAnimate);
+            AnimateDots(visual, 1, shouldAnimate, OpacityDuration);
             if (!IsSung(placement))
             {
                 SetRevealState(visual, RevealState.Rest);
@@ -279,6 +285,15 @@ public sealed class RetainedLyricsControl : Grid
 
         AnimateOpacity(visual.Highlight, 0, animate, duration);
         AnimateOpacity(visual.Secondary, 0, animate, duration);
+        AnimateDots(visual, 0, animate, duration);
+    }
+
+    private static void AnimateDots(LineVisual visual, double opacity, bool animate, Duration duration)
+    {
+        if (visual.Dots is { } dots)
+        {
+            AnimateOpacity(dots, opacity, animate, duration);
+        }
     }
 
     private enum RevealState
@@ -290,6 +305,11 @@ public sealed class RetainedLyricsControl : Grid
 
     private static void SetRevealState(LineVisual visual, RevealState state)
     {
+        if (state != RevealState.Sung)
+        {
+            visual.Dots?.Reset();
+        }
+
         if (!visual.Highlight.HasWordTiming)
         {
             return;
@@ -358,6 +378,12 @@ public sealed class RetainedLyricsControl : Grid
         bool Reveal(int index)
         {
             var visual = _lines[index];
+            if (visual.Dots is { } dots)
+            {
+                dots.Show(position);
+                return position < dots.End;
+            }
+
             if (!visual.Highlight.HasWordTiming)
             {
                 return false;
@@ -420,10 +446,19 @@ public sealed class RetainedLyricsControl : Grid
         secondary.WordMotionEnabled = _wordMotionEnabled;
         container.Children.Add(secondary);
         container.Children.Add(highlight);
+        InterludeDotsControl? dots = null;
+        if (line.Interlude is { } interlude)
+        {
+            dots = new InterludeDotsControl(interlude.Start, interlude.End) { Opacity = 0 };
+            ApplyAppearance(dots);
+            container.Children.Add(dots);
+        }
+
         return new LineVisual(
             container,
             highlight,
             secondary,
+            dots,
             scale,
             new SpringValue(0.96, 2, 25, 100),
             offset,
@@ -462,6 +497,23 @@ public sealed class RetainedLyricsControl : Grid
         text.StrokeBrush = StrokeBrush;
         text.StrokeThickness = _strokeThickness;
         text.Effect = _textEffect;
+    }
+
+    private void ApplyAppearance(InterludeDotsControl? dots)
+    {
+        if (dots is null)
+        {
+            return;
+        }
+
+        dots.Effect = _textEffect;
+        dots.ApplyAppearance(
+            _currentFontSize,
+            SecondaryBrush,
+            _futureLineOpacity,
+            HighlightBrush,
+            _currentOpacity,
+            _strokeThickness > 0 ? new System.Windows.Media.Pen(StrokeBrush, _strokeThickness) : null);
     }
 
     private MediaFontFamily ResolveFontFamily(LyricsLanguage language)
@@ -780,6 +832,7 @@ public sealed class RetainedLyricsControl : Grid
         {
             visual.Highlight.BeginAnimation(OpacityProperty, null);
             visual.Secondary.BeginAnimation(OpacityProperty, null);
+            visual.Dots?.BeginAnimation(OpacityProperty, null);
         }
     }
 
@@ -787,6 +840,7 @@ public sealed class RetainedLyricsControl : Grid
         Grid Container,
         KaraokeTextControl Highlight,
         KaraokeTextControl Secondary,
+        InterludeDotsControl? Dots,
         ScaleTransform Scale,
         SpringValue ScaleSpring,
         TranslateTransform Offset,

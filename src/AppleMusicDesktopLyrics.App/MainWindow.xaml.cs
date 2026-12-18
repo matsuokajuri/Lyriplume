@@ -19,7 +19,6 @@ public partial class MainWindow : Window
     private const int WmHotkey = 0x0312;
     private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
-    private static readonly TimeSpan InterludeThreshold = TimeSpan.FromSeconds(5);
 
     private readonly LyricsCoordinator _coordinator = new(
         new AppleMusicPlaybackSource(new AppleMusicProgressPositionObserver(),
@@ -236,12 +235,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                LyricsViewport.SetLines(_displayEntries.Select(entry =>
-                    new LyricsDisplayLine(
-                        entry.Text,
-                        entry.Language,
-                        entry.FuriganaSegments,
-                        entry.Words)));
+                ShowDisplayEntries();
                 UpdateCurrentLine();
             }
         }
@@ -339,6 +333,19 @@ public partial class MainWindow : Window
         LyricsViewport.UpdatePlayback(lyricsPosition, isPlaying);
     }
 
+    private void ShowDisplayEntries() =>
+        LyricsViewport.SetLines(_displayEntries.Select(entry =>
+            new LyricsDisplayLine(
+                entry.Text,
+                entry.Language,
+                entry.FuriganaSegments,
+                entry.Words)
+            {
+                Interlude = entry is { IsInterlude: true, End: { } end }
+                    ? (entry.Start, end)
+                    : null
+            }));
+
     private void BuildDisplayEntries(LyricsSelection selection)
     {
         if (selection.Lines.Count == 0)
@@ -357,8 +364,10 @@ public partial class MainWindow : Window
         {
             _displayEntries.Add(new LyricsDisplayEntry(
                 TimeSpan.Zero,
-                firstStart > InterludeThreshold ? "•••" : "♪",
-                interludeLanguage));
+                firstStart >= InterludeMotion.MinimumDuration ? string.Empty : "♪",
+                interludeLanguage,
+                End: firstStart,
+                IsInterlude: firstStart >= InterludeMotion.MinimumDuration));
         }
 
         var sungUntil = TimeSpan.Zero;
@@ -409,12 +418,14 @@ public partial class MainWindow : Window
             // Another voice can still be singing an earlier line.
             var lineEnd = line.End ?? nextStart;
             sungUntil = lineEnd > sungUntil ? lineEnd : sungUntil;
-            if (nextStart > sungUntil && nextStart - sungUntil > InterludeThreshold)
+            if (nextStart - sungUntil >= InterludeMotion.MinimumDuration)
             {
                 _displayEntries.Add(new LyricsDisplayEntry(
                     sungUntil,
-                    "•••",
-                    interludeLanguage));
+                    string.Empty,
+                    interludeLanguage,
+                    End: nextStart,
+                    IsInterlude: true));
             }
         }
 
@@ -752,12 +763,7 @@ public partial class MainWindow : Window
         _displayedStage = int.MinValue;
         _displayEntries.Clear();
         BuildDisplayEntries(selection);
-        LyricsViewport.SetLines(_displayEntries.Select(entry =>
-            new LyricsDisplayLine(
-                entry.Text,
-                entry.Language,
-                entry.FuriganaSegments,
-                entry.Words)));
+        ShowDisplayEntries();
         UpdateCurrentLine();
     }
 
@@ -1222,5 +1228,6 @@ public partial class MainWindow : Window
         IReadOnlyList<FuriganaSegment>? FuriganaSegments = null,
         IReadOnlyList<LyricWord>? Words = null,
         TimeSpan? End = null,
-        string? Singer = null);
+        string? Singer = null,
+        bool IsInterlude = false);
 }
