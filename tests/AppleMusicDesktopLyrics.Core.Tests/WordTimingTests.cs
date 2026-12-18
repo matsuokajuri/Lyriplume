@@ -147,6 +147,65 @@ public sealed class WordTimingTests
         Assert.True(emphasis > 0);
     }
 
+    [Theory]
+    [InlineData("一二三四", "一|二|三|四", "0 1 2 3 4")]
+    [InlineData("きゃっと", "きゃ|っ|と", "0 1.333 2.667 4")]
+    [InlineData("スーパー", "スー|パー", "0 2 4")]
+    [InlineData("「光る」", "「光|る」", "0 2 4")]
+    [InlineData("사랑해", "사|랑|해", "0 1.333 2.667 4")]
+    [InlineData("LOVEする", "LOVE|す|る", "0 2 3 4")]
+    [InlineData("𠮷野", "𠮷|野", "0 2 4")]
+    public void CharactersTimedTogetherShareTheTimeEvenly(string text, string parts, string times)
+    {
+        var word = new LyricWord(TimeSpan.Zero, TimeSpan.FromSeconds(4), 0, text.Length, IsBackground: true);
+
+        var split = LyricWordSplitter.Split(text, [word]);
+
+        Assert.Equal(
+            parts.Split('|'),
+            split.Select(part => text.Substring(part.TextStart, part.TextLength)));
+        var expected = times.Split(' ')
+            .Select(value => double.Parse(value, System.Globalization.CultureInfo.InvariantCulture))
+            .ToArray();
+        Assert.Equal(expected[..^1], split.Select(part => Math.Round(part.Start.TotalSeconds, 3)));
+        Assert.Equal(expected[1..], split.Select(part => Math.Round(part.End.TotalSeconds, 3)));
+        Assert.Equal(word.End, split[^1].End);
+        Assert.All(split, part => Assert.True(part.IsBackground));
+    }
+
+    [Fact]
+    public void WordsThatNeedNoSplitAreKept()
+    {
+        var english = _parser.ParseSynced(WordTtml)[1];
+        Assert.Same(english.Words, LyricWordSplitter.Split(english.Text, english.Words!));
+
+        // Only the two-character word changes.
+        var chinese = _parser.ParseSynced(CjkWordTtml).Single();
+        var split = LyricWordSplitter.Split(chinese.Text, chinese.Words!);
+        Assert.Equal([(0, 1), (1, 1), (2, 1), (3, 1)], split.Select(word => (word.TextStart, word.TextLength)));
+        Assert.Equal(chinese.Words![0], split[0]);
+        Assert.Equal(chinese.Words[2], split[3]);
+        Assert.Equal(split[1].End, split[2].Start);
+    }
+
+    [Fact]
+    public void CharactersUnderOneReadingSwellOnce()
+    {
+        LyricWord[] words =
+        [
+            new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1.5), 0, 1),
+            new(TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(2), 1, 1)
+        ];
+        var piece = Assert.Single(WordMotion.Pieces(words, 2, [(0, 2)]));
+
+        var levels = Enumerable.Range(0, 31)
+            .Select(step => WordMotion.Evaluate(words, piece, TimeSpan.FromSeconds(1.2 + step * 0.025)).Emphasis)
+            .ToArray();
+
+        // No dip where the second character takes over.
+        Assert.All(levels, level => Assert.Equal(levels[0], level, 6));
+    }
+
     [Fact]
     public async Task CachedLineTimedAppleLyricsAreUpgradedOnce()
     {

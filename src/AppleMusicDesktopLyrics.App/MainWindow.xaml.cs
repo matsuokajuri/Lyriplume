@@ -382,7 +382,7 @@ public partial class MainWindow : Window
             var words = _appearance.WordByWordEnabled
                 && line.Words is { Count: > 0 }
                 && displayText.Length == line.Text.Length
-                    ? line.Words
+                    ? LyricWordSplitter.Split(line.Text, line.Words)
                     : null;
             _displayEntries.Add(new LyricsDisplayEntry(
                 line.Start,

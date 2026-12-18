@@ -19,6 +19,8 @@ public static class WordMotion
     private const double MinimumRiseSeconds = 0.25;
     private const double MinimumAttackSeconds = 0.06;
     private const double MaximumAttackSeconds = 0.18;
+    // Words of one piece sung this close together swell as one.
+    private static readonly TimeSpan JoinedGap = TimeSpan.FromSeconds(0.05);
 
     /// <returns>0 before the word starts, rising to 1 as it is sung; stays 1.</returns>
     public static double Rise(TimeSpan start, TimeSpan end, TimeSpan position)
@@ -55,7 +57,8 @@ public static class WordMotion
     }
 
     /// <summary>Rise and swell of a piece: it rises over the span of its words
-    /// and swells with whichever of them is being sung.</summary>
+    /// and swells while they are sung, once for words that follow each other
+    /// directly rather than once per word.</summary>
     public static (double Rise, double Emphasis) Evaluate(
         IReadOnlyList<LyricWord> words,
         WordPiece piece,
@@ -66,18 +69,29 @@ public static class WordMotion
             return (0, 0);
         }
 
-        var start = TimeSpan.MaxValue;
-        var end = TimeSpan.MinValue;
+        // Words are stored in text order, which within a piece is sung order.
+        var first = words[piece.WordIndices[0]];
+        var start = first.Start;
+        var end = first.End;
+        var (sungStart, sungEnd) = (first.Start, first.End);
         var emphasis = 0d;
-        foreach (var index in piece.WordIndices)
+        for (var index = 1; index < piece.WordIndices.Count; index++)
         {
-            var word = words[index];
+            var word = words[piece.WordIndices[index]];
             start = word.Start < start ? word.Start : start;
             end = word.End > end ? word.End : end;
-            emphasis = Math.Max(emphasis, Emphasis(word.Start, word.End, position));
+            if (word.Start >= sungStart && word.Start <= sungEnd + JoinedGap)
+            {
+                sungEnd = word.End > sungEnd ? word.End : sungEnd;
+            }
+            else
+            {
+                emphasis = Math.Max(emphasis, Emphasis(sungStart, sungEnd, position));
+                (sungStart, sungEnd) = (word.Start, word.End);
+            }
         }
 
-        return (Rise(start, end, position), emphasis);
+        return (Rise(start, end, position), Math.Max(emphasis, Emphasis(sungStart, sungEnd, position)));
     }
 
     /// <summary>
