@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
-    $ExecutablePath = Join-Path $repoRoot 'src\AppleMusicDesktopLyrics.App\bin\Release\net10.0-windows10.0.19041.0\AppleMusicDesktopLyrics.App.exe'
+    $ExecutablePath = Join-Path $repoRoot 'src\Lyriplume.App\bin\Release\net10.0-windows10.0.19041.0\Lyriplume.exe'
 }
 if ([string]::IsNullOrWhiteSpace($DiagnosticsPath)) {
     $DiagnosticsPath = Join-Path $repoRoot 'artifacts\diagnostics\playback.jsonl'
@@ -27,7 +27,7 @@ $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
 $startInfo.FileName = $executablePath
 $startInfo.WorkingDirectory = [System.IO.Path]::GetDirectoryName($executablePath)
 $startInfo.UseShellExecute = $false
-$startInfo.EnvironmentVariables['AMDL_DIAGNOSTICS_PATH'] = $diagnosticsPath
+$startInfo.EnvironmentVariables['LYRIPLUME_DIAGNOSTICS_PATH'] = $diagnosticsPath
 
 $process = [System.Diagnostics.Process]::Start($startInfo)
 if ($null -eq $process) {

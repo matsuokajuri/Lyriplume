@@ -1,10 +1,10 @@
 <div align="center">
 
-# Apple Music 데스크톱 가사
+# Lyriplume
 
 Windows의 Apple Music에 맞춰 바탕 화면에 가사 표시: 단어별 강조, 후리가나, 듀엣
 
-[![최신 버전](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![최신 버전](https://img.shields.io/github/v/release/matsuokajuri/Lyriplume?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=0088ff)](https://github.com/matsuokajuri/Lyriplume/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -12,11 +12,11 @@ Windows의 Apple Music에 맞춰 바탕 화면에 가사 표시: 단어별 강�
 
 <img src="docs/images/word-by-word.webp" alt="노래에 맞춰 단어가 차례로 물들며 떠오르고 빛나는 모습" width="760">
 
-**[설치 프로그램 다운로드](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)**
+**[설치 프로그램 다운로드](https://github.com/matsuokajuri/Lyriplume/releases/latest)**
 
 </div>
 
-> 비공식 프로그램입니다. Apple이나 가사 서비스 업체와는 관련이 없습니다. ‘Apple Music’은 Apple Inc.의 상표입니다.
+> 비공식 프로그램입니다. Apple이나 가사 서비스 업체와는 관련이 없습니다. ‘Apple Music’은 Apple Inc.의 상표입니다. 버전 2.3까지의 이름은 ‘Apple Music 데스크톱 가사’였습니다.
 
 ## 특징
 
@@ -33,7 +33,7 @@ Windows의 Apple Music에 맞춰 바탕 화면에 가사 표시: 단어별 강�
 ## 설치
 
 1. 64비트 Windows 10(2004 이상) 또는 Windows 11과 Microsoft Store의 Apple Music 앱이 필요합니다. 지금까지는 Windows 11에서만 실제로 확인했습니다.
-2. [릴리스 페이지](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)에서 `AppleMusicDesktopLyrics-Setup-…-win-x64.exe`를 내려받아 실행합니다. .NET을 따로 설치할 필요는 없습니다.
+2. [릴리스 페이지](https://github.com/matsuokajuri/Lyriplume/releases/latest)에서 `Lyriplume-Setup-…-win-x64.exe`를 내려받아 실행합니다. .NET을 따로 설치할 필요는 없습니다.
 3. Apple Music에서 곡을 재생하면 화면 아래쪽에 가사가 나타납니다.
 
 설치 프로그램에 코드 서명이 없어 ‘Windows의 PC 보호’ 화면이 나타날 수 있습니다. 이 저장소의 릴리스 페이지에서 받은 파일인지 확인한 뒤 ‘추가 정보’ → ‘실행’을 선택하세요. 릴리스 페이지의 SHA256과 비교하거나 [직접 빌드](#직접-빌드)할 수도 있습니다.
@@ -80,7 +80,7 @@ Windows의 Apple Music에 맞춰 바탕 화면에 가사 표시: 단어별 강�
 - 가사를 찾을 때 현재 곡의 제목, 아티스트, 앨범, 길이를 위에 적힌 출처로 보냅니다. 직접 검색할 때는 입력한 내용을 보냅니다. AMLL TTML DB만은 사용자의 컴퓨터에서 검색합니다. 곡 목록을 GitHub에서 하루에 한 번까지만 내려받고, 그다음에는 일치하는 가사만 내려받습니다.
 - `media-user-token`은 Apple의 `amp-api.music.apple.com`으로만 보냅니다. Windows DPAPI로 암호화해 저장하며 로그에 남기지 않습니다. 설정에는 Apple Music 프로필의 이름과 사진이 표시되지만, 메모리에만 두고 저장하지 않습니다.
 - 시간을 맞추기 위해 Apple Music 창의 재생 막대와 소리가 나고 있는지를 읽습니다. 오디오 내용이나 Apple Music의 메모리는 읽지 않습니다.
-- 통계, 원격 분석, 자동 업데이트가 없습니다. 설정과 가사 캐시는 `%LOCALAPPDATA%\AppleMusicDesktopLyrics`에 있으며, 이 폴더를 삭제하면 모두 지워집니다.
+- 통계, 원격 분석, 자동 업데이트가 없습니다. 설정과 가사 캐시는 `%LOCALAPPDATA%\Lyriplume`에 있으며, 이 폴더를 삭제하면 모두 지워집니다.
 
 ## 사용하기 전에
 
@@ -94,12 +94,12 @@ Windows의 Apple Music에 맞춰 바탕 화면에 가사 표시: 단어별 강�
 [.NET 10 SDK](https://dotnet.microsoft.com/download)가 필요합니다.
 
 ```powershell
-dotnet run --project .\src\AppleMusicDesktopLyrics.App -c Release
+dotnet run --project .\src\Lyriplume.App -c Release
 ```
 
 테스트는 `dotnet test`로 실행합니다. 설치 프로그램은 `.\scripts\Build-Installer.ps1`로 만들며 Inno Setup 6이 필요합니다.
 
-동작과 타이밍 원리, 코드 구조는 [별도 문서](docs/details.md)(중국어)에 정리되어 있습니다. 번역이 어색한 부분이 있으면 issue로 알려 주시거나 `src/AppleMusicDesktopLyrics.Core/Localization/Strings`의 JSON 파일을 직접 고쳐 주세요.
+동작과 타이밍 원리, 코드 구조는 [별도 문서](docs/details.md)(중국어)에 정리되어 있습니다. 번역이 어색한 부분이 있으면 issue로 알려 주시거나 `src/Lyriplume.Core/Localization/Strings`의 JSON 파일을 직접 고쳐 주세요.
 
 ## 라이선스와 감사의 말
 

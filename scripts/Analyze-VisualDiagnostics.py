@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Align a desktop recording with AMDL diagnostics and verify rendered lyric handoffs."""
+"""Align a desktop recording with Lyriplume diagnostics and verify rendered lyric handoffs."""
 
 from __future__ import annotations
 
@@ -231,9 +231,9 @@ def extract_sample_frames(
 
 
 def run_ocr(repo_root: Path, frame_dir: Path) -> list[dict]:
-    project = repo_root / "tools" / "AppleMusicDesktopLyrics.VisualVerifier" / "AppleMusicDesktopLyrics.VisualVerifier.csproj"
+    project = repo_root / "tools" / "Lyriplume.VisualVerifier" / "Lyriplume.VisualVerifier.csproj"
     run(["dotnet", "build", str(project), "-c", "Release", "--nologo"])
-    executable = project.parent / "bin" / "Release" / "net10.0-windows10.0.19041.0" / "AppleMusicDesktopLyrics.VisualVerifier.exe"
+    executable = project.parent / "bin" / "Release" / "net10.0-windows10.0.19041.0" / "Lyriplume.VisualVerifier.exe"
     completed = run([str(executable), "batch", str(frame_dir)], capture=True)
     return [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
 

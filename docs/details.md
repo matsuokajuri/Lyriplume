@@ -2,6 +2,14 @@
 
 项目介绍和安装方法见 [README](../README.zh-Hans.md)。
 
+## 名称
+
+中文和日语名称是“歌羽”（日语读作“うたばね”），其他语言用 Lyriplume。2.3 及更早版本叫“Apple Music 桌面歌词”（AppleMusicDesktopLyrics）。从旧版本升级时：
+
+- 安装包先运行旧版本自己的卸载程序，只删除旧版本安装的文件和快捷方式，再装到 `Lyriplume` 文件夹；开机启动的设置保留
+- 程序首次启动时把 `%LOCALAPPDATA%\AppleMusicDesktopLyrics` 整个改名为 `%LOCALAPPDATA%\Lyriplume`；文件夹正在使用、改不了名时先用旧的，下次启动再试
+- 授权令牌的加密标识、单实例标记和开机启动项仍使用旧名称，否则已保存的授权无法解密，新旧两个版本也可能同时运行
+
 ## 功能细节
 
 - Apple Music 开始播放或切歌时自动刷新元数据和歌词
@@ -50,7 +58,7 @@ Apple Music 通过系统媒体会话只发布整秒位置，而且每次发布�
 核心程序不会读取其他进程。外部候选来源可以把一次只读快照写到：
 
 ```text
-%LOCALAPPDATA%\AppleMusicDesktopLyrics\native-lyrics-candidate.json
+%LOCALAPPDATA%\Lyriplume\native-lyrics-candidate.json
 ```
 
 JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专辑、时长、
@@ -64,21 +72,21 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
 
 ## 添加界面语言
 
-界面文字在 `src/AppleMusicDesktopLyrics.Core/Localization/Strings`，每种语言一个 JSON 文件。
+界面文字在 `src/Lyriplume.Core/Localization/Strings`，每种语言一个 JSON 文件。
 添加一种语言：
 
 1. 复制 `en.json`，以语言标签命名（例如 `fr.json`），翻译其中的文字；`{0}` 这样的占位符要原样保留。
    `language.name` 填该语言自己的名称。
 2. 把标签加进 `UiText.Languages`；文字需要特定字体时，在 `InterfaceLanguage.Apply` 中指定。
-3. 在 `installer/AppleMusicDesktopLyrics.iss` 的 `[InstallDelete]` 中加上这种语言的快捷方式名称；安装脚本改动后用 `scripts/Test-Installer.ps1` 验证。
-4. 在 `SatelliteResourceLanguages`（App 的 csproj）和 `installer/AppleMusicDesktopLyrics.iss` 中加上同一种语言。
+3. 在 `installer/Lyriplume.iss` 的 `[InstallDelete]` 中加上这种语言的快捷方式名称；安装脚本改动后用 `scripts/Test-Installer.ps1` 验证。
+4. 在 `SatelliteResourceLanguages`（App 的 csproj）和 `installer/Lyriplume.iss` 中加上同一种语言。
 5. 运行两个测试项目：它们会检查文字是否齐全、占位符是否一致，以及每个窗口能否放得下。
 
 改进现有翻译只需要改对应的 JSON 文件。
 
 ## 界面规范
 
-所有窗口只使用 `src/AppleMusicDesktopLyrics.App/Styles/Controls.xaml` 里的样式和 `Controls` 里的控件，不在窗口里单独定颜色和字号。
+所有窗口只使用 `src/Lyriplume.App/Styles/Controls.xaml` 里的样式和 `Controls` 里的控件，不在窗口里单独定颜色和字号。
 
 - 颜色在 `AppThemeManager.Palette`，每种都有深色和浅色；叠在其他表面上的颜色是半透明的。强调色是新版 Apple Music 的蓝色（深色 `#0091FF`、浅色 `#0088FF`），只用于选中、开关、滑块和主要按钮。
 - 字号只有 20（页面标题）、13（正文）、11（说明）；间距是 4 的倍数；圆角为 10（分组）、6（控件）或圆形。
@@ -89,13 +97,13 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
 
 ## 项目结构
 
-- `src/AppleMusicDesktopLyrics.App`：WPF 悬浮层、设置、候选窗口、托盘交互，以及进度条和音频会话观察器
-- `src/AppleMusicDesktopLyrics.Core`：媒体会话与播放时钟、歌词源、匹配、LRC/TTML 解析、语言识别、振假名与 SQLite 记忆
-- `tests/AppleMusicDesktopLyrics.Core.Tests`：xUnit 单元测试（`dotnet test`），不需要 Apple Music 运行
-- `tests/AppleMusicDesktopLyrics.App.Tests`：界面测试，真实创建歌词控件和各个窗口并检查显示结果；窗口都在屏幕外，不读写用户数据，可以在程序运行时执行
-- `tools/AppleMusicDesktopLyrics.Probe`：实时诊断工具：读取当前曲目和歌词（默认）、
+- `src/Lyriplume.App`：WPF 悬浮层、设置、候选窗口、托盘交互，以及进度条和音频会话观察器
+- `src/Lyriplume.Core`：媒体会话与播放时钟、歌词源、匹配、LRC/TTML 解析、语言识别、振假名与 SQLite 记忆
+- `tests/Lyriplume.Core.Tests`：xUnit 单元测试（`dotnet test`），不需要 Apple Music 运行
+- `tests/Lyriplume.App.Tests`：界面测试，真实创建歌词控件和各个窗口并检查显示结果；窗口都在屏幕外，不读写用户数据，可以在程序运行时执行
+- `tools/Lyriplume.Probe`：实时诊断工具：读取当前曲目和歌词（默认）、
   `--verify-cached-apple-ttml`（检查本机缓存）、`--smoke-providers`（联网检查各歌词源）、
   `--watch-playback-clock <秒> <日志>`（无界面运行播放时钟并记录诊断）、
   `--replay-clock-phase <日志>`（用诊断日志重放相位推算）
-- `tools/AppleMusicDesktopLyrics.VisualVerifier`：配合 `scripts/Analyze-VisualDiagnostics.py` 做录屏换行校验
+- `tools/Lyriplume.VisualVerifier`：配合 `scripts/Analyze-VisualDiagnostics.py` 做录屏换行校验
 - `installer`、`scripts`：安装包脚本、播放诊断脚本和项目页图片的生成脚本；`docs`：本文档、时间同步与视觉回归的分析记录

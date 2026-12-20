@@ -1,10 +1,10 @@
 <div align="center">
 
-# Apple Music Desktop Lyrics
+# Lyriplume
 
 Floating lyrics for Apple Music on Windows: word by word, with furigana and duets
 
-[![Latest release](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=release&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/matsuokajuri/Lyriplume?label=release&color=0088ff)](https://github.com/matsuokajuri/Lyriplume/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -12,11 +12,11 @@ Floating lyrics for Apple Music on Windows: word by word, with furigana and duet
 
 <img src="docs/images/word-by-word.webp" alt="Each word lights up, rises and glows as it is sung" width="760">
 
-**[Download the installer](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)**
+**[Download the installer](https://github.com/matsuokajuri/Lyriplume/releases/latest)**
 
 </div>
 
-> Unofficial. Not affiliated with Apple or any lyrics service. Apple Music is a trademark of Apple Inc.
+> Unofficial. Not affiliated with Apple or any lyrics service. Apple Music is a trademark of Apple Inc. Until version 2.3 the app was called Apple Music Desktop Lyrics.
 
 ## Features
 
@@ -33,7 +33,7 @@ Floating lyrics for Apple Music on Windows: word by word, with furigana and duet
 ## Install
 
 1. You need 64-bit Windows 10 (2004 or later) or Windows 11, and the Apple Music app from the Microsoft Store. So far it has only been tested on Windows 11.
-2. Download `AppleMusicDesktopLyrics-Setup-…-win-x64.exe` from the [releases](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest) and run it. .NET does not need to be installed.
+2. Download `Lyriplume-Setup-…-win-x64.exe` from the [releases](https://github.com/matsuokajuri/Lyriplume/releases/latest) and run it. .NET does not need to be installed.
 3. Play a song in Apple Music. The lyrics appear at the bottom of the screen.
 
 The installer is not signed, so Windows may say that it “protected your PC”. Once you have made sure that the file comes from this repository's releases, choose “More info” → “Run anyway”. You can also compare the SHA256 given with the release, or [build it yourself](#build-it-yourself).
@@ -80,7 +80,7 @@ No, only with the Apple Music app from the Microsoft Store.
 - To find lyrics, the title, artist, album and length of the current song are sent to the sources listed above. A custom search sends what you typed. AMLL TTML DB is searched on your own computer instead: the app downloads its list of songs from GitHub, at most once a day, and then only the lyrics that fit.
 - `media-user-token` is only sent to Apple's `amp-api.music.apple.com`. It is stored encrypted with Windows DPAPI and never logged. The settings show the name and picture of your Apple Music profile; these are only kept in memory.
 - For timing, the app reads the progress bar of the Apple Music window and whether Apple Music is making sound. It does not read the audio itself or the memory of Apple Music.
-- No statistics, telemetry or automatic updates. Settings and cached lyrics are in `%LOCALAPPDATA%\AppleMusicDesktopLyrics`; deleting that folder removes everything.
+- No statistics, telemetry or automatic updates. Settings and cached lyrics are in `%LOCALAPPDATA%\Lyriplume`; deleting that folder removes everything.
 
 ## Before you use it
 
@@ -94,12 +94,12 @@ No, only with the Apple Music app from the Microsoft Store.
 Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```powershell
-dotnet run --project .\src\AppleMusicDesktopLyrics.App -c Release
+dotnet run --project .\src\Lyriplume.App -c Release
 ```
 
 `dotnet test` runs the tests. `.\scripts\Build-Installer.ps1` builds the installer and needs Inno Setup 6.
 
-[Details of the behavior, the timing and the code](docs/details.md) are in Chinese. Corrections to the translations are welcome: they are plain JSON files in `src/AppleMusicDesktopLyrics.Core/Localization/Strings`.
+[Details of the behavior, the timing and the code](docs/details.md) are in Chinese. Corrections to the translations are welcome: they are plain JSON files in `src/Lyriplume.Core/Localization/Strings`.
 
 ## License and credits
 

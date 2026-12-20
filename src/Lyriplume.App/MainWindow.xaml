@@ -1,0 +1,201 @@
+<Window x:Class="Lyriplume.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Lyriplume.App"
+        Title="{local:Text app.name}"
+        Width="720"
+        Height="150"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style x:Key="BarButton" TargetType="Button">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Foreground" Value="{DynamicResource AppleOverlayTextBrush}" />
+            <Setter Property="FontFamily" Value="{StaticResource IconFontFamily}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Border x:Name="Hover" Background="{DynamicResource AppleOverlayHoverBrush}" CornerRadius="14" Opacity="0" />
+                            <ContentPresenter x:Name="Face" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              RenderTransformOrigin="0.5,0.5">
+                                <ContentPresenter.RenderTransform>
+                                    <ScaleTransform />
+                                </ContentPresenter.RenderTransform>
+                            </ContentPresenter>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Hover" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Face" Storyboard.TargetProperty="RenderTransform.ScaleX" To="0.86" Duration="0:0:0.06" />
+                                            <DoubleAnimation Storyboard.TargetName="Face" Storyboard.TargetProperty="RenderTransform.ScaleY" To="0.86" Duration="0:0:0.06" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Face" Storyboard.TargetProperty="RenderTransform.ScaleX" To="1" Duration="0:0:0.18" />
+                                            <DoubleAnimation Storyboard.TargetName="Face" Storyboard.TargetProperty="RenderTransform.ScaleY" To="1" Duration="0:0:0.18" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Face" Property="Opacity" Value="0.35" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="BarDivider" TargetType="Border">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="Margin" Value="6,0" />
+            <Setter Property="Background" Value="{DynamicResource AppleOverlayBarBorderBrush}" />
+        </Style>
+    </Window.Resources>
+
+    <!-- The window is as wide as the screen; what the pointer reacts to is as wide as
+         the lyrics (HoverBackground). The rest has no background and lets clicks through. -->
+    <Grid x:Name="OverlayRoot"
+          MouseEnter="OverlayRoot_OnMouseEnter"
+          MouseLeave="OverlayRoot_OnMouseLeave"
+          MouseLeftButtonDown="OverlayRoot_OnMouseLeftButtonDown">
+        <!-- Dark in both themes: the lyrics are light. -->
+        <Border x:Name="HoverBackground"
+                Margin="0,4"
+                HorizontalAlignment="Center"
+                Background="#A6131316"
+                BorderBrush="#26FFFFFF"
+                BorderThickness="1"
+                CornerRadius="16"
+                Opacity="0" />
+
+        <Grid Margin="18,5,18,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="40" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <local:RetainedLyricsControl x:Name="LyricsViewport"
+                                         Grid.Row="1" />
+
+            <Border x:Name="Toolbar"
+                    Height="34"
+                    Margin="0,6,0,0"
+                    Padding="5,0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Top"
+                    Background="{DynamicResource AppleOverlayBarBrush}"
+                    BorderBrush="{DynamicResource AppleOverlayBarBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="17"
+                    Opacity="0"
+                    IsHitTestVisible="False">
+                <StackPanel x:Name="ToolbarPanel" Orientation="Horizontal">
+                    <Button Style="{StaticResource BarButton}" ToolTip="{local:Text overlay.previous}"
+                            Click="PreviousButton_OnClick" Content="&#xE892;" />
+                    <Button x:Name="PlayPauseButton" Style="{StaticResource BarButton}" ToolTip="{local:Text overlay.playPause}"
+                            Click="PlayPauseButton_OnClick" Content="&#xE768;" />
+                    <Button Style="{StaticResource BarButton}" ToolTip="{local:Text overlay.next}"
+                            Click="NextButton_OnClick" Content="&#xE893;" />
+                    <Border Style="{StaticResource BarDivider}" />
+                    <Button x:Name="DelayButton" Width="26" Style="{StaticResource BarButton}" FontSize="11"
+                            ToolTip="{local:Text overlay.delay}" Click="DelayButton_OnClick" Content="&#xE949;" />
+                    <Button x:Name="OffsetIndicator" Width="NaN" MinWidth="48" Style="{StaticResource BarButton}"
+                            FontFamily="{DynamicResource AppleFontFamily}" FontSize="12" Typography.NumeralAlignment="Tabular"
+                            ToolTip="{local:Text overlay.offsetHint}" Click="OffsetIndicator_OnClick" />
+                    <Button x:Name="AdvanceButton" Width="26" Style="{StaticResource BarButton}" FontSize="11"
+                            ToolTip="{local:Text overlay.advance}" Click="AdvanceButton_OnClick" Content="&#xE948;" />
+                    <Border Style="{StaticResource BarDivider}" />
+                    <Button x:Name="FuriganaButton" Style="{StaticResource BarButton}" FontFamily="Yu Gothic UI, Meiryo UI"
+                            FontSize="15" FontWeight="SemiBold" IsEnabled="False"
+                            ToolTip="{local:Text overlay.furigana.unavailable}" Click="FuriganaButton_OnClick" Content="あ" />
+                    <Button x:Name="ChooseButton" Style="{StaticResource BarButton}" ToolTip="{local:Text common.chooseSource}"
+                            Click="ChooseButton_OnClick" Content="&#xE8FD;" />
+                    <Border Style="{StaticResource BarDivider}" />
+                    <Button x:Name="SettingsButton" Style="{StaticResource BarButton}" ToolTip="{local:Text common.settings}"
+                            Click="SettingsButton_OnClick" Content="&#xE713;" />
+                    <Button Style="{StaticResource BarButton}" ToolTip="{local:Text overlay.lock}"
+                            Click="LockButton_OnClick" Content="&#xE72E;" />
+                    <Button Style="{StaticResource BarButton}" FontSize="12" ToolTip="{local:Text overlay.hide}"
+                            Click="HideButton_OnClick" Content="&#xE711;" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Button x:Name="UnlockButton"
+                Width="36"
+                Height="36"
+                Margin="0,9,0,0"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Style="{StaticResource BarButton}"
+                FontSize="16"
+                Visibility="Collapsed"
+                ToolTip="{local:Text overlay.unlock}"
+                Click="UnlockButton_OnClick"
+                Content="&#xE785;">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Grid>
+                        <Border Background="{DynamicResource AppleOverlayBarBrush}" BorderBrush="{DynamicResource AppleOverlayBarBorderBrush}"
+                                BorderThickness="1" CornerRadius="18">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="10" ShadowDepth="2" Direction="270" Opacity="0.35" />
+                            </Border.Effect>
+                        </Border>
+                        <Border x:Name="Hover" Margin="1" Background="{DynamicResource AppleOverlayHoverBrush}" CornerRadius="17" Opacity="0" />
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Hover" Property="Opacity" Value="1" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Button.Template>
+        </Button>
+
+        <Border x:Name="VisualSyncMarker"
+                Width="10"
+                Height="10"
+                Margin="2"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Background="#FFFF00FF"
+                IsHitTestVisible="False"
+                Visibility="Collapsed" />
+    </Grid>
+</Window>

@@ -14,10 +14,10 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$projectPath = Join-Path $repoRoot 'src\AppleMusicDesktopLyrics.App\AppleMusicDesktopLyrics.App.csproj'
+$projectPath = Join-Path $repoRoot 'src\Lyriplume.App\Lyriplume.App.csproj'
 $publishDirectory = Join-Path $repoRoot "artifacts\publish\$Runtime"
 $installerDirectory = Join-Path $repoRoot 'artifacts\installer'
-$installerScript = Join-Path $repoRoot 'installer\AppleMusicDesktopLyrics.iss'
+$installerScript = Join-Path $repoRoot 'installer\Lyriplume.iss'
 
 if (-not $Version) {
     $buildProps = [xml](Get-Content -LiteralPath (Join-Path $repoRoot 'Directory.Build.props') -Raw)
@@ -73,7 +73,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish 失败，退出代码：$LASTEXITCODE"
 }
 
-$publishedExe = Join-Path $publishDirectory 'AppleMusicDesktopLyrics.App.exe'
+$publishedExe = Join-Path $publishDirectory 'Lyriplume.exe'
 if (-not (Test-Path -LiteralPath $publishedExe)) {
     throw "发布目录中缺少主程序：$publishedExe"
 }
@@ -88,7 +88,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup 编译失败，退出代码：$LASTEXITCODE"
 }
 
-$installerPath = Join-Path $installerDirectory "AppleMusicDesktopLyrics-Setup-$Version-win-x64.exe"
+$installerPath = Join-Path $installerDirectory "Lyriplume-Setup-$Version-win-x64.exe"
 if (-not (Test-Path -LiteralPath $installerPath)) {
     throw "未找到生成的安装包：$installerPath"
 }

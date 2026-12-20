@@ -1,10 +1,10 @@
 <div align="center">
 
-# Apple Music デスクトップ歌詞
+# 歌羽
 
-Windows の Apple Music に合わせて歌詞をデスクトップに表示：単語ごとのハイライト、ふりがな、デュエット
+うたばね / Lyriplume · Windows の Apple Music に合わせて歌詞をデスクトップに表示：単語ごとのハイライト、ふりがな、デュエット
 
-[![最新版](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%E6%9C%80%E6%96%B0%E7%89%88&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![最新版](https://img.shields.io/github/v/release/matsuokajuri/Lyriplume?label=%E6%9C%80%E6%96%B0%E7%89%88&color=0088ff)](https://github.com/matsuokajuri/Lyriplume/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -12,11 +12,11 @@ Windows の Apple Music に合わせて歌詞をデスクトップに表示：�
 
 <img src="docs/images/word-by-word.webp" alt="歌に合わせて単語が順に色づき、浮き上がって光る" width="760">
 
-**[インストーラーをダウンロード](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)**
+**[インストーラーをダウンロード](https://github.com/matsuokajuri/Lyriplume/releases/latest)**
 
 </div>
 
-> 非公式のソフトウェアです。Apple および歌詞サービス各社とは関係ありません。「Apple Music」は Apple Inc. の商標です。
+> 非公式のソフトウェアです。Apple および歌詞サービス各社とは関係ありません。「Apple Music」は Apple Inc. の商標です。バージョン 2.3 までの名称は「Apple Music デスクトップ歌詞」でした。
 
 ## 特長
 
@@ -33,7 +33,7 @@ Windows の Apple Music に合わせて歌詞をデスクトップに表示：�
 ## インストール
 
 1. 64 ビット版の Windows 10（2004 以降）または Windows 11 と、Microsoft Store の Apple Music アプリが必要です。動作を確認しているのは今のところ Windows 11 だけです。
-2. [リリースページ](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)から `AppleMusicDesktopLyrics-Setup-…-win-x64.exe` をダウンロードして実行します。.NET を別途インストールする必要はありません。
+2. [リリースページ](https://github.com/matsuokajuri/Lyriplume/releases/latest)から `Lyriplume-Setup-…-win-x64.exe` をダウンロードして実行します。.NET を別途インストールする必要はありません。
 3. Apple Music で曲を再生すると、画面の下のほうに歌詞が表示されます。
 
 インストーラーにはコード署名がないため、「Windows によって PC が保護されました」と表示されることがあります。このリポジトリのリリースページから入手したファイルであることを確かめたうえで、「詳細情報」→「実行」を選んでください。リリースページの SHA256 と照合することも、[自分でビルドする](#自分でビルドする)こともできます。
@@ -80,7 +80,7 @@ Windows の Apple Music に合わせて歌詞をデスクトップに表示：�
 - 歌詞を探すとき、再生中の曲名、アーティスト、アルバム、長さを上記の提供元に送信します。条件を指定した検索では、入力した内容を送信します。AMLL TTML DB だけは、お使いの PC の中で検索します。曲の一覧を GitHub から 1 日 1 回までダウンロードし、その後は一致した歌詞だけをダウンロードします。
 - `media-user-token` の送信先は Apple の `amp-api.music.apple.com` だけです。Windows DPAPI で暗号化して保存し、ログには記録しません。設定には Apple Music のプロフィールの名前と写真が表示されますが、メモリ上に置くだけで保存はしません。
 - タイミングを合わせるために、Apple Music ウィンドウの再生バーと、音が出ているかどうかを読み取ります。音声の内容や Apple Music のメモリは読み取りません。
-- 統計やテレメトリの送信、自動更新はありません。設定と歌詞のキャッシュは `%LOCALAPPDATA%\AppleMusicDesktopLyrics` にあり、このフォルダーを削除すればすべて消えます。
+- 統計やテレメトリの送信、自動更新はありません。設定と歌詞のキャッシュは `%LOCALAPPDATA%\Lyriplume` にあり、このフォルダーを削除すればすべて消えます。
 
 ## ご利用の前に
 
@@ -94,12 +94,12 @@ Windows の Apple Music に合わせて歌詞をデスクトップに表示：�
 [.NET 10 SDK](https://dotnet.microsoft.com/download) が必要です。
 
 ```powershell
-dotnet run --project .\src\AppleMusicDesktopLyrics.App -c Release
+dotnet run --project .\src\Lyriplume.App -c Release
 ```
 
 テストは `dotnet test` で実行します。インストーラーは `.\scripts\Build-Installer.ps1` で作成でき、Inno Setup 6 が必要です。
 
-動作の詳細、タイミングの仕組み、コードの構成は[こちらの文書](docs/details.md)（中国語）にまとめています。翻訳に不自然なところがあれば、issue で知らせるか、`src/AppleMusicDesktopLyrics.Core/Localization/Strings` の JSON ファイルを直接直していただけると助かります。
+動作の詳細、タイミングの仕組み、コードの構成は[こちらの文書](docs/details.md)（中国語）にまとめています。翻訳に不自然なところがあれば、issue で知らせるか、`src/Lyriplume.Core/Localization/Strings` の JSON ファイルを直接直していただけると助かります。
 
 ## ライセンスと謝辞
 

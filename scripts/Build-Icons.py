@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-ASSETS = Path(__file__).resolve().parent.parent / "src" / "AppleMusicDesktopLyrics.App" / "Assets"
+ASSETS = Path(__file__).resolve().parent.parent / "src" / "Lyriplume.App" / "Assets"
 SCALE = 4
 
 

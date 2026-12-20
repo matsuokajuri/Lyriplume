@@ -9,7 +9,7 @@ import ctypes
 from ctypes import POINTER, byref, c_char_p, c_size_t, c_uint, c_void_p
 from pathlib import Path
 
-FOLDER = Path(__file__).resolve().parent.parent / "src" / "AppleMusicDesktopLyrics.App" / "Effects"
+FOLDER = Path(__file__).resolve().parent.parent / "src" / "Lyriplume.App" / "Effects"
 
 
 def contents(blob):

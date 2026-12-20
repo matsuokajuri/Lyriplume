@@ -1,10 +1,10 @@
 <div align="center">
 
-# Apple Music 桌面歌詞
+# 歌羽
 
-Windows 上的 Apple Music 懸浮歌詞：逐字醒目提示、振假名、對唱雙行
+Lyriplume · Windows 上的 Apple Music 懸浮歌詞：逐字醒目提示、振假名、對唱雙行
 
-[![最新版本](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![最新版本](https://img.shields.io/github/v/release/matsuokajuri/Lyriplume?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=0088ff)](https://github.com/matsuokajuri/Lyriplume/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -12,11 +12,11 @@ Windows 上的 Apple Music 懸浮歌詞：逐字醒目提示、振假名、對�
 
 <img src="docs/images/word-by-word.webp" alt="歌詞隨演唱逐字變色、上浮並發光" width="760">
 
-**[下載安裝程式](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)**
+**[下載安裝程式](https://github.com/matsuokajuri/Lyriplume/releases/latest)**
 
 </div>
 
-> 非官方專案，與 Apple 以及各歌詞平台沒有任何關係。「Apple Music」是 Apple Inc. 的商標。
+> 非官方專案，與 Apple 以及各歌詞平台沒有任何關係。「Apple Music」是 Apple Inc. 的商標。2.3 及更早版本名為「Apple Music 桌面歌詞」。
 
 ## 特色
 
@@ -33,7 +33,7 @@ Windows 上的 Apple Music 懸浮歌詞：逐字醒目提示、振假名、對�
 ## 安裝
 
 1. 準備好 64 位元的 Windows 10（2004 或更新）或 Windows 11，以及 Microsoft Store 裡的 Apple Music 應用程式。目前只在 Windows 11 上實際測試過。
-2. 從[發行頁面](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)下載 `AppleMusicDesktopLyrics-Setup-…-win-x64.exe` 並執行。不需要另外安裝 .NET。
+2. 從[發行頁面](https://github.com/matsuokajuri/Lyriplume/releases/latest)下載 `Lyriplume-Setup-…-win-x64.exe` 並執行。不需要另外安裝 .NET。
 3. 在 Apple Music 裡播放一首歌，歌詞就會出現在螢幕下方。
 
 安裝程式沒有程式碼簽章，Windows 可能提示「Windows 已保護您的電腦」。確認檔案來自本儲存庫的發行頁面後，可以按「其他資訊」→「仍要執行」；也可以用發行頁面上的 SHA256 核對檔案，或者[自行編譯](#自行編譯)。
@@ -80,7 +80,7 @@ Windows 上的 Apple Music 懸浮歌詞：逐字醒目提示、振假名、對�
 - 尋找歌詞時，會把目前歌曲的歌名、歌手、專輯和長度傳送給上面列出的歌詞來源；自訂配對傳送的是你填寫的內容。AMLL TTML DB 例外，它在你的電腦上尋找：程式從 GitHub 下載它的歌曲目錄（每天最多一次），之後只下載符合的歌詞。
 - `media-user-token` 只傳送給 Apple 的 `amp-api.music.apple.com`，在本機以 Windows DPAPI 加密儲存，不會寫入記錄檔。設定裡會顯示你的 Apple Music 個人檔案名稱和頭像，只放在記憶體中，不會儲存。
 - 為了對齊時間，程式會讀取 Apple Music 視窗的進度列，以及它是否正在出聲。不讀取音訊內容，也不讀取 Apple Music 的處理程序記憶體。
-- 沒有統計、遙測或自動更新。設定和歌詞快取都在 `%LOCALAPPDATA%\AppleMusicDesktopLyrics`，刪除這個資料夾就會清除全部資料。
+- 沒有統計、遙測或自動更新。設定和歌詞快取都在 `%LOCALAPPDATA%\Lyriplume`，刪除這個資料夾就會清除全部資料。
 
 ## 使用前請了解
 
@@ -94,12 +94,12 @@ Windows 上的 Apple Music 懸浮歌詞：逐字醒目提示、振假名、對�
 需要 [.NET 10 SDK](https://dotnet.microsoft.com/download)。
 
 ```powershell
-dotnet run --project .\src\AppleMusicDesktopLyrics.App -c Release
+dotnet run --project .\src\Lyriplume.App -c Release
 ```
 
 執行測試用 `dotnet test`；產生安裝程式用 `.\scripts\Build-Installer.ps1`，需要 Inno Setup 6。
 
-具體行為、時間推算的原理和程式碼結構見[功能與實作細節](docs/details.md)（簡體中文）。介面翻譯有不自然的地方，歡迎提 issue 或直接修改 `src/AppleMusicDesktopLyrics.Core/Localization/Strings` 中的 JSON 檔案。
+具體行為、時間推算的原理和程式碼結構見[功能與實作細節](docs/details.md)（簡體中文）。介面翻譯有不自然的地方，歡迎提 issue 或直接修改 `src/Lyriplume.Core/Localization/Strings` 中的 JSON 檔案。
 
 ## 授權與致謝
 

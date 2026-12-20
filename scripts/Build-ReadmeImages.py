@@ -77,9 +77,9 @@ def main():
         drawn = Path(sys.argv[1] if len(sys.argv) > 1 else folder)
         if len(sys.argv) <= 1:
             subprocess.run(
-                ["dotnet", "test", str(ROOT / "tests" / "AppleMusicDesktopLyrics.App.Tests"), "-c", "Release",
+                ["dotnet", "test", str(ROOT / "tests" / "Lyriplume.App.Tests"), "-c", "Release",
                  "--filter", "FullyQualifiedName~ReadmeImages"],
-                env={**os.environ, "AMDL_IMAGES": folder}, check=True)
+                env={**os.environ, "LYRIPLUME_IMAGES": folder}, check=True)
         OUTPUT.mkdir(parents=True, exist_ok=True)
         animation(drawn)
         window(drawn, "toolbar", "overlay.webp", margin=40)

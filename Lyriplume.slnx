@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Lyriplume.App/Lyriplume.App.csproj" />
+    <Project Path="src/Lyriplume.Core/Lyriplume.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Lyriplume.App.Tests/Lyriplume.App.Tests.csproj" />
+    <Project Path="tests/Lyriplume.Core.Tests/Lyriplume.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Lyriplume.Probe/Lyriplume.Probe.csproj" />
+    <Project Path="tools/Lyriplume.VisualVerifier/Lyriplume.VisualVerifier.csproj" />
+  </Folder>
+</Solution>

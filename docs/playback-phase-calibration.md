@@ -48,7 +48,7 @@ Implementation (`PublishedPositionPhaseTracker`, used by `AppleMusicPlaybackSour
   detected stall. Audio-edge start/resume estimates still provide the initial
   position; the tracker corrects them within one skip cycle (<= ~36 s).
 
-Test coverage (`tests/AppleMusicDesktopLyrics.Core.Tests`, run with `dotnet test`):
+Test coverage (`tests/Lyriplume.Core.Tests`, run with `dotnet test`):
 three recorded
 segments must match the video within 60 ms (-96/-80, +230/+280, -1374/-1347 ms),
 and synthetic end-to-end runs (jittered 1.029 s timer, late deliveries) from
