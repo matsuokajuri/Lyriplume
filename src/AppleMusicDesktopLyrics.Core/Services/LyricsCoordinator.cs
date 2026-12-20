@@ -45,6 +45,12 @@ public sealed class LyricsCoordinator : IDisposable
             ?? new NativeLyricsCandidateValidator(_matcher, _parser);
     }
 
+    // The first timeline publications after a track change arrive within about
+    // two seconds; after that the search goes on without a duration.
+    private static readonly TimeSpan DurationTimeout = TimeSpan.FromSeconds(4);
+
+    internal Func<TrackMetadata, CancellationToken, Task<TrackMetadata>>? DurationResolver { get; init; }
+
     public event EventHandler<LyricsSelection>? SelectionChanged;
 
     public LyricsSelection? CurrentSelection { get; private set; }
@@ -275,6 +281,50 @@ public sealed class LyricsCoordinator : IDisposable
         }
     }
 
+    /// <summary>
+    /// Waits for the track's own duration, which follows the title after a track
+    /// change, and passes it on with the lyrics already shown.
+    /// </summary>
+    private async Task<TrackMetadata> ConfirmDurationAsync(
+        long generation,
+        TrackMetadata track,
+        CancellationToken cancellationToken)
+    {
+        if (track.Duration > TimeSpan.Zero)
+        {
+            return track;
+        }
+
+        var confirmed = DurationResolver is { } resolve
+            ? await resolve(track, cancellationToken)
+            : await _playback.WaitForDurationAsync(track, DurationTimeout, cancellationToken);
+        if (confirmed.Duration > TimeSpan.Zero
+            && IsCurrent(generation)
+            && CurrentSelection is { Selected: { } selected } current
+            && current.Track == track)
+        {
+            PublishIfCurrent(generation, current with
+            {
+                Track = confirmed,
+                Candidates = _matcher.Rank(confirmed, current.Candidates),
+                Selected = _matcher.Score(confirmed, selected)
+            });
+        }
+
+        return confirmed;
+    }
+
+    /// <summary>Ranks found candidates together with earlier ones that were not
+    /// found again.</summary>
+    private IReadOnlyList<LyricsCandidate> RankWithCached(
+        TrackMetadata track,
+        LyricsSearchResult search,
+        IEnumerable<LyricsCandidate> cached) =>
+        _matcher.Rank(track, search.Candidates
+            .Concat(cached)
+            .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
+            .Select(group => group.First()));
+
     public async Task LoadTrackAsync(TrackMetadata track)
     {
         var fingerprint = _matcher.CreateFingerprint(track);
@@ -372,6 +422,7 @@ public sealed class LyricsCoordinator : IDisposable
                     _parser.Parse(scoredSelection),
                     true,
                     null));
+                await ConfirmDurationAsync(generation, track, cancellationToken);
                 await UpgradeAppleLyricsAsync(generation, scoredSelection, cancellationToken);
                 return;
             }
@@ -407,17 +458,15 @@ public sealed class LyricsCoordinator : IDisposable
             }
 
             // A complete cached search is final. A search that some providers
-            // failed is shown at once but searched again in the background, so a
-            // network outage cannot make "no lyrics" (or worse lyrics) permanent.
+            // failed, or that was made by an earlier version or with other
+            // sources, is shown at once but searched again in the background, so
+            // a network outage cannot make "no lyrics" (or worse lyrics) permanent.
             var providerSignature = _providers.ProviderSignature;
             var cacheIsComplete = string.Equals(
                 cachedProviderSignature,
                 providerSignature,
                 StringComparison.Ordinal);
-            var cacheIsIncomplete = string.Equals(
-                cachedProviderSignature,
-                providerSignature + IncompleteSearchSuffix,
-                StringComparison.Ordinal);
+            var cacheIsIncomplete = !cacheIsComplete && cachedProviderSignature is not null;
             LyricsCandidate? shownCandidate = null;
             if (cacheIsComplete || cacheIsIncomplete)
             {
@@ -440,6 +489,7 @@ public sealed class LyricsCoordinator : IDisposable
                         null));
                     if (cacheIsComplete)
                     {
+                        await ConfirmDurationAsync(generation, track, cancellationToken);
                         await UpgradeAppleLyricsAsync(generation, scoredSelection, cancellationToken);
                         return;
                     }
@@ -472,21 +522,28 @@ public sealed class LyricsCoordinator : IDisposable
                     "正在搜索歌词"));
             }
 
+            track = await ConfirmDurationAsync(generation, track, cancellationToken);
             var search = await _providers.SearchWithStatusAsync(track, cancellationToken);
-            var ranked = _matcher.Rank(track, search.Candidates);
-            selected = ranked.FirstOrDefault();
+            var ranked = RankWithCached(track, search, automaticCandidates);
+            selected = _matcher.ChooseAutomatically(ranked);
+            if (shownCandidate is not null && selected is null && !search.IsComplete)
+            {
+                // Nothing reachable: keep what is shown and stored.
+                return;
+            }
+
             await _store.SaveAutomaticMatchAsync(
                 fingerprint,
                 ranked,
                 selected,
                 StoredProviderSignature(search),
                 cancellationToken);
-            await MarkAppleCandidatesCheckedAsync(ranked, cancellationToken);
+            await MarkAppleCandidatesCheckedAsync(search.Candidates, cancellationToken);
             if (shownCandidate is not null
-                && (selected is null
-                    || (IsSameCandidate(selected, shownCandidate)
-                        && string.Equals(selected.SyncedLyrics, shownCandidate.SyncedLyrics,
-                            StringComparison.Ordinal))))
+                && selected is not null
+                && IsSameCandidate(selected, shownCandidate)
+                && string.Equals(selected.SyncedLyrics, shownCandidate.SyncedLyrics,
+                    StringComparison.Ordinal))
             {
                 // Keep the lyrics already on screen instead of resetting the view.
                 return;
@@ -549,9 +606,12 @@ public sealed class LyricsCoordinator : IDisposable
 
         try
         {
+            track = await ConfirmDurationAsync(generation, track, cancellationToken);
             var search = await _providers.SearchWithStatusAsync(track, cancellationToken);
-            var ranked = _matcher.Rank(track, search.Candidates);
-            if (ranked.Count == 0 && !search.IsComplete)
+            // Sources that could not be reached keep what they gave last time.
+            var ranked = RankWithCached(track, search, current.Candidates.Where(candidate =>
+                search.FailedProviders.Contains(candidate.Provider, StringComparer.OrdinalIgnoreCase)));
+            if (search.Candidates.Count == 0 && !search.IsComplete)
             {
                 // Nothing reachable: keep what was shown and the stored match.
                 if (announce)
@@ -562,14 +622,14 @@ public sealed class LyricsCoordinator : IDisposable
                 return ProviderRefreshResult.Failed;
             }
 
-            var automaticSelection = ranked.FirstOrDefault();
+            var automaticSelection = _matcher.ChooseAutomatically(ranked);
             await _store.SaveAutomaticMatchAsync(
                 fingerprint,
                 ranked,
                 automaticSelection,
                 StoredProviderSignature(search),
                 cancellationToken);
-            await MarkAppleCandidatesCheckedAsync(ranked, cancellationToken);
+            await MarkAppleCandidatesCheckedAsync(search.Candidates, cancellationToken);
 
             // Read the manual choice after searching, so that a choice made while
             // the search was running is the one shown.

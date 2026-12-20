@@ -23,7 +23,9 @@ public sealed class LyricsProviderAggregator : IDisposable
 
     internal TimeSpan SearchDeadline { get; init; } = TimeSpan.FromSeconds(8);
 
-    public string ProviderSignature => "v3|" + string.Join('|', _providers.Select(provider =>
+    /// <summary>Identifies what a stored search was made with. Version 4: with
+    /// the track's own duration instead of often the previous track's.</summary>
+    public string ProviderSignature => "v4|" + string.Join('|', _providers.Select(provider =>
         provider is AppleMusicCatalogLyricsProvider appleMusic
             ? $"{provider.Name}:{(appleMusic.IsConfigured ? "configured" : "disabled")}"
             : provider.Name));

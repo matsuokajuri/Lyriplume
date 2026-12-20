@@ -70,6 +70,15 @@ internal sealed class CoordinatorFixture : IDisposable
         Path.GetTempPath(), $"amdl-tests-{Guid.NewGuid():N}.db");
 
     public CoordinatorFixture(params FakeProvider[] providers)
+        : this(null, providers)
+    {
+    }
+
+    /// <param name="confirmDuration">Stands in for the playback source, which
+    /// knows a track's duration only some time after its title.</param>
+    public CoordinatorFixture(
+        Func<TrackMetadata, TrackMetadata>? confirmDuration,
+        params FakeProvider[] providers)
     {
         Store = new LyricsPreferenceStore(_databasePath);
         Store.InitializeAsync().GetAwaiter().GetResult();
@@ -77,7 +86,12 @@ internal sealed class CoordinatorFixture : IDisposable
         Coordinator = new LyricsCoordinator(
             providers: Providers,
             store: Store,
-            nativeLyrics: new NoNativeLyrics());
+            nativeLyrics: new NoNativeLyrics())
+        {
+            DurationResolver = confirmDuration is null
+                ? null
+                : (track, _) => Task.FromResult(confirmDuration(track))
+        };
         Coordinator.SelectionChanged += (_, selection) =>
         {
             lock (Published)

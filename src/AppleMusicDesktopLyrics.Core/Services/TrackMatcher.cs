@@ -9,6 +9,10 @@ namespace AppleMusicDesktopLyrics.Core.Services;
 public sealed partial class TrackMatcher
 {
     private const double PreferredAppleMusicScoreThreshold = 50;
+    private const double SameTitleSimilarity = 0.6;
+    // An unrelated song of the same length reaches about 30, the same song
+    // written in another Chinese script at least 40.
+    private const double AutomaticScoreThreshold = 35;
 
     private static readonly string[] VersionKeywords =
     [
@@ -62,10 +66,10 @@ public sealed partial class TrackMatcher
             NormalizeText(track.Album),
             NormalizeText(candidate.AlbumName));
 
-        var durationDifference = Math.Abs(
-            track.Duration.TotalSeconds - candidate.DurationSeconds);
-        var durationScore = durationDifference switch
+        // An unknown duration says nothing either way.
+        var durationScore = DurationDifference(track, candidate) switch
         {
+            null => 0,
             <= 2 => 15,
             <= 5 => 10,
             <= 10 => 4,
@@ -111,12 +115,19 @@ public sealed partial class TrackMatcher
         return candidate with { Score = Math.Round(score, 2) };
     }
 
+    /// <summary>
+    /// The lyrics to show without asking, or null when even the best candidate
+    /// is not for this song: wrong lyrics are worse than none.
+    /// </summary>
+    public LyricsCandidate? ChooseAutomatically(IReadOnlyList<LyricsCandidate> ranked) =>
+        ranked.Count > 0 && ranked[0].Score >= AutomaticScoreThreshold ? ranked[0] : null;
+
     public IReadOnlyList<LyricsCandidate> Rank(
         TrackMetadata track,
         IEnumerable<LyricsCandidate> candidates) =>
         candidates
             .Select(candidate => Score(track, candidate))
-            .OrderByDescending(IsPreferredAppleMusicCandidate)
+            .OrderByDescending(candidate => IsPreferredAppleMusicCandidate(track, candidate))
             .ThenByDescending(candidate => candidate.Score)
             .ThenBy(candidate => track.IsCustomQuery && track.Duration <= TimeSpan.Zero
                 ? 0
@@ -140,12 +151,28 @@ public sealed partial class TrackMatcher
         return weight == 0 ? 0 : score / weight * 95;
     }
 
-    private static bool IsPreferredAppleMusicCandidate(LyricsCandidate candidate) =>
+    /// <summary>
+    /// Apple's own lyrics come before better scored ones of other sources, but
+    /// only for the same song: by its title, or where Apple lists the title in
+    /// another language, by artist and duration.
+    /// </summary>
+    private bool IsPreferredAppleMusicCandidate(TrackMetadata track, LyricsCandidate candidate) =>
         string.Equals(
             candidate.Provider,
             AppleMusicCatalogLyricsProvider.ProviderName,
             StringComparison.Ordinal)
-        && candidate.Score > PreferredAppleMusicScoreThreshold;
+        && candidate.Score > PreferredAppleMusicScoreThreshold
+        && (string.IsNullOrWhiteSpace(track.Title)
+            || Similarity(NormalizeTitle(track.Title), NormalizeTitle(candidate.TrackName))
+                >= SameTitleSimilarity
+            || (DurationDifference(track, candidate) <= 2
+                && Similarity(NormalizeArtist(track.Artist), NormalizeArtist(candidate.ArtistName))
+                    >= SameTitleSimilarity));
+
+    private static double? DurationDifference(TrackMetadata track, LyricsCandidate candidate) =>
+        track.Duration > TimeSpan.Zero && candidate.DurationSeconds > 0
+            ? Math.Abs(track.Duration.TotalSeconds - candidate.DurationSeconds)
+            : null;
 
     public string NormalizeTitle(string value)
     {

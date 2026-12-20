@@ -33,6 +33,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
     private string? _lastTrackIdentity;
+    private readonly TrackDurationTracker _trackDuration = new();
     private TimeSpan _positionAnchor;
     private long _positionAnchorTimestamp;
     private bool _positionAnchorPlaying;
@@ -72,6 +73,8 @@ public sealed class AppleMusicPlaybackSource : IDisposable
     /// <summary>Raised when the Apple Music session disappears (for example, the app exits).</summary>
     public event EventHandler? SessionEnded;
 
+    /// <summary>The playing track. Its duration is zero for a moment after a track
+    /// change, until it is known not to be the previous track's.</summary>
     public TrackMetadata? CurrentTrack { get; private set; }
 
     public AppleMusicPlaybackSource(IPlaybackPositionObserver? positionObserver = null,
@@ -109,6 +112,37 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         return CurrentTrack;
     }
 
+    /// <summary>
+    /// Waits until the duration of <paramref name="track"/> is known.
+    /// </summary>
+    /// <returns>The track with its duration, or unchanged when the duration does
+    /// not arrive in time or another track has started.</returns>
+    public async Task<TrackMetadata> WaitForDurationAsync(
+        TrackMetadata track,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (track.Duration <= TimeSpan.Zero
+            && CurrentTrack is { } current
+            && current with { Duration = track.Duration } == track)
+        {
+            if (current.Duration > TimeSpan.Zero)
+            {
+                return current;
+            }
+
+            if (Stopwatch.GetElapsedTime(started) >= timeout)
+            {
+                break;
+            }
+
+            await Task.Delay(50, cancellationToken);
+        }
+
+        return track;
+    }
+
     public TimeSpan GetCurrentPosition()
     {
         TimeSpan position;
@@ -129,9 +163,9 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             return TimeSpan.Zero;
         }
 
-        // Metadata can carry the previous track's duration across a track change,
-        // while every timeline publication carries the current one. Clamp only to
-        // the larger value so a stale, shorter duration cannot freeze the lyrics.
+        // The timeline can carry the previous track's duration right after a track
+        // change. Clamp only to the larger value so that a stale, shorter duration
+        // cannot freeze the lyrics.
         var duration = TimeSpan.FromTicks(Math.Max(
             timelineDuration.Ticks, (CurrentTrack?.Duration ?? TimeSpan.Zero).Ticks));
         return duration > TimeSpan.Zero && position > duration
@@ -198,6 +232,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             {
                 CurrentTrack = null;
                 _lastTrackIdentity = null;
+                _trackDuration.Reset();
                 if (hadSession)
                 {
                     SessionEnded?.Invoke(this, EventArgs.Empty);
@@ -318,20 +353,36 @@ public sealed class AppleMusicPlaybackSource : IDisposable
                 properties.Title?.Trim() ?? string.Empty,
                 artist,
                 album,
-                duration,
+                TimeSpan.Zero,
                 session.SourceAppUserModelId);
             if (string.IsNullOrWhiteSpace(track.Title))
             {
                 return;
             }
 
-            CurrentTrack = track;
             var identity =
                 $"{track.Title}\0{track.Artist}\0{track.Album}";
             var identityChanged = !string.Equals(
                 identity,
                 _lastTrackIdentity,
                 StringComparison.Ordinal);
+            if (identityChanged)
+            {
+                _trackDuration.ChangeTrack(
+                    duration, timeline.LastUpdatedTime, DateTimeOffset.UtcNow, _lastTrackIdentity is null);
+            }
+            else
+            {
+                _trackDuration.Observe(duration, timeline.LastUpdatedTime, DateTimeOffset.UtcNow);
+            }
+
+            track = track with { Duration = _trackDuration.Confirmed };
+            if (identityChanged)
+            {
+                WriteTrackDuration("track-change", duration);
+            }
+
+            CurrentTrack = track;
             if (forceRaise || identityChanged)
             {
                 var isConfirmedTrackChange =
@@ -353,6 +404,14 @@ public sealed class AppleMusicPlaybackSource : IDisposable
             _refreshGate.Release();
         }
     }
+
+    private void WriteTrackDuration(string source, TimeSpan reported) =>
+        PlaybackDiagnostics.Write("playback.track-duration", new
+        {
+            source,
+            reportedMilliseconds = reported.TotalMilliseconds,
+            confirmedMilliseconds = _trackDuration.Confirmed.TotalMilliseconds
+        });
 
     private static void NormalizeAppleMusicArtistAndAlbum(ref string artist, ref string album)
     {
@@ -557,6 +616,13 @@ public sealed class AppleMusicPlaybackSource : IDisposable
         lock (_positionGate)
         {
             _timelineDuration = timelineDuration > TimeSpan.Zero ? timelineDuration : TimeSpan.Zero;
+        }
+
+        if (_trackDuration.Observe(timelineDuration, timeline.LastUpdatedTime, DateTimeOffset.UtcNow)
+            && CurrentTrack is { } current)
+        {
+            CurrentTrack = current with { Duration = timelineDuration };
+            WriteTrackDuration("timeline", timelineDuration);
         }
 
         ApplyTimelineSnapshot(timeline.Position, timeline.LastUpdatedTime, isPlaying, force,
