@@ -29,6 +29,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
     private string? _storefrontTokenFingerprint;
     private StorefrontInfo? _storefront;
     private string? _rejectedTokenFingerprint;
+    private (string TokenFingerprint, AppleMusicProfile Profile)? _profile;
 
     public AppleMusicCatalogLyricsProvider(
         HttpClient? httpClient = null,
@@ -190,6 +191,69 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
             mediaUserToken,
             cancellationToken));
         return await LyricsDownloads.CollectCandidatesAsync(tasks, cancellationToken);
+    }
+
+    /// <summary>
+    /// The name and picture of the signed-in user, or null when they cannot be had.
+    /// Asked for once per sign-in, and not written anywhere.
+    /// </summary>
+    public async Task<AppleMusicProfile?> GetProfileAsync(CancellationToken cancellationToken = default)
+    {
+        if (_tokenStore.Load() is not { Length: > 0 } mediaUserToken)
+        {
+            return null;
+        }
+
+        var fingerprint = CreateFingerprint(mediaUserToken);
+        if (_profile is { } known && known.TokenFingerprint == fingerprint)
+        {
+            return known.Profile;
+        }
+
+        try
+        {
+            using var document = await SendJsonAsync(
+                ApiOrigin + "/v1/me/social/profile",
+                await GetDeveloperTokenAsync(cancellationToken),
+                mediaUserToken,
+                cancellationToken);
+            var attributes = document.RootElement.GetProperty("data")[0].GetProperty("attributes");
+            var picture = attributes.TryGetProperty("artwork", out var artwork)
+                && artwork.TryGetProperty("url", out var url)
+                    ? await DownloadPictureAsync(url.GetString(), cancellationToken)
+                    : null;
+            var profile = new AppleMusicProfile(
+                attributes.TryGetProperty("name", out var name) ? name.GetString() ?? string.Empty : string.Empty,
+                picture);
+            _profile = (fingerprint, profile);
+            return profile;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Only decoration: the lyrics find out on their own when the sign-in has
+            // expired.
+            PlaybackDiagnostics.Write("apple.profile-error", new { type = exception.GetType().FullName });
+            return null;
+        }
+    }
+
+    // From Apple's server for pictures, without the user's token.
+    private async Task<byte[]?> DownloadPictureAsync(string? template, CancellationToken cancellationToken)
+    {
+        const int size = 216;
+        if (!Uri.TryCreate(
+                template?.Replace("{w}", $"{size}").Replace("{h}", $"{size}").Replace("{c}", "bb"),
+                UriKind.Absolute, out var address)
+            || address.Scheme != Uri.UriSchemeHttps
+            || !address.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        using var response = await _httpClient.GetAsync(address, cancellationToken);
+        return response.IsSuccessStatusCode
+            ? await response.Content.ReadAsByteArrayAsync(cancellationToken)
+            : null;
     }
 
     public async Task<LyricsCandidate?> GetByIdAsync(

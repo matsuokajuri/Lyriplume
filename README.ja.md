@@ -78,7 +78,7 @@ Apple Music に単語ごとのタイミングがある曲だけが対象で、�
 ## プライバシー
 
 - 歌詞を探すとき、再生中の曲名、アーティスト、アルバム、長さを上記の提供元に送信します。条件を指定した検索では、入力した内容を送信します。
-- `media-user-token` の送信先は Apple の `amp-api.music.apple.com` だけです。Windows DPAPI で暗号化して保存し、ログには記録しません。
+- `media-user-token` の送信先は Apple の `amp-api.music.apple.com` だけです。Windows DPAPI で暗号化して保存し、ログには記録しません。設定には Apple Music のプロフィールの名前と写真が表示されますが、メモリ上に置くだけで保存はしません。
 - タイミングを合わせるために、Apple Music ウィンドウの再生バーと、音が出ているかどうかを読み取ります。音声の内容や Apple Music のメモリは読み取りません。
 - 統計やテレメトリの送信、自動更新はありません。設定と歌詞のキャッシュは `%LOCALAPPDATA%\AppleMusicDesktopLyrics` にあり、このフォルダーを削除すればすべて消えます。
 

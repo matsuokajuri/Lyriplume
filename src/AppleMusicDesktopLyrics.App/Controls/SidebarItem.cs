@@ -16,6 +16,9 @@ public sealed class SidebarItem : TabItem
     public static readonly DependencyProperty IconBackgroundProperty = DependencyProperty.Register(
         nameof(IconBackground), typeof(Brush), typeof(SidebarItem));
 
+    public static readonly DependencyProperty PictureProperty = DependencyProperty.Register(
+        nameof(Picture), typeof(ImageSource), typeof(SidebarItem));
+
     public static readonly DependencyProperty DetailProperty = DependencyProperty.Register(
         nameof(Detail), typeof(string), typeof(SidebarItem));
 
@@ -33,6 +36,13 @@ public sealed class SidebarItem : TabItem
     {
         get => (Brush?)GetValue(IconBackgroundProperty);
         set => SetValue(IconBackgroundProperty, value);
+    }
+
+    /// <summary>The picture of an account, instead of an icon.</summary>
+    public ImageSource? Picture
+    {
+        get => (ImageSource?)GetValue(PictureProperty);
+        set => SetValue(PictureProperty, value);
     }
 
     /// <summary>A second line; an entry with one is larger.</summary>

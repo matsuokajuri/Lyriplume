@@ -54,6 +54,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _saveAppearanceTimer;
     private bool? _shownPlayingState;
     private long _selectionVersion;
+    private int _profileVersion;
     private OverlayPlacement? _placement;
     // Started with Windows: hidden until a song plays or the user shows it.
     private bool _waitsForMusic;
@@ -937,6 +938,23 @@ public partial class MainWindow : Window
             : _appleMusicTokenStore.HasToken
                 ? AppleMusicAccess.Active
                 : AppleMusicAccess.None);
+        _ = UpdateProfileAsync();
+    }
+
+    private async Task UpdateProfileAsync()
+    {
+        if (_settingsWindow is not { } window)
+        {
+            return;
+        }
+
+        var version = ++_profileVersion;
+        var profile = _coordinator.AppleMusic is { } appleMusic ? await appleMusic.GetProfileAsync() : null;
+        // The sign-in can have changed while Apple was asked.
+        if (version == _profileVersion && window == _settingsWindow)
+        {
+            window.UpdateProfile(profile);
+        }
     }
 
     private void SetAutostart(bool enabled)

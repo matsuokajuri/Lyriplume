@@ -78,7 +78,7 @@ No, only with the Apple Music app from the Microsoft Store.
 ## Privacy
 
 - To find lyrics, the title, artist, album and length of the current song are sent to the sources listed above. A custom search sends what you typed.
-- `media-user-token` is only sent to Apple's `amp-api.music.apple.com`. It is stored encrypted with Windows DPAPI and never logged.
+- `media-user-token` is only sent to Apple's `amp-api.music.apple.com`. It is stored encrypted with Windows DPAPI and never logged. The settings show the name and picture of your Apple Music profile; these are only kept in memory.
 - For timing, the app reads the progress bar of the Apple Music window and whether Apple Music is making sound. It does not read the audio itself or the memory of Apple Music.
 - No statistics, telemetry or automatic updates. Settings and cached lyrics are in `%LOCALAPPDATA%\AppleMusicDesktopLyrics`; deleting that folder removes everything.
 

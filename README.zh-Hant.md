@@ -78,7 +78,7 @@ Windows 上的 Apple Music 懸浮歌詞：逐字醒目提示、振假名、對�
 ## 隱私
 
 - 尋找歌詞時，會把目前歌曲的歌名、歌手、專輯和長度傳送給上面列出的歌詞來源；自訂配對傳送的是你填寫的內容。
-- `media-user-token` 只傳送給 Apple 的 `amp-api.music.apple.com`，在本機以 Windows DPAPI 加密儲存，不會寫入記錄檔。
+- `media-user-token` 只傳送給 Apple 的 `amp-api.music.apple.com`，在本機以 Windows DPAPI 加密儲存，不會寫入記錄檔。設定裡會顯示你的 Apple Music 個人檔案名稱和頭像，只放在記憶體中，不會儲存。
 - 為了對齊時間，程式會讀取 Apple Music 視窗的進度列，以及它是否正在出聲。不讀取音訊內容，也不讀取 Apple Music 的處理程序記憶體。
 - 沒有統計、遙測或自動更新。設定和歌詞快取都在 `%LOCALAPPDATA%\AppleMusicDesktopLyrics`，刪除這個資料夾就會清除全部資料。
 

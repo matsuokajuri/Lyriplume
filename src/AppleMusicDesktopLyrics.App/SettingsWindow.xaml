@@ -76,13 +76,11 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <Border Width="32" Height="32" Margin="8,0,10,0"
-                                        Background="{TemplateBinding IconBackground}" CornerRadius="16">
-                                    <TextBlock Style="{StaticResource IconText}" FontSize="15"
-                                               Foreground="White" Text="{TemplateBinding Icon}" />
-                                </Border>
+                                <controls:Avatar Width="32" Height="32" Margin="8,0,10,0" Padding="8"
+                                                 Picture="{TemplateBinding Picture}" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Style="{StaticResource BodyText}" Text="{TemplateBinding Header}" />
+                                    <TextBlock Style="{StaticResource BodyText}" Text="{TemplateBinding Header}"
+                                               TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="DetailText" Style="{StaticResource CaptionText}" Text="{TemplateBinding Detail}"
                                                TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                 </StackPanel>
@@ -263,15 +261,12 @@
         <controls:Sidebar x:Name="Pages" SelectedIndex="1">
 
             <!-- Account -->
-            <controls:SidebarItem x:Name="AccountPage" Header="Apple Music" Icon="&#xE77B;" Style="{StaticResource AccountItem}">
-                <controls:SidebarItem.IconBackground>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#FFA9ADB8" Offset="0" />
-                        <GradientStop Color="#FF7D818C" Offset="1" />
-                    </LinearGradientBrush>
-                </controls:SidebarItem.IconBackground>
+            <controls:SidebarItem x:Name="AccountPage" Header="Apple Music" Style="{StaticResource AccountItem}">
                 <controls:SettingsPage Title="Apple Music">
                     <StackPanel>
+                        <controls:Avatar x:Name="AccountPicture" Width="72" Height="72" Margin="0,8,0,22" Padding="18" />
+                        <TextBlock x:Name="AccountNameText" Margin="0,-10,0,22" HorizontalAlignment="Center"
+                                   Style="{StaticResource TitleText}" FontSize="17" TextTrimming="CharacterEllipsis" />
                         <controls:SettingsGroup Footer="{local:Text authorization.privacy}">
                             <controls:SettingRow x:Name="AuthorizationRow" Title="{local:Text authorization.title}">
                                 <Button Style="{StaticResource PushButton}" Click="AuthorizationButton_OnClick"

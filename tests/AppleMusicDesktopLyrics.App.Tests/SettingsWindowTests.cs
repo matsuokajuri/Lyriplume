@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using AppleMusicDesktopLyrics.App.Controls;
 using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
@@ -108,6 +110,29 @@ public sealed class SettingsWindowTests
             child is (TextBox or Slider or ComboBox or ListBox or CheckBox or ColorWell) and Control { Name.Length: > 0 } control
                 ? [control]
                 : Controls(child));
+
+    [Fact]
+    public Task WhoIsSignedInIsShown() => Ui.RunAsync(() =>
+    {
+        var window = Ui.Offscreen(new SettingsWindow(new LyricsAppearanceSettings()));
+        var account = window.Find<SidebarItem>("AccountPage");
+        Assert.Equal(("Apple Music", null), ((string)account.Header, account.Picture));
+
+        using var file = new MemoryStream();
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(
+            2, 2, 96, 96, PixelFormats.Bgr32, null, new byte[16], 8)));
+        encoder.Save(file);
+        window.UpdateProfile(new AppleMusicProfile("Somebody", file.ToArray()));
+        Assert.Equal("Somebody", account.Header);
+        Assert.NotNull(account.Picture);
+        Assert.NotNull(window.Find<Avatar>("AccountPicture").Picture);
+
+        // Not a picture: the figure stays.
+        window.UpdateProfile(new AppleMusicProfile("", [1, 2, 3]));
+        Assert.Equal(("Apple Music", null), ((string)account.Header, account.Picture));
+        window.Close();
+    });
 
     [Fact]
     public Task TheCurrentSongIsShown() => Ui.RunAsync(() =>

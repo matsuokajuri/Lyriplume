@@ -564,6 +564,35 @@
         </Setter>
     </Style>
 
+    <Style TargetType="controls:Avatar">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="controls:Avatar">
+                    <Grid>
+                        <Ellipse>
+                            <Ellipse.Fill>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#FFA9ADB8" Offset="0" />
+                                    <GradientStop Color="#FF7D818C" Offset="1" />
+                                </LinearGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Viewbox Margin="{TemplateBinding Padding}">
+                            <TextBlock Style="{StaticResource IconText}" Foreground="White" Text="&#xE77B;" />
+                        </Viewbox>
+                        <Ellipse x:Name="PART_Picture" RenderOptions.BitmapScalingMode="HighQuality">
+                            <Ellipse.Fill>
+                                <ImageBrush ImageSource="{Binding Picture, RelativeSource={RelativeSource TemplatedParent}}"
+                                            Stretch="UniformToFill" />
+                            </Ellipse.Fill>
+                        </Ellipse>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Settings -->
     <Style TargetType="controls:SettingsGroup">
         <Setter Property="AlternationCount" Value="100" />

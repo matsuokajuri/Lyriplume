@@ -34,15 +34,7 @@
 
     <Grid Background="{DynamicResource AppleBackgroundBrush}">
         <StackPanel Margin="32,28,32,24">
-            <Border Width="56" Height="56" HorizontalAlignment="Center" CornerRadius="28">
-                <Border.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#FFA9ADB8" Offset="0" />
-                        <GradientStop Color="#FF7D818C" Offset="1" />
-                    </LinearGradientBrush>
-                </Border.Background>
-                <TextBlock Style="{StaticResource IconText}" FontSize="25" Foreground="White" Text="&#xE77B;" />
-            </Border>
+            <controls:Avatar Width="56" Height="56" Padding="14" />
             <TextBlock Margin="0,14,0,0" HorizontalAlignment="Center" Style="{StaticResource TitleText}" FontSize="17"
                        Text="{local:Text authorization.title}" />
             <TextBlock Margin="16,6,16,20" Style="{StaticResource SecondaryText}" LineHeight="19" TextAlignment="Center"

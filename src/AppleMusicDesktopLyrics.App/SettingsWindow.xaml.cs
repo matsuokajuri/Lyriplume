@@ -1,9 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using AppleMusicDesktopLyrics.App.Controls;
 using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
@@ -49,6 +51,7 @@ public partial class SettingsWindow : Window
         PropertyChangedEventManager.AddHandler(UiText.Current, OnLanguageChanged, nameof(UiText.Language));
         LoadSettingsIntoControls();
         UpdateCurrentSong(null);
+        UpdateProfile(null);
         _isLoading = false;
         Closed += (_, _) =>
         {
@@ -141,6 +144,36 @@ public partial class SettingsWindow : Window
             _ => "authorization.status.none"
         });
         AuthorizationRow.NeedsAttention = AccountPage.NeedsAttention = access == AppleMusicAccess.Expired;
+    }
+
+    /// <summary>Shows who is signed in to Apple Music, as far as that is known.</summary>
+    public void UpdateProfile(AppleMusicProfile? profile)
+    {
+        var hasName = !string.IsNullOrWhiteSpace(profile?.Name);
+        AccountPage.Header = hasName ? profile!.Name : "Apple Music";
+        AccountNameText.Text = profile?.Name;
+        AccountNameText.Visibility = hasName ? Visibility.Visible : Visibility.Collapsed;
+        AccountPage.Picture = AccountPicture.Picture = ReadPicture(profile?.Picture);
+    }
+
+    private static BitmapSource? ReadPicture(byte[]? file)
+    {
+        if (file is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var picture = BitmapFrame.Create(
+                new MemoryStream(file), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            picture.Freeze();
+            return picture;
+        }
+        catch (Exception exception) when (exception is NotSupportedException or IOException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     public void UpdateShowLyricsHotkey(string value, UiMessage? error = null)

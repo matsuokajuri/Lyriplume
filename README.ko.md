@@ -78,7 +78,7 @@ Apple Music에 단어별 타이밍이 있는 곡만 해당하며, 표본에서�
 ## 개인정보
 
 - 가사를 찾을 때 현재 곡의 제목, 아티스트, 앨범, 길이를 위에 적힌 출처로 보냅니다. 직접 검색할 때는 입력한 내용을 보냅니다.
-- `media-user-token`은 Apple의 `amp-api.music.apple.com`으로만 보냅니다. Windows DPAPI로 암호화해 저장하며 로그에 남기지 않습니다.
+- `media-user-token`은 Apple의 `amp-api.music.apple.com`으로만 보냅니다. Windows DPAPI로 암호화해 저장하며 로그에 남기지 않습니다. 설정에는 Apple Music 프로필의 이름과 사진이 표시되지만, 메모리에만 두고 저장하지 않습니다.
 - 시간을 맞추기 위해 Apple Music 창의 재생 막대와 소리가 나고 있는지를 읽습니다. 오디오 내용이나 Apple Music의 메모리는 읽지 않습니다.
 - 통계, 원격 분석, 자동 업데이트가 없습니다. 설정과 가사 캐시는 `%LOCALAPPDATA%\AppleMusicDesktopLyrics`에 있으며, 이 폴더를 삭제하면 모두 지워집니다.
 

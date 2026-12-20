@@ -76,6 +76,49 @@ public sealed class EverydayUseTests : IDisposable
     }
 
     [Fact]
+    public async Task TheProfileIsAskedForOnceAndThePictureWithoutTheSignIn()
+    {
+        var tokens = new AppleMusicMediaUserTokenStore(Path.Combine(_folder, "auth.bin"));
+        var apple = new FakeApple { AcceptedUserToken = "sign-in" };
+        using var provider = new AppleMusicCatalogLyricsProvider(new HttpClient(apple), tokens);
+        Assert.Null(await provider.GetProfileAsync());
+        Assert.Empty(apple.Requests);
+
+        tokens.Save("expired");
+        Assert.Null(await provider.GetProfileAsync());
+
+        tokens.Save("sign-in");
+        var profile = await provider.GetProfileAsync();
+        Assert.Equal("Somebody", profile!.Name);
+        Assert.Equal("picture"u8.ToArray(), profile.Picture);
+        var picture = Assert.Single(apple.Requests, request => request.RequestUri!.Host != "music.apple.com"
+            && request.RequestUri.Host != "amp-api.music.apple.com");
+        Assert.Equal("https://is1-ssl.mzstatic.com/image/216x216bb.jpg", picture.RequestUri!.ToString());
+        Assert.False(picture.Headers.Contains("media-user-token"));
+        Assert.Null(picture.Headers.Authorization);
+
+        var asked = apple.Requests.Count;
+        Assert.Same(profile, await provider.GetProfileAsync());
+        Assert.Equal(asked, apple.Requests.Count);
+        tokens.Clear();
+        Assert.Null(await provider.GetProfileAsync());
+    }
+
+    [Theory]
+    [InlineData("https://example.com/{w}x{h}{c}.jpg")]
+    [InlineData("http://is1-ssl.mzstatic.com/{w}x{h}{c}.jpg")]
+    [InlineData("")]
+    public async Task PicturesComeFromAppleOnly(string address)
+    {
+        var tokens = new AppleMusicMediaUserTokenStore(Path.Combine(_folder, "auth.bin"));
+        tokens.Save("sign-in");
+        var apple = new FakeApple { AcceptedUserToken = "sign-in", PictureAddress = address };
+        using var provider = new AppleMusicCatalogLyricsProvider(new HttpClient(apple), tokens);
+        Assert.Equal(new AppleMusicProfile("Somebody", null), await provider.GetProfileAsync());
+        Assert.All(apple.Requests, request => Assert.EndsWith("music.apple.com", request.RequestUri!.Host));
+    }
+
+    [Fact]
     public async Task TheSignInIsNotSentWhereARedirectPoints()
     {
         using var server = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
@@ -171,6 +214,8 @@ public sealed class EverydayUseTests : IDisposable
         public string AcceptedUserToken { get; init; } = string.Empty;
         public HttpStatusCode SearchStatus { get; init; } = HttpStatusCode.OK;
         public bool IsOffline { get; set; }
+        public string PictureAddress { get; init; } = "https://is1-ssl.mzstatic.com/image/{w}x{h}{c}.jpg";
+        public List<HttpRequestMessage> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -181,6 +226,7 @@ public sealed class EverydayUseTests : IDisposable
                 throw new HttpRequestException("offline");
             }
 
+            Requests.Add(request);
             var path = request.RequestUri!.AbsolutePath;
             var isUserAccepted = !request.Headers.TryGetValues("media-user-token", out var tokens)
                 || tokens.Single() == AcceptedUserToken;
@@ -189,6 +235,9 @@ public sealed class EverydayUseTests : IDisposable
                 "/us/browse" => Text("""<script src="/assets/index~test.js"></script>"""),
                 "/assets/index~test.js" => Text($"token=\"{DeveloperToken}\""),
                 _ when !isUserAccepted => new HttpResponseMessage(HttpStatusCode.Forbidden),
+                "/image/216x216bb.jpg" => Text("picture"),
+                "/v1/me/social/profile" => Text(
+                    $$$"""{"data":[{"attributes":{"name":"Somebody","artwork":{"url":"{{{PictureAddress}}}"} } } ] }"""),
                 "/v1/me/storefront" => Text("""{"data":[{"id":"jp","attributes":{"defaultLanguageTag":"ja"}}]}"""),
                 _ when path.EndsWith("/search", StringComparison.Ordinal) =>
                     Text("""{"results":{}}""", SearchStatus),
