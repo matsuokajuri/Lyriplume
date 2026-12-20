@@ -24,6 +24,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
     private DateTimeOffset _developerTokenExpiresAt;
     private string? _storefrontTokenFingerprint;
     private StorefrontInfo? _storefront;
+    private string? _rejectedTokenFingerprint;
 
     public AppleMusicCatalogLyricsProvider(
         HttpClient? httpClient = null,
@@ -41,6 +42,16 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
 
     public string Name => ProviderName;
     public bool IsConfigured => _tokenStore.HasToken;
+
+    /// <summary>Raised once per stored sign-in, when Apple Music no longer
+    /// accepts it. Raised on any thread.</summary>
+    public event EventHandler? AuthorizationRejected;
+
+    /// <summary>True while the stored sign-in is known not to be accepted.</summary>
+    public bool IsAuthorizationRejected =>
+        _rejectedTokenFingerprint is { } rejected
+        && _tokenStore.Load() is { Length: > 0 } token
+        && string.Equals(rejected, CreateFingerprint(token), StringComparison.Ordinal);
 
     public async Task<bool> ValidateAuthorizationAsync(
         string mediaUserToken,
@@ -72,6 +83,55 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
     public async Task<IReadOnlyList<LyricsCandidate>> SearchAsync(
         TrackMetadata track,
         CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await SearchCoreAsync(track, cancellationToken);
+        }
+        catch (HttpRequestException exception) when (IsAuthorizationFailure(exception))
+        {
+            await CheckAuthorizationAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    private static bool IsAuthorizationFailure(HttpRequestException exception) =>
+        exception.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+
+    /// <summary>
+    /// After a refused request: finds out whether the user's sign-in is to blame,
+    /// by asking for the account's storefront with a fresh developer token.
+    /// </summary>
+    private async Task CheckAuthorizationAsync(CancellationToken cancellationToken)
+    {
+        if (_tokenStore.Load() is not { Length: > 0 } token || IsAuthorizationRejected)
+        {
+            return;
+        }
+
+        _developerToken = null;
+        _storefront = null;
+        try
+        {
+            var developerToken = await GetDeveloperTokenAsync(cancellationToken);
+            await GetStorefrontAsync(developerToken, token, cancellationToken);
+        }
+        catch (HttpRequestException exception) when (IsAuthorizationFailure(exception))
+        {
+            _rejectedTokenFingerprint = CreateFingerprint(token);
+            AuthorizationRejected?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception exception) when (exception is HttpRequestException
+            or JsonException
+            or FormatException)
+        {
+            // Not reachable: says nothing about the sign-in.
+        }
+    }
+
+    private async Task<IReadOnlyList<LyricsCandidate>> SearchCoreAsync(
+        TrackMetadata track,
+        CancellationToken cancellationToken)
     {
         if (LyricsKeywords.For(track) is not { } query)
         {
@@ -159,6 +219,11 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
             or System.Xml.XmlException
             or CryptographicException)
         {
+            if (exception is HttpRequestException refused && IsAuthorizationFailure(refused))
+            {
+                await CheckAuthorizationAsync(cancellationToken);
+            }
+
             return null;
         }
     }
@@ -301,21 +366,25 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
     public static bool HasPronunciation(string? ttml) =>
         ttml is not null && ttml.Contains("<transliteration xml:lang=\"ja-Latn\"", StringComparison.Ordinal);
 
-    private async Task<StorefrontInfo> GetStorefrontAsync(
-        string developerToken,
-        string mediaUserToken,
-        CancellationToken cancellationToken)
+    private static string CreateFingerprint(string mediaUserToken)
     {
         var tokenBytes = System.Text.Encoding.UTF8.GetBytes(mediaUserToken);
-        string tokenFingerprint;
         try
         {
-            tokenFingerprint = Convert.ToHexString(SHA256.HashData(tokenBytes));
+            return Convert.ToHexString(SHA256.HashData(tokenBytes));
         }
         finally
         {
             CryptographicOperations.ZeroMemory(tokenBytes);
         }
+    }
+
+    private async Task<StorefrontInfo> GetStorefrontAsync(
+        string developerToken,
+        string mediaUserToken,
+        CancellationToken cancellationToken)
+    {
+        var tokenFingerprint = CreateFingerprint(mediaUserToken);
         if (_storefront is not null
             && string.Equals(
                 _storefrontTokenFingerprint,

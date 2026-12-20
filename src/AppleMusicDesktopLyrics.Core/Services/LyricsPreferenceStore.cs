@@ -352,6 +352,44 @@ public sealed class LyricsPreferenceStore
         return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 
+    /// <summary>
+    /// Apple Music lyrics in use (chosen by the user or automatically) that have
+    /// no check with the given suffix yet, the latest used first.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetUncheckedAppleLyricsAsync(
+        string checkSuffix,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT used.provider_id
+            FROM (
+                SELECT provider_id, selected_at AS used_at
+                FROM track_choices WHERE provider = $provider
+                UNION ALL
+                SELECT provider_id, matched_at AS used_at
+                FROM track_matches WHERE provider = $provider AND is_selected = 1
+            ) AS used
+            WHERE NOT EXISTS (
+                SELECT 1 FROM apple_word_timing_checks AS checked
+                WHERE checked.provider_id = used.provider_id || $suffix)
+            GROUP BY used.provider_id
+            ORDER BY MAX(used.used_at) DESC;
+            """;
+        command.Parameters.AddWithValue("$provider", AppleMusicCatalogLyricsProvider.ProviderName);
+        command.Parameters.AddWithValue("$suffix", checkSuffix);
+        var result = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(reader.GetString(0));
+        }
+
+        return result;
+    }
+
     public async Task MarkAppleWordTimingCheckedAsync(
         IEnumerable<string> providerIds,
         CancellationToken cancellationToken = default)

@@ -555,16 +555,50 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel>
                                 <TextBlock Style="{StaticResource SettingNameStyle}"
-                                           Text="桌面歌词与 Apple Music 来源" />
+                                           Text="开机时自动启动" />
                                 <TextBlock Style="{StaticResource SettingHintStyle}"
-                                           Text="这里包含原托盘菜单中的操作；托盘只保留设置和退出。" />
+                                           Text="登录 Windows 后在后台启动，开始播放音乐时才显示歌词。" />
                             </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                            <CheckBox x:Name="AutostartToggle" Grid.Column="1"
+                                      Style="{StaticResource AppleToggleStyle}"
+                                      Click="AutostartToggle_OnClick" />
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}"
+                                           Text="桌面歌词位置" />
+                                <TextBlock Style="{StaticResource SettingHintStyle}"
+                                           Text="拖动歌词可以移动位置，下次启动会放回原处。" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
                                 <Button Margin="0,0,8,0" Style="{StaticResource AppleSecondaryButtonStyle}"
-                                        Click="ToggleLyricsButton_OnClick" Content="显示 / 隐藏歌词" />
+                                        Click="ResetPositionButton_OnClick" Content="恢复默认位置" />
                                 <Button Style="{StaticResource AppleSecondaryButtonStyle}"
-                                        Click="AuthorizationButton_OnClick" Content="Apple Music 歌词授权" />
+                                        Click="ToggleLyricsButton_OnClick" Content="显示 / 隐藏歌词" />
                             </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource AppleCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource SettingNameStyle}"
+                                           Text="Apple Music 歌词授权" />
+                                <TextBlock x:Name="AuthorizationStatusText" Style="{StaticResource SettingHintStyle}"
+                                           Text="" />
+                            </StackPanel>
+                            <Button Grid.Column="1" VerticalAlignment="Center"
+                                    Style="{StaticResource AppleSecondaryButtonStyle}"
+                                    Click="AuthorizationButton_OnClick" Content="管理授权" />
                         </Grid>
                     </Border>
                 </StackPanel>

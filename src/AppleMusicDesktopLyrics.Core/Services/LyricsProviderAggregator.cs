@@ -21,6 +21,10 @@ public sealed class LyricsProviderAggregator : IDisposable
 
     public IReadOnlyList<string> ProviderNames => _providers.Select(provider => provider.Name).ToArray();
 
+    /// <summary>The Apple Music source, whose sign-in can need attention.</summary>
+    public AppleMusicCatalogLyricsProvider? AppleMusic =>
+        _providers.OfType<AppleMusicCatalogLyricsProvider>().FirstOrDefault();
+
     internal TimeSpan SearchDeadline { get; init; } = TimeSpan.FromSeconds(8);
 
     /// <summary>Identifies what a stored search was made with. Version 4: with

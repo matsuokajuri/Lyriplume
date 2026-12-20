@@ -16,12 +16,18 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Started by Windows at sign-in: stay out of sight until music plays.
+        var startInBackground = e.Args.Contains(AutostartRegistration.BackgroundArgument);
         _instanceMutex = new Mutex(initiallyOwned: true, InstanceMutexName, out var createdNew);
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         if (!createdNew)
         {
             // Ask the running instance to show its overlay, then leave.
-            _showEvent.Set();
+            if (!startInBackground)
+            {
+                _showEvent.Set();
+            }
+
             _showEvent.Dispose();
             _showEvent = null;
             _instanceMutex.Dispose();
@@ -43,7 +49,7 @@ public partial class App : System.Windows.Application
             args.Handled = true;
         };
 
-        var window = new MainWindow();
+        var window = new MainWindow(startInBackground);
         MainWindow = window;
         window.Show();
         _showRegistration = ThreadPool.RegisterWaitForSingleObject(

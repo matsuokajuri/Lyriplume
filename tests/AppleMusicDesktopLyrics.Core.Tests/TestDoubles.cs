@@ -90,7 +90,10 @@ internal sealed class CoordinatorFixture : IDisposable
         {
             DurationResolver = confirmDuration is null
                 ? null
-                : (track, _) => Task.FromResult(confirmDuration(track))
+                : (track, _) => Task.FromResult(confirmDuration(track)),
+            CompletionDelay = TimeSpan.Zero,
+            CompletionInterval = TimeSpan.Zero,
+            CompletionPause = TimeSpan.Zero
         };
         Coordinator.SelectionChanged += (_, selection) =>
         {

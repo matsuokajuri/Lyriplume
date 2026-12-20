@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AppleMusicDesktopLyrics.Core.Models;
 
 namespace AppleMusicDesktopLyrics.Core.Services;
@@ -51,6 +52,18 @@ public sealed class LyricsCoordinator : IDisposable
 
     internal Func<TrackMetadata, CancellationToken, Task<TrackMetadata>>? DurationResolver { get; init; }
 
+    // Completing cached Apple lyrics in the background: one request at a time,
+    // far apart, and never close to a track change.
+    internal TimeSpan CompletionDelay { get; init; } = TimeSpan.FromMinutes(1);
+    internal TimeSpan CompletionInterval { get; init; } = TimeSpan.FromSeconds(20);
+    internal TimeSpan CompletionPause { get; init; } = TimeSpan.FromMinutes(30);
+    private const int MaximumCompletionFailures = 3;
+    private readonly CancellationTokenSource _lifetime = new();
+    private long _lastOperationTimestamp;
+
+    /// <summary>The Apple Music source, whose sign-in can need attention.</summary>
+    public AppleMusicCatalogLyricsProvider? AppleMusic => _providers.AppleMusic;
+
     public event EventHandler<LyricsSelection>? SelectionChanged;
 
     public LyricsSelection? CurrentSelection { get; private set; }
@@ -67,6 +80,7 @@ public sealed class LyricsCoordinator : IDisposable
         // explicit load below covers that track, so subscribe afterwards instead
         // of loading (and migrating) it twice.
         await _playback.InitializeAsync();
+        _ = CompleteAppleLyricsAsync(_lifetime.Token);
         _playback.TrackChanged += OnTrackChanged;
         _playback.SessionEnded += OnSessionEnded;
         var currentTrack = await _playback.GetCurrentTrackAsync();
@@ -147,6 +161,7 @@ public sealed class LyricsCoordinator : IDisposable
 
             _trackCancellation = new CancellationTokenSource();
             _operationFingerprint = fingerprint;
+            Volatile.Write(ref _lastOperationTimestamp, Stopwatch.GetTimestamp());
             return new TrackOperation(
                 _trackCancellation.Token,
                 Interlocked.Increment(ref _trackGeneration));
@@ -274,6 +289,68 @@ public sealed class LyricsCoordinator : IDisposable
         catch (Exception exception)
         {
             PlaybackDiagnostics.Write("lyrics.word-timing-upgrade-error", new
+            {
+                type = exception.GetType().FullName,
+                exception.Message
+            });
+        }
+    }
+
+    /// <summary>
+    /// Fetches word timing and pronunciation for cached Apple lyrics that lack the
+    /// check, the latest used first, so that they are there when a song is played
+    /// instead of arriving in the middle of it.
+    /// </summary>
+    internal async Task CompleteAppleLyricsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(CompletionDelay, cancellationToken);
+            var waiting = await _store.GetUncheckedAppleLyricsAsync(
+                PronunciationCheckSuffix, cancellationToken);
+            var failures = 0;
+            foreach (var providerId in waiting)
+            {
+                do
+                {
+                    await Task.Delay(CompletionInterval, cancellationToken);
+                }
+                while (Stopwatch.GetElapsedTime(Volatile.Read(ref _lastOperationTimestamp)) < CompletionInterval
+                    || AppleMusic is { IsConfigured: false } or { IsAuthorizationRejected: true });
+
+                // Played in the meantime.
+                if (await _store.IsAppleWordTimingCheckedAsync(
+                    providerId + PronunciationCheckSuffix, cancellationToken))
+                {
+                    continue;
+                }
+
+                var fetched = await _providers.GetByIdAsync(
+                    AppleMusicCatalogLyricsProvider.ProviderName, providerId, cancellationToken);
+                if (fetched is null)
+                {
+                    // Removed from the catalog, or not reachable: after several in
+                    // a row, leave Apple alone for a while.
+                    if (++failures >= MaximumCompletionFailures)
+                    {
+                        failures = 0;
+                        await Task.Delay(CompletionPause, cancellationToken);
+                    }
+
+                    continue;
+                }
+
+                failures = 0;
+                await _store.SaveCandidateAsync(fetched, cancellationToken);
+                await MarkAppleCandidatesCheckedAsync([fetched], cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            PlaybackDiagnostics.Write("lyrics.completion-error", new
             {
                 type = exception.GetType().FullName,
                 exception.Message
@@ -1019,6 +1096,7 @@ public sealed class LyricsCoordinator : IDisposable
             }
         }
 
+        _lifetime.Cancel();
         _playback.TrackChanged -= OnTrackChanged;
         _playback.SessionEnded -= OnSessionEnded;
         _playback.Dispose();

@@ -25,6 +25,8 @@ public partial class MainWindow : Window
             new AppleMusicAudioActivityObserver()));
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
     private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
+    private readonly OverlayPlacementStore _placementStore = new();
+    private readonly AutostartRegistration _autostart = new();
     private readonly LyricsLanguageService _lyricsLanguageService = new();
     private readonly JapaneseFuriganaService _furiganaService = new();
     private readonly DispatcherTimer _lyricTimer;
@@ -54,16 +56,27 @@ public partial class MainWindow : Window
     private DispatcherTimer? _saveAppearanceTimer;
     private bool? _shownPlayingState;
     private long _selectionVersion;
+    private OverlayPlacement? _placement;
+    // Started with Windows: hidden until a song plays or the user shows it.
+    private bool _waitsForMusic;
 
-    public MainWindow()
+    public MainWindow(bool startInBackground = false)
     {
+        _waitsForMusic = startInBackground;
         PlaybackDiagnostics.StartFromEnvironment();
         PlaybackDiagnostics.Write("app.start", new { frontend = "wpf" });
         InitializeComponent();
         LyricsViewport.PlaybackPositionSource = _coordinator.GetLyricsPosition;
         _appearance = _appearanceStore.Load();
         Width = _appearance.OverlayWidth;
+        _placement = _placementStore.Load();
         ApplyLyricsAppearance(false);
+        if (_waitsForMusic)
+        {
+            // The window has to be shown once to load; keep that invisible.
+            Opacity = 0;
+            ShowActivated = false;
+        }
 
         _lyricTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -99,11 +112,24 @@ public partial class MainWindow : Window
         Closed += OnClosed;
         IsVisibleChanged += OnOverlayVisibilityChanged;
         _coordinator.SelectionChanged += OnSelectionChanged;
+        if (_coordinator.AppleMusic is { } appleMusic)
+        {
+            appleMusic.AuthorizationRejected += OnAppleMusicAuthorizationRejected;
+        }
+
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        _trayIcon.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(OpenAppleMusicAuthorization);
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        PositionAtBottomCenter();
+        RestorePosition();
+        if (_waitsForMusic)
+        {
+            Hide();
+            Opacity = 1;
+        }
+
         if (PlaybackDiagnostics.Enabled)
         {
             VisualSyncMarker.Visibility = Visibility.Visible;
@@ -121,7 +147,11 @@ public partial class MainWindow : Window
         LyricsViewport.ShowMessage("正在连接 Apple Music…");
         // Start line updates first. Initialisation can fail or be superseded by a
         // track change, and lyrics published afterwards must still advance.
-        _lyricTimer.Start();
+        if (IsVisible)
+        {
+            _lyricTimer.Start();
+        }
+
         try
         {
             await _coordinator.InitializeAsync();
@@ -208,6 +238,11 @@ public partial class MainWindow : Window
 
     private void ApplySelection(LyricsSelection selection)
     {
+        if (_waitsForMusic && _coordinator.Playback.CurrentTrack is not null)
+        {
+            ShowOverlay(activate: false);
+        }
+
         // A newer selection replaces any pending transient notice.
         _transientMessageTimer?.Stop();
         _transientMessageTimer = null;
@@ -549,15 +584,7 @@ public partial class MainWindow : Window
         _trayMenuWindow.Activate();
     }
 
-    private void ShowLyricsFromTray()
-    {
-        if (!IsVisible)
-        {
-            Show();
-        }
-
-        Activate();
-    }
+    private void ShowLyricsFromTray() => ShowOverlay(activate: true);
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
@@ -695,7 +722,8 @@ public partial class MainWindow : Window
                 != settings.FuriganaEnabled;
             var themeChanged = _appearance.ThemeMode != settings.ThemeMode;
             var wordByWordChanged = _appearance.WordByWordEnabled != settings.WordByWordEnabled;
-            _appearance = settings.Normalize();
+            // The width is changed on the overlay itself, not in this window.
+            _appearance = settings.Normalize() with { OverlayWidth = _appearance.OverlayWidth };
             if (themeChanged)
             {
                 AppThemeManager.SetMode(_appearance.ThemeMode);
@@ -741,6 +769,10 @@ public partial class MainWindow : Window
                 _appearance.ShowLyricsHotkey,
                 registrationError);
         };
+        window.ResetPositionRequested += ResetPosition;
+        window.AutostartChangeRequested += SetAutostart;
+        window.UpdateAutostart(_autostart.IsEnabled);
+        UpdateAuthorizationStatus();
         window.UpdatePlaybackOffset(
             _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero);
         window.UpdateShowLyricsHotkey(
@@ -896,6 +928,7 @@ public partial class MainWindow : Window
                 _appleMusicTokenStore.Save(dialog.Token);
             }
 
+            UpdateAuthorizationStatus();
             await RefreshFromProvidersAsync();
         }
         catch (Exception exception)
@@ -912,12 +945,67 @@ public partial class MainWindow : Window
             return;
         }
 
+        ShowOverlay(activate: true);
+    }
+
+    private void ShowOverlay(bool activate)
+    {
+        _waitsForMusic = false;
         if (!IsVisible)
         {
             Show();
+            RestorePosition();
         }
 
-        Activate();
+        if (activate)
+        {
+            Activate();
+        }
+    }
+
+    // Raised on the thread of the request that was refused.
+    private void OnAppleMusicAuthorizationRejected(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            UpdateAuthorizationStatus();
+            _trayIcon.ShowBalloonTip(
+                10000,
+                "Apple Music 歌词登录已过期",
+                "歌词暂时改用其他来源，逐字效果和振假名会受影响。点击这里重新授权。",
+                Forms.ToolTipIcon.Warning);
+        });
+
+    private void UpdateAuthorizationStatus()
+    {
+        var isRejected = _coordinator.AppleMusic?.IsAuthorizationRejected == true;
+        _settingsWindow?.UpdateAppleMusicAuthorization(
+            isRejected
+                ? "登录已过期，歌词暂时改用其他来源。请重新授权。"
+                : _appleMusicTokenStore.HasToken
+                    ? "已授权，优先使用 Apple Music 歌词。"
+                    : "未授权。授权后可使用 Apple Music 歌词、逐字效果和准确的振假名。",
+            isRejected);
+    }
+
+    private void SetAutostart(bool enabled)
+    {
+        try
+        {
+            _autostart.SetEnabled(enabled);
+        }
+        catch (Exception exception) when (exception is System.IO.IOException
+            or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            ShowTransientMessage($"设置开机自启动失败：{exception.Message}");
+        }
+
+        _settingsWindow?.UpdateAutostart(_autostart.IsEnabled);
     }
 
     private void ToggleVisibility()
@@ -928,18 +1016,57 @@ public partial class MainWindow : Window
         }
         else
         {
-            Show();
-            Activate();
-            PositionAtBottomCenter();
+            ShowOverlay(activate: true);
         }
     }
 
-    private void PositionAtBottomCenter()
+    /// <summary>Puts the overlay where the user left it, if that is still on a
+    /// screen.</summary>
+    private void RestorePosition()
     {
+        // The process is system DPI aware, so one factor converts every screen.
+        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
         var workArea = SystemParameters.WorkArea;
-        Left = workArea.Left + (workArea.Width - ActualWidth) / 2;
-        Top = workArea.Bottom - ActualHeight - 38;
+        (Left, Top) = OverlayPlacement.Resolve(
+            _placement,
+            ActualWidth,
+            ActualHeight,
+            Forms.Screen.AllScreens.Select(screen => new ScreenArea(
+                screen.Bounds.Left / scale,
+                screen.Bounds.Top / scale,
+                screen.Bounds.Right / scale,
+                screen.Bounds.Bottom / scale)),
+            new ScreenArea(workArea.Left, workArea.Top, workArea.Right, workArea.Bottom));
     }
+
+    private void SavePosition()
+    {
+        var placement = new OverlayPlacement(Left, Top + ActualHeight);
+        if (placement != _placement)
+        {
+            _placement = placement;
+            _placementStore.Save(placement);
+        }
+    }
+
+    private void ResetPosition()
+    {
+        _placement = null;
+        _placementStore.Save(null);
+        if (IsVisible)
+        {
+            RestorePosition();
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed && IsVisible)
+            {
+                RestorePosition();
+            }
+        }, DispatcherPriority.Background);
 
     private void ApplyLyricsAppearance(bool preserveBottomEdge)
     {
@@ -1013,7 +1140,13 @@ public partial class MainWindow : Window
         if (e.ButtonState == MouseButtonState.Pressed
             && e.OriginalSource is not System.Windows.Controls.Button)
         {
+            // Returns when the button is released.
+            var (left, top) = (Left, Top);
             DragMove();
+            if (Left != left || Top != top)
+            {
+                SavePosition();
+            }
         }
     }
 
@@ -1111,6 +1244,7 @@ public partial class MainWindow : Window
     {
         _appearance = (_appearance with { OverlayWidth = Width }).Normalize();
         _appearanceStore.Save(_appearance);
+        SavePosition();
     }
 
     private void HideButton_OnClick(object sender, RoutedEventArgs e) => Hide();
@@ -1194,6 +1328,7 @@ public partial class MainWindow : Window
         _lockedHoverTimer.Stop();
         _saveAppearanceTimer?.Stop();
         _transientMessageTimer?.Stop();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _coordinator.SelectionChanged -= OnSelectionChanged;
         _coordinator.Dispose();
         PlaybackDiagnostics.Write("app.stop");

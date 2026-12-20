@@ -90,6 +90,8 @@ public partial class SettingsWindow : Window
     public event Action? RefreshProvidersRequested;
     public event Action? ToggleLyricsRequested;
     public event Action? AuthorizationRequested;
+    public event Action? ResetPositionRequested;
+    public event Action<bool>? AutostartChangeRequested;
     public event Action? HotkeyCaptureStarted;
     public event Action? HotkeyCaptureCancelled;
     public event Action<string>? ShowLyricsHotkeyChangeRequested;
@@ -103,6 +105,16 @@ public partial class SettingsWindow : Window
         _isLoading = true;
         FuriganaToggle.IsChecked = enabled;
         _isLoading = false;
+    }
+
+    public void UpdateAutostart(bool enabled) => AutostartToggle.IsChecked = enabled;
+
+    public void UpdateAppleMusicAuthorization(string status, bool needsAttention)
+    {
+        AuthorizationStatusText.Text = status;
+        AuthorizationStatusText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            needsAttention ? "AppleAccentBrush" : "AppleSecondaryTextBrush");
     }
 
     public void UpdateShowLyricsHotkey(string value, string? errorMessage = null)
@@ -455,6 +467,10 @@ public partial class SettingsWindow : Window
         RefreshProvidersRequested?.Invoke();
     private void ToggleLyricsButton_OnClick(object sender, RoutedEventArgs e) =>
         ToggleLyricsRequested?.Invoke();
+    private void AutostartToggle_OnClick(object sender, RoutedEventArgs e) =>
+        AutostartChangeRequested?.Invoke(AutostartToggle.IsChecked == true);
+    private void ResetPositionButton_OnClick(object sender, RoutedEventArgs e) =>
+        ResetPositionRequested?.Invoke();
     private void AuthorizationButton_OnClick(object sender, RoutedEventArgs e) =>
         AuthorizationRequested?.Invoke();
 
