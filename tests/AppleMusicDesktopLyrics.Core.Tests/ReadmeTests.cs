@@ -20,7 +20,7 @@ public sealed partial class ReadmeTests
             $"{texts["common.settings"]} → Apple Music → {texts["settings.authorization.manage"]}",
             readme);
         Assert.All(
-            new[] { "common.chooseSource", "common.customSearch", "source.qqmusic" },
+            new[] { "common.chooseSource", "common.customSearch", "source.kugou" },
             key => Assert.Contains(texts[key], readme));
         Assert.All(UiText.Languages, tag => Assert.Contains(UiText.NameOf(tag), readme));
     }

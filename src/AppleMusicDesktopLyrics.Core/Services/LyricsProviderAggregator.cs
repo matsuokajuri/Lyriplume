@@ -5,7 +5,7 @@ namespace AppleMusicDesktopLyrics.Core.Services;
 public sealed class LyricsProviderAggregator : IDisposable
 {
     // Searched until version 2.0.
-    private static readonly string[] FormerSources = ["netease", "musixmatch"];
+    private static readonly string[] FormerSources = ["netease", "musixmatch", "qqmusic"];
 
     private readonly IReadOnlyList<ILyricsProvider> _providers;
 
@@ -15,7 +15,6 @@ public sealed class LyricsProviderAggregator : IDisposable
             ?? [
                 new AppleMusicCatalogLyricsProvider(),
                 new LrclibLyricsProvider(),
-                new QqMusicLyricsProvider(),
                 new KugouLyricsProvider()
             ];
     }

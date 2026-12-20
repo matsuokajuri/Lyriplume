@@ -55,7 +55,7 @@ public sealed class LyricsCoordinatorTests
         {
             Search = (t, _) => Found(TestData.Candidate("kugou", "1", t))
         };
-        var flaky = new FakeProvider("qqmusic") { Search = (_, _) => NetworkDown() };
+        var flaky = new FakeProvider("lrclib") { Search = (_, _) => NetworkDown() };
         using var fixture = new CoordinatorFixture(good, flaky);
         var track = TestData.Track();
         await fixture.Coordinator.LoadTrackAsync(track);

@@ -157,7 +157,6 @@ if (args.Contains("--smoke-providers", StringComparer.OrdinalIgnoreCase))
     ILyricsProvider[] smokeProviders =
     [
         new LrclibLyricsProvider(),
-        new QqMusicLyricsProvider(),
         new KugouLyricsProvider()
     ];
     try

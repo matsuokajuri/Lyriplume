@@ -44,7 +44,7 @@ public sealed class LyricsParsingTests
 public sealed class LyricsDownloadsTests
 {
     private static Task<LyricsCandidate?> Succeed(string id) =>
-        Task.FromResult<LyricsCandidate?>(TestData.Candidate("qqmusic", id, TestData.Track()));
+        Task.FromResult<LyricsCandidate?>(TestData.Candidate("lrclib", id, TestData.Track()));
 
     [Fact]
     public async Task OneFailedDownloadKeepsTheOthers()

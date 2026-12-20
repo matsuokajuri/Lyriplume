@@ -6,18 +6,19 @@ namespace AppleMusicDesktopLyrics.Core.Tests;
 /// <summary>Lyrics saved from sources that are no longer searched.</summary>
 public sealed class FormerSourcesTests
 {
-    private const string FormerSignature = "v4|lrclib|netease|musixmatch";
+    private const string FormerSignature = "v4|lrclib|qqmusic|netease|musixmatch";
 
     [Fact]
     public void OnlyTheseSourcesAreSearched()
     {
         using var providers = new LyricsProviderAggregator();
-        Assert.Equal(["applemusic", "lrclib", "qqmusic", "kugou"], providers.ProviderNames);
+        Assert.Equal(["applemusic", "lrclib", "kugou"], providers.ProviderNames);
     }
 
     [Theory]
     [InlineData("netease")]
     [InlineData("musixmatch")]
+    [InlineData("qqmusic")]
     public async Task WhatWasSavedStaysUsable(string former)
     {
         var track = TestData.Track();

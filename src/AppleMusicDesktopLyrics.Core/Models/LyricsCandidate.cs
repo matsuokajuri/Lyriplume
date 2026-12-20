@@ -29,12 +29,12 @@ public sealed record LyricsCandidate(
     public string ProviderDisplayName => Provider switch
     {
         "lrclib" => "LRCLIB",
-        "qqmusic" => UiText.Get("source.qqmusic"),
         "kugou" => UiText.Get("source.kugou"),
         "applemusic" => "Apple Music",
         "apple-native" => "Apple Music",
         // No longer searched; lyrics saved from them are still shown.
         "netease" => UiText.Get("source.netease"),
+        "qqmusic" => UiText.Get("source.qqmusic"),
         "musixmatch" => "Musixmatch",
         _ => Provider
     };

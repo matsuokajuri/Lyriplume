@@ -94,7 +94,7 @@ public sealed class PreferenceStoreTests
     {
         var matcher = new TrackMatcher();
         var fingerprint = matcher.CreateFingerprint(Track);
-        var second = Candidate with { Provider = "qqmusic", ProviderId = "2" };
+        var second = Candidate with { Provider = "lrclib", ProviderId = "2" };
         using var fixture = new CoordinatorFixture();
 
         await fixture.Store.SaveAutomaticMatchAsync(fingerprint, [Candidate, second], Candidate);

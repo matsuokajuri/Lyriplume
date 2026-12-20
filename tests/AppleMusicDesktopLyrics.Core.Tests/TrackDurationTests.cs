@@ -108,7 +108,7 @@ public sealed class TrackDurationTests
         var unrelated = _matcher.Rank(track, [Candidate("kugou", "1", "别的歌", "某人", 250)]);
         Assert.Null(_matcher.ChooseAutomatically(unrelated));
         // The same song in the other Chinese script.
-        var simplified = _matcher.Rank(track, [Candidate("qqmusic", "2", "圆", "陈奕迅", 250)]);
+        var simplified = _matcher.Rank(track, [Candidate("lrclib", "2", "圆", "陈奕迅", 250)]);
         Assert.NotNull(_matcher.ChooseAutomatically(simplified));
     }
 
