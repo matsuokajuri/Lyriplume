@@ -83,7 +83,7 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
 - 相关的设置放在同一个 `SettingsGroup` 里，每行一个 `SettingRow`；能从标题看懂的就不写说明。
 - 动画在 0.1 到 0.45 秒之间；Windows 关闭动画效果时不播放。
 - 窗口边框、阴影、圆角和半透明背景由 Windows 绘制，见 `WindowFrame`。
-- 图标用 `scripts/Build-Icons.py` 生成，项目页图片用 `scripts/Build-ReadmeImages.py` 生成。
+- 应用图标是白底黑色引号；托盘图标只有引号，分黑白两份，随任务栏的深浅切换。都用 `scripts/Build-Icons.py` 生成，项目页图片用 `scripts/Build-ReadmeImages.py` 生成。
 
 ## 项目结构
 

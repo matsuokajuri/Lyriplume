@@ -235,6 +235,23 @@ public sealed class MainWindowTests
         }
     });
 
+    [Theory]
+    [InlineData(false, 16)]
+    [InlineData(false, 24)]
+    [InlineData(true, 16)]
+    [InlineData(true, 24)]
+    public Task TheTrayIconStandsOutFromTheTaskbar(bool onLight, int size) => Ui.RunAsync(() =>
+    {
+        using var icon = TrayIconImage.Load(onLight, new System.Drawing.Size(size, size));
+        // Drawn for this size, not scaled.
+        Assert.Equal(size, icon.Width);
+        using var bitmap = icon.ToBitmap();
+        var solid = Enumerable.Range(0, size * size).Select(index => bitmap.GetPixel(index % size, index / size))
+            .Where(pixel => pixel.A > 200).ToArray();
+        Assert.InRange(solid.Length, size * size / 5, size * size * 3 / 4);
+        Assert.All(solid, pixel => Assert.True(onLight ? pixel.GetBrightness() < 0.2 : pixel.GetBrightness() > 0.9));
+    });
+
     [Fact]
     public Task TheRealServicesCanBeCreated() => Ui.RunAsync(() =>
     {

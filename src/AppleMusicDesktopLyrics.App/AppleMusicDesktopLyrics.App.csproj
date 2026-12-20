@@ -22,7 +22,8 @@
 
   <ItemGroup>
     <Resource Include="Assets\AppTile.png" />
-    <Resource Include="Assets\TrayIcon.ico" />
+    <Resource Include="Assets\TrayIconOnDark.ico" />
+    <Resource Include="Assets\TrayIconOnLight.ico" />
     <Resource Include="Effects\SoftFocus.ps" />
   </ItemGroup>
 

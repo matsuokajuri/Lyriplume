@@ -1,9 +1,10 @@
-"""Draws the app's icon: its red quotation marks on a light tile. Needs Pillow.
+"""Draws the app's icon: black quotation marks on a white tile. Needs Pillow.
 
     python scripts/Build-Icons.py
 
-Writes Assets/AppIcon.ico (the program), Assets/AppTile.png (inside the app) and
-Assets/TrayIcon.ico (the marks alone, which stay readable at 16 pixels).
+Writes Assets/AppIcon.ico (the program), Assets/AppTile.png (inside the app), and the
+marks alone, which stay readable at 16 pixels, for the notification area: white in
+Assets/TrayIconOnDark.ico and black in Assets/TrayIconOnLight.ico.
 """
 
 from pathlib import Path
@@ -92,16 +93,18 @@ def app_icon(size):
         shadow = Image.new("L", (big, big))
         shadow.paste(letters, (0, big // 90))
         shadow = shadow.filter(ImageFilter.GaussianBlur(big / 60)).point(lambda value: value * 0.22)
-        picture.paste((160, 20, 50), mask=ImageChops.multiply(shadow, shape))
-    picture.paste(gradient(big, (255, 88, 110), (245, 24, 62)), mask=letters)
+        picture.paste((0, 0, 0), mask=ImageChops.multiply(shadow, shape))
+    picture.paste(gradient(big, (58, 58, 62), (12, 12, 14)), mask=letters)
     return picture.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def tray_icon(size):
-    big = size * SCALE
-    picture = Image.new("RGBA", (big, big))
-    picture.paste(gradient(big, (255, 72, 96), (250, 35, 66)), mask=marks(size, size * 0.96))
-    return picture.resize((size, size), Image.Resampling.LANCZOS)
+def tray_icon(color):
+    def draw(size):
+        # The same color everywhere, so that the edges do not get darker or lighter.
+        picture = Image.new("RGBA", (size, size), color)
+        picture.putalpha(marks(size, size * 0.96).resize((size, size), Image.Resampling.LANCZOS))
+        return picture
+    return draw
 
 
 def save(name, draw, sizes):
@@ -112,5 +115,6 @@ def save(name, draw, sizes):
 
 if __name__ == "__main__":
     save("AppIcon.ico", app_icon, (16, 20, 24, 32, 40, 48, 64, 128, 256))
-    save("TrayIcon.ico", tray_icon, (16, 20, 24, 32, 40, 48, 64))
+    for name, color in (("TrayIconOnDark.ico", (255, 255, 255)), ("TrayIconOnLight.ico", (26, 26, 28))):
+        save(name, tray_icon(color), (16, 20, 24, 32, 40, 48, 64))
     app_icon(512).save(ASSETS / "AppTile.png", optimize=True)

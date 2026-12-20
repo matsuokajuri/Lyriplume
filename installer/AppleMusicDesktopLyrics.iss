@@ -38,6 +38,8 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
+; Makes Explorer read the icons again, which it would keep after an update.
+ChangesAssociations=yes
 ; Only asks when no language below is the one of Windows.
 ShowLanguageDialog=auto
 VersionInfoVersion={#AppVersion}

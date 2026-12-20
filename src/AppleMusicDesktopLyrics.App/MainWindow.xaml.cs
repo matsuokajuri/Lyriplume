@@ -33,8 +33,8 @@ public partial class MainWindow : Window
     private readonly LyricsDisplayBuilder _displayBuilder = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly DispatcherTimer _lockedHoverTimer;
-    private readonly System.Drawing.Icon _appIcon;
     private readonly Forms.NotifyIcon _trayIcon;
+    private bool _isTrayIconOnLight;
     private CandidateWindow? _candidateWindow;
     private SettingsWindow? _settingsWindow;
     private TrayMenuWindow? _trayMenuWindow;
@@ -105,11 +105,11 @@ public partial class MainWindow : Window
         };
         _lockedHoverTimer.Tick += (_, _) => UpdateLockedHover();
 
-        _appIcon = LoadApplicationIcon();
+        _isTrayIconOnLight = TrayIconImage.IsTaskbarLight;
         _trayIcon = new Forms.NotifyIcon
         {
             Text = UiText.Get("app.name"),
-            Icon = _appIcon,
+            Icon = TrayIconImage.Load(_isTrayIconOnLight, Forms.SystemInformation.SmallIconSize),
             Visible = services.UsesSystemUi
         };
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ToggleVisibility);
@@ -133,6 +133,7 @@ public partial class MainWindow : Window
         }
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         UiText.Current.PropertyChanged += OnLanguageChanged;
         _trayIcon.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(OpenAppleMusicAuthorization);
     }
@@ -1239,18 +1240,27 @@ public partial class MainWindow : Window
         _clickThroughEnabled = enabled;
     }
 
-    private static System.Drawing.Icon LoadApplicationIcon()
+    // The color of the taskbar is reported as a general change.
+    private void OnUserPreferenceChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
-        var resource = System.Windows.Application.GetResourceStream(
-            new Uri("pack://application:,,,/AppleMusicDesktopLyrics.App;component/Assets/TrayIcon.ico", UriKind.Absolute));
-        if (resource is null)
+        if (e.Category == Microsoft.Win32.UserPreferenceCategory.General)
         {
-            return (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
+            Dispatcher.BeginInvoke(UpdateTrayIcon);
+        }
+    }
+
+    private void UpdateTrayIcon()
+    {
+        var isLight = TrayIconImage.IsTaskbarLight;
+        if (_disposed || isLight == _isTrayIconOnLight)
+        {
+            return;
         }
 
-        using var stream = resource.Stream;
-        using var icon = new System.Drawing.Icon(stream);
-        return (System.Drawing.Icon)icon.Clone();
+        _isTrayIconOnLight = isLight;
+        var previous = _trayIcon.Icon;
+        _trayIcon.Icon = TrayIconImage.Load(isLight, Forms.SystemInformation.SmallIconSize);
+        previous?.Dispose();
     }
 
     private void ExitApplication()
@@ -1292,14 +1302,16 @@ public partial class MainWindow : Window
         _saveAppearanceTimer?.Stop();
         _transientMessageTimer?.Stop();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         UiText.Current.PropertyChanged -= OnLanguageChanged;
         _coordinator.SelectionChanged -= OnSelectionChanged;
         _coordinator.Dispose();
         PlaybackDiagnostics.Write("app.stop");
         PlaybackDiagnostics.Stop();
         _trayIcon.Visible = false;
+        var trayIcon = _trayIcon.Icon;
         _trayIcon.Dispose();
-        _appIcon.Dispose();
+        trayIcon?.Dispose();
     }
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
