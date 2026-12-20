@@ -78,7 +78,7 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
 
 所有窗口只使用 `src/AppleMusicDesktopLyrics.App/Styles/Controls.xaml` 里的样式和 `Controls` 里的控件，不在窗口里单独定颜色和字号。
 
-- 颜色在 `AppThemeManager.Palette`，每种都有深色和浅色；叠在其他表面上的颜色是半透明的。强调色只用于选中、开关、滑块和主要按钮。
+- 颜色在 `AppThemeManager.Palette`，每种都有深色和浅色；叠在其他表面上的颜色是半透明的。强调色是新版 Apple Music 的蓝色（深色 `#0091FF`、浅色 `#0088FF`），只用于选中、开关、滑块和主要按钮。
 - 字号只有 20（页面标题）、13（正文）、11（说明）；间距是 4 的倍数；圆角为 10（分组）、6（控件）或圆形。
 - 相关的设置放在同一个 `SettingsGroup` 里，每行一个 `SettingRow`；能从标题看懂的就不写说明。
 - 动画在 0.1 到 0.45 秒之间；Windows 关闭动画效果时不播放。

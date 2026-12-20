@@ -108,9 +108,11 @@ internal static class AppThemeManager
         ("AppleSeparatorBrush", "#14FFFFFF", "#14000000"),
         ("AppleTextBrush", "#FFF5F5F7", "#FF1D1D1F"),
         ("AppleSecondaryTextBrush", "#FF98989F", "#FF6E6E73"),
-        ("AppleAccentBrush", "#FFFA2D48", "#FFFA233B"),
-        ("AppleAccentTextBrush", "#FFFF5A6E", "#FFD70F2E"),
-        ("AppleAccentSoftBrush", "#2EFA2D48", "#1AFA233B"),
+        // The blue of Apple Music since its new look; small text has the lighter and
+        // the darker shade of it.
+        ("AppleAccentBrush", "#FF0091FF", "#FF0088FF"),
+        ("AppleAccentTextBrush", "#FF3DABFF", "#FF1E6EF4"),
+        ("AppleAccentSoftBrush", "#2E0091FF", "#1A0088FF"),
         ("AppleWarningBrush", "#FFFF9F0A", "#FFB84600"),
         ("AppleSuccessBrush", "#FF30D158", "#FF248A3D"),
         ("AppleControlBrush", "#FF414145", "#FFEDEDF0"),
