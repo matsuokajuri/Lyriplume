@@ -394,11 +394,24 @@ public sealed class LyricsCoordinator : IDisposable
     private IReadOnlyList<LyricsCandidate> RankWithCached(
         TrackMetadata track,
         LyricsSearchResult search,
-        IEnumerable<LyricsCandidate> cached) =>
-        _matcher.Rank(track, search.Candidates
+        IEnumerable<LyricsCandidate> cached)
+    {
+        var candidates = search.Candidates
             .Concat(cached)
             .GroupBy(candidate => (candidate.Provider, candidate.ProviderId))
-            .Select(group => group.First()));
+            .Select(group => group.First())
+            .ToArray();
+        // Furigana as sung also for word-timed lyrics of others.
+        var sung = _matcher.Rank(track, candidates.Where(IsAppleCatalog))
+            .FirstOrDefault(candidate => AppleMusicCatalogLyricsProvider.HasPronunciation(candidate.SyncedLyrics));
+        return _matcher.Rank(track, sung is null ? candidates : candidates.Select(candidate =>
+            candidate.IsWordTimed && !IsAppleCatalog(candidate)
+                ? candidate with
+                {
+                    SyncedLyrics = LyricsComparison.CopyPronunciation(sung.SyncedLyrics!, candidate.SyncedLyrics!)
+                }
+                : candidate));
+    }
 
     public async Task LoadTrackAsync(TrackMetadata track)
     {

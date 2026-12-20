@@ -46,7 +46,7 @@ public sealed class AmllLyricsProvider : ILyricsProvider
             Timeout = TimeSpan.FromSeconds(15)
         };
         _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "AppleMusicDesktopLyrics/2.2 (Windows; local desktop companion)");
+            "AppleMusicDesktopLyrics/2.3 (Windows; local desktop companion)");
         _index = new AmllSongIndex(
             _httpClient,
             new Uri(Repository, "metadata/raw-lyrics-index.jsonl"),
@@ -127,6 +127,10 @@ public sealed class AmllLyricsProvider : ILyricsProvider
         {
             return null; // Longer than the song: for another version of it.
         }
+
+        // Some files come with a romanisation in Apple's form that is not as reliable:
+        // the dictionary is better, and Apple's own is added where there is one.
+        document.Descendants().Where(element => element.Name.LocalName == "transliteration").Remove();
 
         // Says what Apple's lyrics say; most files leave it out.
         if (lines.Any(line => line.Words is { Count: > 1 }))

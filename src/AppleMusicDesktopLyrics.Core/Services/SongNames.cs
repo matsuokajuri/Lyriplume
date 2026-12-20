@@ -100,7 +100,7 @@ internal static partial class SongNames
     [GeneratedRegex(@"(?<dash>\s[-–—]\s)(?<text>.+)$")]
     private static partial Regex DashPattern();
 
-    [GeneratedRegex(@"\b(?:feat(?:uring)?|ft)\b\.?\s.*$")]
+    [GeneratedRegex(@"\b(?:feat(?:uring)?|ft)[\.\s].*$")]
     private static partial Regex FeaturingPattern();
 
     [GeneratedRegex(@"\bremaster(?:ed)?\b|重制|リマスター")]

@@ -79,6 +79,8 @@ public sealed class AmllLyricsTests : IDisposable
     [InlineData("Ｓｏｎｇ！", "song", true)]
     [InlineData("Song (feat. Someone)", "Song", true)]
     [InlineData("Song feat. Someone", "Song", true)]
+    [InlineData("歌 feat.誰か", "歌", true)]
+    [InlineData("Ftx", "F", false)]
     [InlineData("歌 (電影《片》主題曲)", "歌", true)]
     [InlineData("Song (2011 Remaster)", "Song", true)]
     [InlineData("Song - Remastered 2011", "Song", true)]
@@ -251,6 +253,99 @@ public sealed class AmllLyricsTests : IDisposable
         Assert.Equal("lrclib", Best(track, lrclib, amll with { SyncedLyrics = Lyrics }).Provider);
     }
 
+    [Fact]
+    public void WhereAppleOnlyTimesLinesWordTimedLyricsWithTheSameLinesComeFirst()
+    {
+        var matcher = new TrackMatcher();
+        var track = TestData.Track();
+        LyricsCandidate Best(params LyricsCandidate[] candidates) =>
+            matcher.ChooseAutomatically(matcher.Rank(track, candidates))!;
+
+        var apple = Timed("applemusic", track, false, 10, 14, 19, 23, 30, 36);
+        var lrclib = TestData.Candidate("lrclib", "1", track);
+        Assert.Equal("amll", Best(lrclib, apple, Timed("amll", track, true, 10.1, 14.1, 19.2, 23, 30.1, 36.1)).Provider);
+        // Some lines divided, one timed differently.
+        Assert.Equal("amll", Best(apple, Timed("amll", track, true, 10, 12, 14, 19, 21, 24, 30, 36)).Provider);
+        // Another recording: elsewhere, or everything later.
+        Assert.Equal("applemusic", Best(apple, Timed("amll", track, true, 11, 16, 20, 25, 32, 39)).Provider);
+        Assert.Equal("applemusic", Best(apple, Timed("amll", track, true, 10.6, 14.6, 19.6, 23.6, 30.6, 36.6)).Provider);
+        // Too little to tell.
+        Assert.Equal("applemusic", Best(Timed("applemusic", track, false, 10, 14), Timed("amll", track, true, 10, 14)).Provider);
+        // Nothing to gain: Apple has the words, or the others do not.
+        Assert.Equal("applemusic", Best(
+            Timed("applemusic", track, true, 10, 14, 19, 23), Timed("amll", track, true, 10, 14, 19, 23)).Provider);
+        Assert.Equal("applemusic", Best(apple, Timed("amll", track, false, 10, 14, 19, 23, 30, 36)).Provider);
+        // Another version by its title, whatever the times.
+        Assert.Equal("applemusic", Best(
+            apple, Timed("amll", track, true, 10, 14, 19, 23, 30, 36) with { TrackName = track.Title + " (Live)" }).Provider);
+    }
+
+    [Fact]
+    public async Task ApplesPronunciationGoesWithThem()
+    {
+        const string body =
+            """
+            <body><div><p begin="1.0" end="2.0" itunes:key="L1">時間だよ</p><p begin="3.0" end="4.0" itunes:key="L2">空、</p><p begin="5.0" end="6.0" itunes:key="L3">見た</p><p begin="7.0" end="8.0" itunes:key="L4">終わり</p></div></body></tt>
+            """;
+        const string root =
+            """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="TIMING">""";
+        const string sung =
+            """
+            <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><transliterations><transliteration xml:lang="ja-Latn"><text for="L1">toki da yo</text><text for="L2">sora</text><text for="L3">mita</text></transliteration></transliterations></iTunesMetadata></metadata></head>
+            """;
+        var track = TestData.Track();
+        var apple = TestData.Candidate("applemusic", "1", track, root.Replace("TIMING", "Line") + sung + body);
+        var other = TestData.Candidate("amll", "1-1.ttml", track,
+            root.Replace("TIMING", "Word") + """
+            <head><metadata/></head><body><div><p begin="1.0" end="2.0" itunes:key="L1"><span begin="1.0" end="1.5">時間</span><span begin="1.5" end="2.0">だよ!</span></p><p begin="3.0" end="6.0" itunes:key="L2"><span begin="3.0" end="4.0">空 </span><span begin="5.0" end="6.0">見た</span></p><p begin="7.0" end="8.0" itunes:key="L3"><span begin="7.0" end="7.5">終</span><span begin="7.5" end="8.0">わり</span></p></div></body></tt>
+            """);
+        using var fixture = new CoordinatorFixture(
+            new FakeProvider("applemusic") { Search = (_, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>([apple]) },
+            new FakeProvider("amll") { Search = (_, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>([other]) });
+        await fixture.Coordinator.LoadTrackAsync(track);
+
+        var words = fixture.Coordinator.CurrentSelection!.Candidates.Single(candidate => candidate.Provider == "amll");
+        var lines = new LrcParser().Parse(words);
+        Assert.Equal(["時間だよ!", "空 見た", "終わり"], lines.Select(line => line.Text));
+        Assert.Equal(["toki da yo", "sora mita", null], lines.Select(line => line.Readings?.Single().Romaji));
+        Assert.All(lines, line => Assert.Equal(2, line.Words!.Count));
+        Assert.Equal("とき", new JapaneseFuriganaService()
+            .CreateSegments(lines[0].Text, lines[0].Readings).First(segment => segment.HasReading).Reading);
+
+        // Kept with the song, and not added twice.
+        await fixture.Coordinator.LoadTrackAsync(track);
+        await fixture.Coordinator.RefreshFromProvidersAsync();
+        Assert.Equal(words.SyncedLyrics, fixture.Coordinator.CurrentSelection.Candidates
+            .Single(candidate => candidate.Provider == "amll").SyncedLyrics);
+        Assert.Equal(words.SyncedLyrics, LyricsComparison.CopyPronunciation(apple.SyncedLyrics!, words.SyncedLyrics!));
+        // Nothing to give, or not readable.
+        Assert.Equal("<tt", LyricsComparison.CopyPronunciation(apple.SyncedLyrics!, "<tt"));
+        Assert.Equal(other.SyncedLyrics, LyricsComparison.CopyPronunciation(other.SyncedLyrics!, other.SyncedLyrics!));
+    }
+
+    [Fact]
+    public async Task ItsOwnRomanisationIsNotUsedForFurigana()
+    {
+        _repository.Add("100-1-aaaaaaaa.ttml", ["测试歌曲"], ["测试歌手"], []);
+        _repository.ExtraHead = "<transliteration xml:lang=\"ja-Latn\"><text for=\"L1\">wrong</text></transliteration>";
+        using var provider = CreateProvider();
+        var found = Assert.Single(await provider.SearchAsync(TestData.Track()));
+        Assert.False(AppleMusicCatalogLyricsProvider.HasPronunciation(found.SyncedLyrics));
+        Assert.All(new LrcParser().Parse(found), line => Assert.Null(line.Readings));
+    }
+
+    /// <summary>Lyrics with a line of two words at each of the given seconds.</summary>
+    private static LyricsCandidate Timed(string provider, TrackMetadata track, bool words, params double[] starts)
+    {
+        var lines = starts.Select(start => words
+            ? FormattableString.Invariant(
+                $"<p begin=\"{start}\" end=\"{start + 2}\"><span begin=\"{start}\" end=\"{start + 1}\">一</span><span begin=\"{start + 1}\" end=\"{start + 2}\">二</span></p>")
+            : FormattableString.Invariant($"<p begin=\"{start}\" end=\"{start + 2}\">一二</p>"));
+        return TestData.Candidate(provider, provider, track,
+            "<tt xmlns:itunes=\"http://music.apple.com/lyric-ttml-internal\" itunes:timing=\""
+            + (words ? "Word" : "Line") + $"\"><body>{string.Concat(lines)}</body></tt>");
+    }
+
     public void Dispose()
     {
         _repository.Dispose();
@@ -284,6 +379,7 @@ public sealed class AmllLyricsTests : IDisposable
         public HttpStatusCode LastListStatus { get; private set; }
         public bool ListFails { get; set; }
         public string ExtraLines { get; set; } = string.Empty;
+        public string ExtraHead { get; set; } = string.Empty;
 
         public void Add(string file, string[] titles, string[] artists, string[] albums) =>
             _entries.Add(JsonSerializer.Serialize(new
@@ -315,7 +411,7 @@ public sealed class AmllLyricsTests : IDisposable
             return Task.FromResult(path.EndsWith(".jsonl", StringComparison.Ordinal)
                 ? AnswerList(request)
                 : _entries.Any(entry => entry.Contains(path.Split('/')[^1], StringComparison.Ordinal))
-                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Lyrics) }
+                    ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Lyrics.Replace("</metadata>", ExtraHead + "</metadata>")) }
                     : new HttpResponseMessage(HttpStatusCode.NotFound));
         }
 

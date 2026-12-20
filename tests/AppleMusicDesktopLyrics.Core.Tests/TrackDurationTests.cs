@@ -148,7 +148,7 @@ public sealed class TrackDurationTests
         using var fixture = new CoordinatorFixture(provider);
         var fingerprint = _matcher.CreateFingerprint(track);
         await fixture.Store.SaveAutomaticMatchAsync(
-            fingerprint, [wrong, right], wrong, fixture.Providers.ProviderSignature.Replace("v4|", "v3|"));
+            fingerprint, [wrong, right], wrong, fixture.Providers.ProviderSignature.Replace("v5|", "v3|"));
 
         await fixture.Coordinator.LoadTrackAsync(track);
 

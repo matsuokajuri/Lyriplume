@@ -118,7 +118,7 @@ public sealed partial class LrcParser
     /// Apple Music's romanisation of Japanese lyrics, by line key. Other
     /// languages (pinyin, jyutping) are not used.
     /// </summary>
-    private static IReadOnlyDictionary<string, XElement> FindJapanesePronunciations(XDocument document)
+    internal static IReadOnlyDictionary<string, XElement> FindJapanesePronunciations(XDocument document)
     {
         var result = new Dictionary<string, XElement>(StringComparer.Ordinal);
         var lines = document.Descendants()
@@ -172,6 +172,9 @@ public sealed partial class LrcParser
 
         return [new LyricReading(0, text.Length, romaji)];
     }
+
+    /// <summary>The text of a line or of its romanisation.</summary>
+    internal static string ReadText(XElement line) => BuildTtmlLineText(line).Text;
 
     private static LyricLine? ParseTtmlLine(
         XElement element,

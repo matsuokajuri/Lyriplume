@@ -11,6 +11,8 @@ public sealed partial class TrackMatcher
     private const double PreferredAppleMusicScoreThreshold = 50;
     private const double SameTitleSimilarity = 0.6;
     private const double SameNameSimilarity = 0.9;
+    private readonly LrcParser _parser = new();
+
     // An unrelated song of the same length reaches about 30, the same song
     // written in another Chinese script at least 40.
     private const double AutomaticScoreThreshold = 35;
@@ -127,8 +129,9 @@ public sealed partial class TrackMatcher
 
     public IReadOnlyList<LyricsCandidate> Rank(
         TrackMetadata track,
-        IEnumerable<LyricsCandidate> candidates) =>
-        candidates
+        IEnumerable<LyricsCandidate> candidates)
+    {
+        var ranked = candidates
             .Select(candidate => Score(track, candidate))
             .OrderByDescending(candidate => IsPreferredAppleMusicCandidate(track, candidate))
             .ThenByDescending(candidate => IsPreferredWordTimedCandidate(track, candidate))
@@ -136,7 +139,30 @@ public sealed partial class TrackMatcher
             .ThenBy(candidate => track.IsCustomQuery && track.Duration <= TimeSpan.Zero
                 ? 0
                 : Math.Abs(candidate.DurationSeconds - track.Duration.TotalSeconds))
-            .ToArray();
+            .ToList();
+
+        // Where Apple only says when each line is sung, lyrics that also know the
+        // words come first, if their lines start when Apple's do: Apple's lyrics
+        // are surely for this recording, the others are not.
+        if (ranked.Count > 1
+            && ranked[0] is { IsSynced: true, IsWordTimed: false } apple
+            && IsPreferredAppleMusicCandidate(track, apple)
+            && ranked.Exists(candidate => IsPreferredWordTimedCandidate(track, candidate)))
+        {
+            var lines = _parser.Parse(apple);
+            var better = ranked.FindIndex(candidate =>
+                IsPreferredWordTimedCandidate(track, candidate)
+                && LyricsComparison.HaveSameTiming(lines, _parser.Parse(candidate)));
+            if (better > 0)
+            {
+                var candidate = ranked[better];
+                ranked.RemoveAt(better);
+                ranked.Insert(0, candidate);
+            }
+        }
+
+        return ranked;
+    }
 
     private static double ScoreFilledFields(
         params ReadOnlySpan<(string? Value, double Match, double Weight)> fields)
@@ -174,9 +200,9 @@ public sealed partial class TrackMatcher
                     >= SameTitleSimilarity));
 
     /// <summary>
-    /// Then come lyrics that say when each word is sung, if they are surely for this
-    /// song and version. By score they would lose to any line-timed lyrics whose
-    /// source also says how long the song is.
+    /// After Apple's come lyrics that say when each word is sung, if they are surely
+    /// for this song and version. By score they would lose to any line-timed lyrics
+    /// whose source also says how long the song is.
     /// </summary>
     private static bool IsPreferredWordTimedCandidate(TrackMetadata track, LyricsCandidate candidate) =>
         candidate.IsWordTimed
