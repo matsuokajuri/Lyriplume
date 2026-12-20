@@ -62,11 +62,11 @@ public sealed class RetainedLyricsControlTests
         await Ui.SettleAsync();
         control.UpdatePlayback(TimeSpan.FromSeconds(2.9), isPlaying: false);
         double Light(int line) => control.GetLineState(line).Glow!.PieceStates[0].Glow;
-        Assert.Equal(1, Light(0), 2);
+        Assert.Equal(WordMotion.BrightestGlow, Light(0), 2);
 
         // Still lit, it fades together with the text.
         control.ShowStage(Stage(1, 2), animate: true);
-        Assert.Equal(1, Light(0), 2);
+        Assert.Equal(WordMotion.BrightestGlow, Light(0), 2);
         Assert.Equal(control.GetLineState(0).HighlightOpacity, control.GetLineState(0).Glow!.Opacity, 2);
         await Ui.UntilAsync(() => control.GetLineState(0).Glow!.Opacity == 0, "the light has faded");
 

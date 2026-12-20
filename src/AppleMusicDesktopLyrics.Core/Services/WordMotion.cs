@@ -62,8 +62,11 @@ public static class WordMotion
         return level * (1 - SmoothStep((position - end).TotalSeconds / Release.TotalSeconds));
     }
 
-    /// <returns>0 at rest. The light grows while the word is sung, to a faint 0.35
-    /// (short words) up to 1 (words held for more than a second), then fades.</returns>
+    /// <summary>The light on a word held for more than a second.</summary>
+    public const double BrightestGlow = 0.6;
+
+    /// <returns>0 at rest. The light grows while the word is sung, to 0.35 (short
+    /// words) up to <see cref="BrightestGlow"/>, then fades.</returns>
     public static double Glow(TimeSpan start, TimeSpan end, TimeSpan position)
     {
         if (position <= start)
@@ -73,7 +76,7 @@ public static class WordMotion
 
         var duration = (end - start).TotalSeconds;
         var attack = Math.Clamp(duration * 0.75, MinimumGlowAttackSeconds, MaximumGlowAttackSeconds);
-        var amplitude = 0.35 + 0.65 * SmoothStep((duration - 0.25) / 1.0);
+        var amplitude = 0.35 + (BrightestGlow - 0.35) * SmoothStep((duration - 0.25) / 1.0);
         return amplitude
             * SmoothStep((position - start).TotalSeconds / attack)
             * (1 - SmoothStep((position - end).TotalSeconds / Afterglow.TotalSeconds));

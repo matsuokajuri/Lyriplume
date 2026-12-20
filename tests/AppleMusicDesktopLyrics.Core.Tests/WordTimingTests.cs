@@ -137,11 +137,11 @@ public sealed class WordTimingTests
         TimeSpan At(double seconds) => TimeSpan.FromSeconds(seconds);
 
         Assert.Equal(0, WordMotion.Glow(start, At(11.5), start));
-        Assert.InRange(WordMotion.Glow(start, At(11.5), At(10.3)), 0.2, 0.5);
-        Assert.Equal(1, WordMotion.Glow(start, At(11.5), At(11.4)), 3);
+        Assert.InRange(WordMotion.Glow(start, At(11.5), At(10.3)), 0.1, 0.3);
+        Assert.Equal(WordMotion.BrightestGlow, WordMotion.Glow(start, At(11.5), At(11.4)), 3);
         Assert.InRange(WordMotion.Glow(start, At(10.2), At(10.2)), 0.3, 0.4);
         // It takes its time to fade, and is gone when it is said to be.
-        Assert.InRange(WordMotion.Glow(start, At(11.5), At(11.8)), 0.4, 0.8);
+        Assert.InRange(WordMotion.Glow(start, At(11.5), At(11.8)), 0.25, 0.5);
         Assert.Equal(0, WordMotion.Glow(start, At(11.5), At(11.5) + WordMotion.Afterglow));
     }
 

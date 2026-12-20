@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows.Controls;
 using System.Windows.Media;
 using AppleMusicDesktopLyrics.Core.Models;
+using AppleMusicDesktopLyrics.Core.Services;
 
 namespace AppleMusicDesktopLyrics.App.Tests;
 
@@ -84,7 +85,7 @@ public sealed class KaraokeTextControlTests
             var (left, right) = (360 - control.NaturalWidth / 2 + 40, 360 + control.NaturalWidth / 2);
             return [.. Enumerable.Range(0, 3).Select(third => pixels.Count((x, y) =>
                 x >= left + (right - left) * third / 3 && x < left + (right - left) * (third + 1) / 3
-                && pixels.Brightness(x, y) > 40))];
+                && pixels.Brightness(x, y) > 20))];
         }
 
         Assert.Equal([0d, 0d], Levels(9.9));
@@ -94,7 +95,7 @@ public sealed class KaraokeTextControlTests
         Assert.InRange(Levels(10.5)[0], 0.05, 0.25);
         Assert.Equal(0, Levels(11)[0]);
 
-        Assert.InRange(Levels(11.1)[1], 0.9, 1);
+        Assert.Equal(WordMotion.BrightestGlow, Levels(11.1)[1], 2);
         var half = Light();
         Assert.True(half[0] > 200 && half[2] == 0, $"Lit: {string.Join(", ", half)}.");
         Levels(12.2);
@@ -109,7 +110,7 @@ public sealed class KaraokeTextControlTests
         // A line that leaves keeps its light while it fades, then gives it back.
         Levels(12);
         control.CompleteReveal();
-        Assert.Equal(1, control.PieceStates[1].Glow, 2);
+        Assert.Equal(WordMotion.BrightestGlow, control.PieceStates[1].Glow, 2);
         control.ClearGlow();
         Assert.Equal(0, control.PieceStates[1].Glow);
 
