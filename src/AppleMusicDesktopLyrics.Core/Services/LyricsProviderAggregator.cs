@@ -4,6 +4,9 @@ namespace AppleMusicDesktopLyrics.Core.Services;
 
 public sealed class LyricsProviderAggregator : IDisposable
 {
+    // Searched until version 2.0.
+    private static readonly string[] FormerSources = ["netease", "musixmatch"];
+
     private readonly IReadOnlyList<ILyricsProvider> _providers;
 
     public LyricsProviderAggregator(IEnumerable<ILyricsProvider>? providers = null)
@@ -13,13 +16,16 @@ public sealed class LyricsProviderAggregator : IDisposable
                 new AppleMusicCatalogLyricsProvider(),
                 new LrclibLyricsProvider(),
                 new QqMusicLyricsProvider(),
-                new KugouLyricsProvider(),
-                new NeteaseLyricsProvider(),
-                new MusixmatchLyricsProvider()
+                new KugouLyricsProvider()
             ];
     }
 
     public IReadOnlyList<string> ProviderNames => _providers.Select(provider => provider.Name).ToArray();
+
+    /// <summary>Whether lyrics are from a source that is no longer searched. What was
+    /// saved from it stays usable, but cannot be found again.</summary>
+    internal static bool IsFormerSource(string provider) =>
+        FormerSources.Contains(provider, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The Apple Music source, whose sign-in can need attention.</summary>
     public AppleMusicCatalogLyricsProvider? AppleMusic =>

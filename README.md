@@ -25,7 +25,7 @@ Floating lyrics for Apple Music on Windows: word by word, with furigana and duet
 - **Furigana**: readings above Japanese kanji. With Apple Music lyrics they show what is actually sung, such as とき for 時間.
 - **Duets**: when two people sing different words at once, both lines are highlighted.
 - **Interludes**: three dots that light up one after another, as in Apple Music.
-- **Several sources**: Apple Music, LRCLIB, QQ Music, Kugou, NetEase Cloud Music and Musixmatch. The best match is chosen automatically; you can pick another or search with your own title, and your choice is remembered for each song.
+- **Several sources**: Apple Music, LRCLIB, QQ Music and Kugou. The best match is chosen automatically; you can pick another or search with your own title, and your choice is remembered for each song.
 - **Your look**: size, colors, outline, shadow and opacity, with a live preview; a separate font for each lyrics language, and conversion between Simplified and Traditional Chinese.
 - **Out of the way**: lock the lyrics so that clicks pass through, start with Windows and wait for music in the background, or bring the lyrics back with a shortcut.
 - **Five interface languages**: English, 简体中文, 繁體中文, 日本語, 한국어.

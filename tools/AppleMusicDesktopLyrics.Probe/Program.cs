@@ -158,9 +158,7 @@ if (args.Contains("--smoke-providers", StringComparer.OrdinalIgnoreCase))
     [
         new LrclibLyricsProvider(),
         new QqMusicLyricsProvider(),
-        new KugouLyricsProvider(),
-        new NeteaseLyricsProvider(),
-        new MusixmatchLyricsProvider()
+        new KugouLyricsProvider()
     ];
     try
     {

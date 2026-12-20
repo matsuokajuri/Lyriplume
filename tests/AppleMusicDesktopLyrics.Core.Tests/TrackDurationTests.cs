@@ -105,7 +105,7 @@ public sealed class TrackDurationTests
     public void UnrelatedLyricsAreNotShownAutomatically()
     {
         var track = new TrackMetadata("圓", "陳奕迅", "", S(250), "test");
-        var unrelated = _matcher.Rank(track, [Candidate("netease", "1", "别的歌", "某人", 250)]);
+        var unrelated = _matcher.Rank(track, [Candidate("kugou", "1", "别的歌", "某人", 250)]);
         Assert.Null(_matcher.ChooseAutomatically(unrelated));
         // The same song in the other Chinese script.
         var simplified = _matcher.Rank(track, [Candidate("qqmusic", "2", "圆", "陈奕迅", 250)]);

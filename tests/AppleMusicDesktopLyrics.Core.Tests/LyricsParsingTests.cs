@@ -35,7 +35,7 @@ public sealed class LyricsParsingTests
     public void TimedLrcAndTtmlCountAsSynced()
     {
         var track = TestData.Track();
-        Assert.True(TestData.Candidate("netease", "1", track).IsSynced);
+        Assert.True(TestData.Candidate("kugou", "1", track).IsSynced);
         Assert.True(TestData.Candidate("applemusic", "2", track,
             synced: """<tt><body><p begin="1.0">a</p></body></tt>""").IsSynced);
     }

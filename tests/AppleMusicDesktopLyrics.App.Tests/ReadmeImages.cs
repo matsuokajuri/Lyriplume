@@ -94,7 +94,7 @@ public sealed class ReadmeImages
     [InlineData("ko")]
     public Task Windows(string language) => DrawAsync(language, async () =>
     {
-        var providers = new[] { "applemusic", "lrclib", "netease" }.Select((name, index) => new FakeProvider(name)
+        var providers = new[] { "applemusic", "lrclib", "kugou" }.Select((name, index) => new FakeProvider(name)
         {
             Search = (track, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
                 [TestData.Candidate(

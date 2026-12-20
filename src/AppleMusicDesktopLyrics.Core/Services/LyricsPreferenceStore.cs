@@ -9,6 +9,7 @@ namespace AppleMusicDesktopLyrics.Core.Services;
 public sealed class LyricsPreferenceStore
 {
     private readonly string _connectionString;
+    private readonly string _folder;
 
     public LyricsPreferenceStore(string? databasePath = null)
     {
@@ -16,7 +17,8 @@ public sealed class LyricsPreferenceStore
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "AppleMusicDesktopLyrics",
             "lyrics.db");
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
+        _folder = Path.GetDirectoryName(databasePath)!;
+        Directory.CreateDirectory(_folder);
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -105,6 +107,14 @@ public sealed class LyricsPreferenceStore
                       AND choices.provider_id = lyrics_cache.provider_id);
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
+        try
+        {
+            // Left by the Musixmatch source of version 2.0 and before.
+            File.Delete(Path.Combine(_folder, "musixmatch-token.json"));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     public async Task<LyricsChoice?> GetAutomaticChoiceAsync(

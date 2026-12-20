@@ -683,9 +683,11 @@ public sealed class LyricsCoordinator : IDisposable
         {
             track = await ConfirmDurationAsync(generation, track, cancellationToken);
             var search = await _providers.SearchWithStatusAsync(track, cancellationToken);
-            // Sources that could not be reached keep what they gave last time.
+            // Sources that could not be reached, or are not searched any more, keep
+            // what they gave last time.
             var ranked = RankWithCached(track, search, current.Candidates.Where(candidate =>
-                search.FailedProviders.Contains(candidate.Provider, StringComparer.OrdinalIgnoreCase)));
+                search.FailedProviders.Contains(candidate.Provider, StringComparer.OrdinalIgnoreCase)
+                || LyricsProviderAggregator.IsFormerSource(candidate.Provider)));
             if (search.Candidates.Count == 0 && !search.IsComplete)
             {
                 // Nothing reachable: keep what was shown and the stored match.

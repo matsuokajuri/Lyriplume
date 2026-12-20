@@ -31,10 +31,11 @@ public sealed record LyricsCandidate(
         "lrclib" => "LRCLIB",
         "qqmusic" => UiText.Get("source.qqmusic"),
         "kugou" => UiText.Get("source.kugou"),
-        "netease" => UiText.Get("source.netease"),
-        "musixmatch" => "Musixmatch",
         "applemusic" => "Apple Music",
         "apple-native" => "Apple Music",
+        // No longer searched; lyrics saved from them are still shown.
+        "netease" => UiText.Get("source.netease"),
+        "musixmatch" => "Musixmatch",
         _ => Provider
     };
 

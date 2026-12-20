@@ -40,7 +40,7 @@ public sealed class PreferenceStoreTests
         "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App");
 
     private static readonly LyricsCandidate Candidate = new(
-        "netease",
+        "kugou",
         "stable-cache-test",
         Track.Title,
         Track.Artist,

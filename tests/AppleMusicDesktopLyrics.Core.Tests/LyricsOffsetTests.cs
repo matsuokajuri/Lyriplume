@@ -5,24 +5,24 @@ namespace AppleMusicDesktopLyrics.Core.Tests;
 
 public sealed class LyricsOffsetTests
 {
-    private static (FakeProvider Apple, FakeProvider Netease) Providers() =>
+    private static (FakeProvider Apple, FakeProvider Kugou) Providers() =>
     (
         new FakeProvider(AppleMusicCatalogLyricsProvider.ProviderName)
         {
             Search = (track, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
                 [TestData.Candidate(AppleMusicCatalogLyricsProvider.ProviderName, "apple-1", track)])
         },
-        new FakeProvider("netease")
+        new FakeProvider("kugou")
         {
             Search = (track, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
-                [TestData.Candidate("netease", "netease-1", track)])
+                [TestData.Candidate("kugou", "kugou-1", track)])
         });
 
     [Fact]
     public async Task AppleLyricsOffsetIsAppliedAndRememberedPerVersion()
     {
-        var (apple, netease) = Providers();
-        using var fixture = new CoordinatorFixture(apple, netease);
+        var (apple, kugou) = Providers();
+        using var fixture = new CoordinatorFixture(apple, kugou);
         var track = TestData.Track();
         await fixture.Coordinator.LoadTrackAsync(track);
         Assert.Equal(AppleMusicCatalogLyricsProvider.ProviderName,
@@ -43,17 +43,17 @@ public sealed class LyricsOffsetTests
 
         // Another lyric version of the same track does not inherit it.
         var fingerprint = fixture.Coordinator.CurrentSelection.Fingerprint;
-        var neteaseVersion = fixture.Coordinator.CurrentSelection.Candidates
-            .Single(candidate => candidate.Provider == "netease");
-        await fixture.Coordinator.SelectCandidateAsync(fingerprint, neteaseVersion);
+        var kugouVersion = fixture.Coordinator.CurrentSelection.Candidates
+            .Single(candidate => candidate.Provider == "kugou");
+        await fixture.Coordinator.SelectCandidateAsync(fingerprint, kugouVersion);
         Assert.Equal(TimeSpan.Zero, fixture.Coordinator.CurrentSelection!.PlaybackOffset);
     }
 
     [Fact]
     public async Task OlderPerSongOffsetStillAppliesToNonAppleVersionsOnly()
     {
-        var (apple, netease) = Providers();
-        using var fixture = new CoordinatorFixture(apple, netease);
+        var (apple, kugou) = Providers();
+        using var fixture = new CoordinatorFixture(apple, kugou);
         var track = TestData.Track();
         var fingerprint = new TrackMatcher().CreateFingerprint(track);
         await fixture.Store.SavePlaybackOffsetAsync(fingerprint, TimeSpan.FromMilliseconds(500));
@@ -61,23 +61,23 @@ public sealed class LyricsOffsetTests
         await fixture.Coordinator.LoadTrackAsync(track);
         Assert.Equal(TimeSpan.Zero, fixture.Coordinator.CurrentSelection!.PlaybackOffset);
 
-        var neteaseVersion = fixture.Coordinator.CurrentSelection.Candidates
-            .Single(candidate => candidate.Provider == "netease");
-        await fixture.Coordinator.SelectCandidateAsync(fingerprint, neteaseVersion);
+        var kugouVersion = fixture.Coordinator.CurrentSelection.Candidates
+            .Single(candidate => candidate.Provider == "kugou");
+        await fixture.Coordinator.SelectCandidateAsync(fingerprint, kugouVersion);
         Assert.Equal(TimeSpan.FromMilliseconds(500), fixture.Coordinator.CurrentSelection!.PlaybackOffset);
 
         // Resetting stores an explicit zero, which overrides the older value.
         await fixture.Coordinator.ResetPlaybackOffsetAsync();
         await fixture.Coordinator.LoadTrackAsync(track);
-        Assert.Equal("netease", fixture.Coordinator.CurrentSelection!.Selected?.Provider);
+        Assert.Equal("kugou", fixture.Coordinator.CurrentSelection!.Selected?.Provider);
         Assert.Equal(TimeSpan.Zero, fixture.Coordinator.CurrentSelection.PlaybackOffset);
     }
 
     [Fact]
     public async Task OffsetIsClampedToFiveSeconds()
     {
-        var (apple, netease) = Providers();
-        using var fixture = new CoordinatorFixture(apple, netease);
+        var (apple, kugou) = Providers();
+        using var fixture = new CoordinatorFixture(apple, kugou);
         await fixture.Coordinator.LoadTrackAsync(TestData.Track());
 
         await fixture.Coordinator.AdjustPlaybackOffsetAsync(TimeSpan.FromSeconds(-8));

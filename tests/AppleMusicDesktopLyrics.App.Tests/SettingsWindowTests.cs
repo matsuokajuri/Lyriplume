@@ -141,12 +141,12 @@ public sealed class SettingsWindowTests
         Assert.False(panel.IsEnabled);
 
         var track = TestData.Track();
-        var lyrics = TestData.Candidate("netease", "1", track);
+        var lyrics = TestData.Candidate("kugou", "1", track);
         window.UpdateCurrentSong(new LyricsSelection(
             track, "song", [lyrics], lyrics, [], IsRememberedChoice: true, PlaybackOffset: TimeSpan.FromSeconds(0.3)));
         Assert.True(panel.IsEnabled);
         Assert.Equal(track.Title, window.Find<TextBlock>("SongTitleText").Text);
-        Assert.Equal("网易云音乐 · 逐行", window.Find<SettingRow>("SongSourceRow").Hint);
+        Assert.Equal("酷狗音乐 · 逐行", window.Find<SettingRow>("SongSourceRow").Hint);
         Assert.Equal("+0.3 秒", window.Find<TextBlock>("OffsetText").Text);
         Assert.True(window.Find<Button>("RestoreAutomaticButton").IsEnabled);
 

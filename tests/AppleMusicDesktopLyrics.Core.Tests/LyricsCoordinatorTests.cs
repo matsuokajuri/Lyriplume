@@ -14,7 +14,7 @@ public sealed class LyricsCoordinatorTests
     [Fact]
     public async Task FailedSearchIsNotCachedAsNoLyrics()
     {
-        var provider = new FakeProvider("netease") { Search = (_, _) => NetworkDown() };
+        var provider = new FakeProvider("kugou") { Search = (_, _) => NetworkDown() };
         using var fixture = new CoordinatorFixture(provider);
         var track = TestData.Track();
 
@@ -23,7 +23,7 @@ public sealed class LyricsCoordinatorTests
         Assert.Equal("status.incomplete", fixture.Coordinator.CurrentSelection.StatusMessage?.Key);
 
         // Network back: the next play must search again and find the lyrics.
-        provider.Search = (t, _) => Found(TestData.Candidate("netease", "1", t));
+        provider.Search = (t, _) => Found(TestData.Candidate("kugou", "1", t));
         await fixture.Coordinator.LoadTrackAsync(track);
 
         Assert.Equal(2, provider.SearchCount);
@@ -34,9 +34,9 @@ public sealed class LyricsCoordinatorTests
     [Fact]
     public async Task CompleteSearchIsCachedAndNotRepeated()
     {
-        var provider = new FakeProvider("netease")
+        var provider = new FakeProvider("kugou")
         {
-            Search = (t, _) => Found(TestData.Candidate("netease", "1", t))
+            Search = (t, _) => Found(TestData.Candidate("kugou", "1", t))
         };
         using var fixture = new CoordinatorFixture(provider);
         var track = TestData.Track();
@@ -51,9 +51,9 @@ public sealed class LyricsCoordinatorTests
     [Fact]
     public async Task IncompleteCacheIsShownAndSearchedAgainWithoutReset()
     {
-        var good = new FakeProvider("netease")
+        var good = new FakeProvider("kugou")
         {
-            Search = (t, _) => Found(TestData.Candidate("netease", "1", t))
+            Search = (t, _) => Found(TestData.Candidate("kugou", "1", t))
         };
         var flaky = new FakeProvider("qqmusic") { Search = (_, _) => NetworkDown() };
         using var fixture = new CoordinatorFixture(good, flaky);
@@ -81,7 +81,7 @@ public sealed class LyricsCoordinatorTests
     public async Task SupersededLoadNeitherThrowsNorPublishes()
     {
         var release = new TaskCompletionSource();
-        var provider = new FakeProvider("netease")
+        var provider = new FakeProvider("kugou")
         {
             Search = async (t, token) =>
             {
@@ -90,7 +90,7 @@ public sealed class LyricsCoordinatorTests
                     await release.Task.WaitAsync(token);
                 }
 
-                return [TestData.Candidate("netease", t.Title, t)];
+                return [TestData.Candidate("kugou", t.Title, t)];
             }
         };
         using var fixture = new CoordinatorFixture(provider);
@@ -108,15 +108,15 @@ public sealed class LyricsCoordinatorTests
     [Fact]
     public async Task ChoiceForAnEarlierTrackIsSavedButNotShown()
     {
-        var provider = new FakeProvider("netease")
+        var provider = new FakeProvider("kugou")
         {
-            Search = (t, _) => Found(TestData.Candidate("netease", t.Title, t))
+            Search = (t, _) => Found(TestData.Candidate("kugou", t.Title, t))
         };
         using var fixture = new CoordinatorFixture(provider);
         var first = TestData.Track("第一首");
         await fixture.Coordinator.LoadTrackAsync(first);
         var firstFingerprint = fixture.Coordinator.CurrentSelection!.Fingerprint;
-        var alternative = TestData.Candidate("netease", "alt", first);
+        var alternative = TestData.Candidate("kugou", "alt", first);
 
         await fixture.Coordinator.LoadTrackAsync(TestData.Track("第二首"));
         await fixture.Coordinator.SelectCandidateAsync(firstFingerprint, alternative);

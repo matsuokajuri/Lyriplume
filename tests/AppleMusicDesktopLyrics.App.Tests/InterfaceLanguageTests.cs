@@ -18,10 +18,10 @@ public sealed class InterfaceLanguageTests
     [MemberData(nameof(Languages))]
     public Task TheTextsFitIntoTheWindows(string language) => RunAsync(language, async () =>
     {
-        using var fixture = new CoordinatorFixture(new FakeProvider("netease")
+        using var fixture = new CoordinatorFixture(new FakeProvider("kugou")
         {
             Search = (track, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
-                [TestData.Candidate("netease", "1", track)])
+                [TestData.Candidate("kugou", "1", track)])
         });
         await fixture.Coordinator.LoadTrackAsync(TestData.Track());
         var settings = new SettingsWindow(new LyricsAppearanceSettings());
@@ -66,22 +66,22 @@ public sealed class InterfaceLanguageTests
     [Fact]
     public Task AnOpenListOfSourcesIsTranslated() => RunAsync("zh-Hans", async () =>
     {
-        using var fixture = new CoordinatorFixture(new FakeProvider("netease")
+        using var fixture = new CoordinatorFixture(new FakeProvider("kugou")
         {
             Search = (track, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
-                [TestData.Candidate("netease", "1", track)])
+                [TestData.Candidate("kugou", "1", track)])
         });
         await fixture.Coordinator.LoadTrackAsync(TestData.Track());
         var window = Ui.Offscreen(new CandidateWindow(fixture.Coordinator, fixture.Coordinator.CurrentSelection!));
         window.Show();
         await Ui.SettleAsync();
-        Assert.Contains(Texts(window), text => text.Contains("网易云音乐"));
+        Assert.Contains(Texts(window), text => text.Contains("酷狗音乐"));
 
         InterfaceLanguage.Apply("en");
         await Ui.SettleAsync();
         Assert.Contains(Texts(window), text => text == "By line");
-        Assert.Contains("NetEase Cloud Music", Texts(window));
-        Assert.DoesNotContain(Texts(window), text => text.Contains("网易云音乐") || text.Contains("匹配"));
+        Assert.Contains("Kugou Music", Texts(window));
+        Assert.DoesNotContain(Texts(window), text => text.Contains("酷狗音乐") || text.Contains("匹配"));
         Assert.NotNull(window.Find<ListBox>("CandidateList").SelectedItem);
         window.Close();
     });
