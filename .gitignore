@@ -15,5 +15,3 @@ TestResults/
 .agents/
 .codex/
 
-# Preserved locally from the abandoned process-memory experiment.
-tools/memory_probe.py

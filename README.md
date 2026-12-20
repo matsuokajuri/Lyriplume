@@ -1,5 +1,10 @@
 # Apple Music 桌面歌词
 
+> 非官方项目，与 Apple 以及各歌词平台没有任何关系。“Apple Music”是 Apple Inc. 的商标。
+>
+> *Unofficial desktop lyrics overlay for Apple Music on Windows: word-by-word
+> highlighting, furigana, duets. Not affiliated with Apple.*
+
 Windows 上的 Apple Music 悬浮歌词组件。程序不读取 Apple Music 进程内存，
 而是从系统媒体会话取得当前歌曲的歌名、歌手、专辑、时长和播放位置。配置
 Apple Music 网页登录令牌后，会优先查询 Apple Music Catalog 的原始 TTML；
@@ -119,6 +124,18 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
   `--replay-clock-phase <日志>`（用诊断日志重放相位推算）
 - `tools/AppleMusicDesktopLyrics.VisualVerifier`：配合 `scripts/Analyze-VisualDiagnostics.py` 做录屏换行校验
 - `installer`、`scripts`：安装包脚本与播放诊断脚本；`docs`：时间同步与视觉回归的分析记录
+
+## 使用前请了解
+
+- Apple Music 歌词需要你自己的 Apple Music 订阅和登录，程序不提供也不绕过任何账号或订阅限制。
+- 歌词来自 Apple Music 网页接口和 LRCLIB、QQ 音乐、酷狗音乐、网易云音乐、Musixmatch 的非公开接口，
+  可能随时变化或停用；使用时请自行遵守各平台的服务条款。
+- 歌词版权归各自的权利人所有。本仓库不包含任何歌词；程序只把查询结果缓存在你的电脑上，供个人显示使用。
+- 软件按“原样”提供，不作任何保证。
+
+## 许可证
+
+代码以 [MIT 许可证](LICENSE)发布。使用的第三方组件见 `THIRD_PARTY_NOTICES.md`。
 
 ## 第三方说明
 
