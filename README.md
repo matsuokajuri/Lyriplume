@@ -40,11 +40,11 @@ The installer is not signed, so Windows may say that it “protected your PC”.
 
 ## Use
 
-<img src="docs/images/overlay.webp" alt="The buttons that appear when the pointer is over the lyrics" width="620">
+<img src="docs/images/overlay.webp" alt="The buttons that appear when the pointer is over the lyrics" width="400">
 
 Move the pointer over the lyrics for the buttons. From left to right: previous, play/pause, next, lyrics 0.1 s later and earlier, furigana, choose lyrics, settings, lock, hide.
 
-- Drag the lyrics to move them, or their left and right edges to change the width.
+- Drag the lyrics to move them. Their width follows the length of the lines.
 - While locked, clicks go through the lyrics. Point at them and click the lock in the middle to unlock.
 - When hidden, double-click the tray icon or press `Ctrl + Alt + D` to show them again. If that types a character on your keyboard, another key is used by default; see or change it in Settings.
 

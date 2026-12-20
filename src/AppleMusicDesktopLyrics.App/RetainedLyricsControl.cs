@@ -46,6 +46,9 @@ public sealed class RetainedLyricsControl : Grid
     // Where a line starts from that enters the upper row without having been the
     // preview, in line heights.
     private const double DirectEntryOffset = 0.35;
+    // Between the edges of this control and the longest line that fits.
+    private const double LineMargin = 8;
+    private const double TextMargin = LineMargin + 8;
 
     private readonly Canvas _lineCanvas = new();
     private readonly List<LineVisual> _lines = [];
@@ -70,6 +73,9 @@ public sealed class RetainedLyricsControl : Grid
     private double _strokeThickness = 1.35;
     private double _lineSlotHeight = MinimumLineSlotHeight;
     private bool _hasFurigana;
+    // Moves like the scale of the lines, so that a line growing into the upper row
+    // and the width around it stay in step. To a tenth of a pixel is enough.
+    private readonly SpringValue _widthSpring = CreateScaleSpring(0, 0.1);
     private LyricsAppearanceSettings _appearance = new LyricsAppearanceSettings().Normalize();
     private Effect? _textEffect;
 
@@ -78,7 +84,11 @@ public sealed class RetainedLyricsControl : Grid
         ClipToBounds = true;
         IsHitTestVisible = false;
         Children.Add(_lineCanvas);
-        SizeChanged += (_, _) => UpdateLineWidths();
+        SizeChanged += (_, _) =>
+        {
+            UpdateLineWidths();
+            UpdateShownWidth(false);
+        };
         Loaded += OnLoaded;
         _revealTimer.Tick += OnRevealTick;
         Unloaded += OnUnloaded;
@@ -93,6 +103,16 @@ public sealed class RetainedLyricsControl : Grid
     /// sung, so the fill moves smoothly between the overlay's line updates.
     /// </summary>
     public Func<TimeSpan>? PlaybackPositionSource { get; set; }
+
+    /// <summary>The width of the lines on screen. It follows them while they move.</summary>
+    public double ShownWidth => _widthSpring.CurrentPosition;
+
+    public event EventHandler? ShownWidthChanged;
+
+    /// <summary>The width of the widest line, shown or not.</summary>
+    public double WidestLine => _lines.Count == 0
+        ? 0
+        : _lines.Max(visual => visual.Highlight.NaturalWidth) * Math.Max(1, _futureLineScale);
 
     public double PreferredViewportHeight =>
         _lineSlotHeight * 2
@@ -227,6 +247,35 @@ public sealed class RetainedLyricsControl : Grid
             {
                 SetRevealState(visual, RevealState.Unsung);
             }
+        }
+
+        UpdateShownWidth(shouldAnimate);
+    }
+
+    private void UpdateShownWidth(bool animate)
+    {
+        if (_stage is not { } stage)
+        {
+            return;
+        }
+
+        var target = Math.Max(WidthOf(stage.Top), stage.Bottom < 0 ? 0 : WidthOf(stage.Bottom));
+        if (animate)
+        {
+            _widthSpring.SetTargetPosition(target);
+            EnsureRendering();
+        }
+        else if (target != ShownWidth || !_widthSpring.IsSettled)
+        {
+            _widthSpring.SetPosition(target);
+            ShownWidthChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        double WidthOf(int index)
+        {
+            var visual = _lines[index];
+            var available = ActualWidth > 0 ? Math.Max(0, ActualWidth - 2 * TextMargin) : double.PositiveInfinity;
+            return Math.Min(visual.Highlight.NaturalWidth, available) * TargetScale(visual.Placement);
         }
     }
 
@@ -491,7 +540,7 @@ public sealed class RetainedLyricsControl : Grid
             secondary,
             dots,
             scale,
-            new SpringValue(0.96, 2, 25, 100),
+            CreateScaleSpring(0.96),
             offset,
             new SpringValue(0, 0.9, Math.Sqrt(170) * 2.2, 170),
             line.Language);
@@ -505,7 +554,7 @@ public sealed class RetainedLyricsControl : Grid
     {
         Text = text,
         FuriganaSegments = furiganaSegments,
-        Margin = new Thickness(8, 0, 8, 0),
+        Margin = new Thickness(LineMargin, 0, LineMargin, 0),
         FontSize = _currentFontSize,
         FontFamily = ResolveFontFamily(language),
         TextCulture = ResolveCulture(language),
@@ -600,7 +649,12 @@ public sealed class RetainedLyricsControl : Grid
             AnimateOpacity(visual.Highlight, HighlightOpacity(visual.Placement), false);
             AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, visual.Placement), false);
         }
+
+        UpdateShownWidth(false);
     }
+
+    private static SpringValue CreateScaleSpring(double value, double tolerance = 0.0001) =>
+        new(value, 2, 25, 100, tolerance);
 
     private static MediaBrush CreateBrush(string value)
     {
@@ -754,6 +808,11 @@ public sealed class RetainedLyricsControl : Grid
 
     private bool AreSpringsSettled()
     {
+        if (!_widthSpring.IsSettled)
+        {
+            return false;
+        }
+
         foreach (var visual in _lines)
         {
             if (!visual.ScaleSpring.IsSettled || !visual.OffsetSpring.IsSettled)
@@ -802,6 +861,12 @@ public sealed class RetainedLyricsControl : Grid
             var scale = visual.ScaleSpring.CurrentPosition;
             visual.Scale.ScaleX = scale;
             visual.Scale.ScaleY = scale;
+        }
+
+        if (!_widthSpring.IsSettled)
+        {
+            _widthSpring.Update(delta);
+            ShownWidthChanged?.Invoke(this, EventArgs.Empty);
         }
 
         if (_revealAnimating)
@@ -900,15 +965,16 @@ public sealed class RetainedLyricsControl : Grid
         double currentPosition,
         double mass,
         double damping,
-        double stiffness)
+        double stiffness,
+        double tolerance = 0.0001)
     {
         public double CurrentPosition { get; private set; } = currentPosition;
         private double TargetPosition { get; set; } = currentPosition;
         private double Velocity { get; set; }
 
         public bool IsSettled =>
-            Math.Abs(TargetPosition - CurrentPosition) < 0.0001
-            && Math.Abs(Velocity) < 0.0001;
+            Math.Abs(TargetPosition - CurrentPosition) < tolerance
+            && Math.Abs(Velocity) < tolerance;
         private double Mass { get; set; } = mass;
         private double Damping { get; set; } = damping;
         private double Stiffness { get; set; } = stiffness;
@@ -924,8 +990,7 @@ public sealed class RetainedLyricsControl : Grid
 
         public void Update(double delta)
         {
-            if (Math.Abs(TargetPosition - CurrentPosition) < 0.0001
-                && Math.Abs(Velocity) < 0.0001)
+            if (IsSettled)
             {
                 CurrentPosition = TargetPosition;
                 Velocity = 0;

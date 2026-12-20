@@ -20,6 +20,9 @@ public partial class MainWindow : Window
     private const int WmHotkey = 0x0312;
     private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
+    // Between the text or the buttons and the sides of the background.
+    private const double TextSideMargin = 28;
+    private const double ToolbarSideMargin = 18;
 
     private readonly OverlayServices _services;
     private readonly LyricsCoordinator _coordinator;
@@ -56,6 +59,7 @@ public partial class MainWindow : Window
     private long _selectionVersion;
     private int _profileVersion;
     private OverlayPlacement? _placement;
+    private bool _isDragged;
     // Started with Windows: hidden until a song plays or the user shows it.
     private bool _waitsForMusic;
 
@@ -78,9 +82,10 @@ public partial class MainWindow : Window
         InitializeComponent();
         LyricsViewport.PlaybackPositionSource = _coordinator.GetLyricsPosition;
         _appearance = _appearanceStore.Load();
-        Width = _appearance.OverlayWidth;
-        _placement = _placementStore.Load();
-        ApplyLyricsAppearance(false);
+        _placement = _placementStore.Load(_appearanceStore.LoadFormerOverlayWidth);
+        LyricsViewport.ShownWidthChanged += (_, _) => UpdateBackgroundWidth();
+        Toolbar.SizeChanged += (_, _) => UpdateBackgroundWidth();
+        LyricsViewport.ApplyAppearance(_appearance);
         if (_waitsForMusic)
         {
             // The window has to be shown once to load; keep that invisible.
@@ -134,7 +139,7 @@ public partial class MainWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
-        RestorePosition();
+        PlaceOverlay();
         if (_waitsForMusic)
         {
             Hide();
@@ -279,9 +284,6 @@ public partial class MainWindow : Window
 
         UpdateFuriganaButtonState();
         UpdateOffsetIndicators();
-        // New lines are created with the current appearance; only the height can
-        // change (furigana adds space), so avoid re-styling every line here.
-        UpdateOverlayHeight(true);
         _candidateWindow?.Refresh(selection);
         UpdateSettingsSong();
         PlaybackDiagnostics.Write("lyrics.selection", new
@@ -385,7 +387,6 @@ public partial class MainWindow : Window
             FuriganaEnabled = !_appearance.FuriganaEnabled
         }).Normalize();
         RebuildDisplayedLyrics();
-        ApplyLyricsAppearance(true);
         UpdateFuriganaButtonState();
         _settingsWindow?.UpdateFuriganaEnabled(_appearance.FuriganaEnabled);
         _appearanceStore.Save(_appearance);
@@ -619,8 +620,7 @@ public partial class MainWindow : Window
             var themeChanged = _appearance.ThemeMode != settings.ThemeMode;
             var wordByWordChanged = _appearance.WordByWordEnabled != settings.WordByWordEnabled;
             var languageChanged = _appearance.UiLanguage != settings.UiLanguage;
-            // The width is changed on the overlay itself, not in this window.
-            _appearance = settings.Normalize() with { OverlayWidth = _appearance.OverlayWidth };
+            _appearance = settings.Normalize();
             if (themeChanged)
             {
                 AppThemeManager.SetMode(_appearance.ThemeMode);
@@ -636,7 +636,8 @@ public partial class MainWindow : Window
                 RebuildDisplayedLyrics();
             }
 
-            ApplyLyricsAppearance(true);
+            LyricsViewport.ApplyAppearance(_appearance);
+            PlaceOverlay();
             UpdateFuriganaButtonState();
             ScheduleAppearanceSave();
         };
@@ -713,6 +714,7 @@ public partial class MainWindow : Window
 
         _message = null;
         LyricsViewport.SetLines(_display.Entries.Select(entry => entry.ToDisplayLine()));
+        PlaceOverlay();
         UpdateCurrentLine();
     }
 
@@ -720,6 +722,7 @@ public partial class MainWindow : Window
     {
         _message = message;
         LyricsViewport.ShowMessage(message.ToString(), InterfaceLanguage.OfMessages);
+        PlaceOverlay();
     }
 
     // Everything else on the windows is bound to the language.
@@ -905,7 +908,7 @@ public partial class MainWindow : Window
         if (!IsVisible)
         {
             Show();
-            RestorePosition();
+            PlaceOverlay();
         }
 
         if (activate)
@@ -985,65 +988,64 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Puts the overlay where the user left it, if that is still on a
-    /// screen.</summary>
-    private void RestorePosition()
+    /// <summary>
+    /// Puts the overlay where the user left it, if that is still on a screen. The
+    /// window is as wide as the screen and stays so: one that changed its size with
+    /// every line would flicker. Its center is the same for all lines of a song, far
+    /// enough from the sides of the screen for the widest one.
+    /// </summary>
+    private void PlaceOverlay(bool glide = false)
     {
-        var screens = _services.GetScreens(this);
-        (Left, Top) = OverlayPlacement.Resolve(
-            _placement, ActualWidth, ActualHeight, screens.Screens, screens.PrimaryWorkArea);
-    }
-
-    private void SavePosition()
-    {
-        var placement = new OverlayPlacement(Left, Top + ActualHeight);
-        if (placement != _placement)
+        if (!IsLoaded || _isDragged)
         {
-            _placement = placement;
-            _placementStore.Save(placement);
+            return;
+        }
+
+        var screens = _services.GetScreens(this);
+        var height = ToolbarHeight + LyricsViewport.PreferredViewportHeight;
+        var spot = OverlayPlacement.Resolve(
+            _placement,
+            BackgroundWidth(LyricsViewport.WidestLine),
+            height,
+            screens.Screens,
+            screens.PrimaryWorkArea);
+        var from = Left;
+        BeginAnimation(LeftProperty, null);
+        Height = height;
+        Width = spot.AvailableWidth;
+        Left = spot.Center - spot.AvailableWidth / 2;
+        Top = spot.Bottom - height;
+        if (glide && SystemParameters.ClientAreaAnimation && Math.Abs(Left - from) > 1)
+        {
+            BeginAnimation(LeftProperty, new System.Windows.Media.Animation.DoubleAnimation(
+                from, Left, TimeSpan.FromMilliseconds(300), System.Windows.Media.Animation.FillBehavior.Stop)
+            {
+                EasingFunction = new System.Windows.Media.Animation.CubicEase()
+            });
         }
     }
+
+    private void UpdateBackgroundWidth() => HoverBackground.Width = BackgroundWidth(LyricsViewport.ShownWidth);
+
+    private double BackgroundWidth(double textWidth) => Math.Max(
+        textWidth + 2 * TextSideMargin,
+        Toolbar.ActualWidth + 2 * ToolbarSideMargin);
 
     private void ResetPosition()
     {
         _placement = null;
         _placementStore.Save(null);
-        if (IsVisible)
-        {
-            RestorePosition();
-        }
+        PlaceOverlay();
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
         Dispatcher.BeginInvoke(() =>
         {
-            if (!_disposed && IsVisible)
+            if (!_disposed)
             {
-                RestorePosition();
+                PlaceOverlay();
             }
         }, DispatcherPriority.Background);
-
-    private void ApplyLyricsAppearance(bool preserveBottomEdge)
-    {
-        LyricsViewport.ApplyAppearance(_appearance);
-        UpdateOverlayHeight(preserveBottomEdge);
-    }
-
-    private void UpdateOverlayHeight(bool preserveBottomEdge)
-    {
-        var bottom = Top + ActualHeight;
-        var height = ToolbarHeight + LyricsViewport.PreferredViewportHeight;
-        if (Math.Abs(Height - height) < 0.5)
-        {
-            return;
-        }
-
-        Height = height;
-        if (preserveBottomEdge && IsLoaded)
-        {
-            Top = bottom - Height;
-        }
-    }
 
     /// <summary>
     /// Saves settings shortly after the last change, so dragging a slider does
@@ -1067,27 +1069,23 @@ public partial class MainWindow : Window
         return timer;
     }
 
-    private void Window_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    private void OverlayRoot_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (!_isLocked)
         {
             Fade(HoverBackground, 1);
             Fade(Toolbar, 1);
             Toolbar.IsHitTestVisible = true;
-            LeftResizeThumb.Visibility = Visibility.Visible;
-            RightResizeThumb.Visibility = Visibility.Visible;
         }
     }
 
-    private void Window_OnMouseLeave(object sender, System.Windows.Input.MouseEventArgs e) => HideToolbar();
+    private void OverlayRoot_OnMouseLeave(object sender, System.Windows.Input.MouseEventArgs e) => HideToolbar();
 
     private void HideToolbar()
     {
         Fade(HoverBackground, 0);
         Fade(Toolbar, 0);
         Toolbar.IsHitTestVisible = false;
-        LeftResizeThumb.Visibility = Visibility.Collapsed;
-        RightResizeThumb.Visibility = Visibility.Collapsed;
     }
 
     private static void Fade(UIElement element, double opacity) => element.BeginAnimation(
@@ -1101,14 +1099,39 @@ public partial class MainWindow : Window
         if (e.ButtonState == MouseButtonState.Pressed
             && e.OriginalSource is not System.Windows.Controls.Button)
         {
-            // Returns when the button is released.
             var (left, top) = (Left, Top);
-            DragMove();
+            // A window that is still gliding is dragged from where it is.
+            BeginAnimation(LeftProperty, null);
+            Left = left;
+            _isDragged = true;
+            try
+            {
+                // Returns when the button is released.
+                DragMove();
+            }
+            finally
+            {
+                _isDragged = false;
+            }
+
             if (Left != left || Top != top)
             {
-                SavePosition();
+                DropOverlay();
+            }
+            else
+            {
+                PlaceOverlay();
             }
         }
+    }
+
+    /// <summary>Remembers where the overlay is now.</summary>
+    internal void DropOverlay()
+    {
+        _placement = OverlayPlacement.Drop(
+            Left + ActualWidth / 2, Top + ActualHeight, ActualHeight, _services.GetScreens(this).Screens);
+        _placementStore.Save(_placement);
+        PlaceOverlay(glide: true);
     }
 
     private void LockButton_OnClick(object sender, RoutedEventArgs e) => SetLocked(true);
@@ -1169,10 +1192,10 @@ public partial class MainWindow : Window
 
         var cursor = Forms.Cursor.Position;
         var point = PointFromScreen(new System.Windows.Point(cursor.X, cursor.Y));
-        var insideWindow = point.X >= 0 && point.X < ActualWidth
+        var isInside = Math.Abs(point.X - ActualWidth / 2) < HoverBackground.ActualWidth / 2
             && point.Y >= 0 && point.Y < ActualHeight;
-        UnlockButton.Visibility = insideWindow ? Visibility.Visible : Visibility.Collapsed;
-        if (!insideWindow)
+        UnlockButton.Visibility = isInside ? Visibility.Visible : Visibility.Collapsed;
+        if (!isInside)
         {
             SetClickThrough(true);
             return;
@@ -1186,30 +1209,6 @@ public partial class MainWindow : Window
             && point.Y >= origin.Y
             && point.Y < origin.Y + UnlockButton.ActualHeight;
         SetClickThrough(!insideUnlock);
-    }
-
-    private void LeftResizeThumb_OnDragDelta(
-        object sender,
-        System.Windows.Controls.Primitives.DragDeltaEventArgs e)
-    {
-        var oldWidth = Width;
-        var newWidth = Math.Clamp(oldWidth - e.HorizontalChange, MinWidth, MaxWidth);
-        Left += oldWidth - newWidth;
-        Width = newWidth;
-    }
-
-    private void RightResizeThumb_OnDragDelta(
-        object sender,
-        System.Windows.Controls.Primitives.DragDeltaEventArgs e) =>
-        Width = Math.Clamp(Width + e.HorizontalChange, MinWidth, MaxWidth);
-
-    private void ResizeThumb_OnDragCompleted(
-        object sender,
-        System.Windows.Controls.Primitives.DragCompletedEventArgs e)
-    {
-        _appearance = (_appearance with { OverlayWidth = Width }).Normalize();
-        _appearanceStore.Save(_appearance);
-        SavePosition();
     }
 
     private void HideButton_OnClick(object sender, RoutedEventArgs e) => Hide();
@@ -1283,7 +1282,6 @@ public partial class MainWindow : Window
 
         _disposed = true;
         System.Windows.Media.CompositionTarget.Rendering -= OnVisualTestRendering;
-        _appearance = (_appearance with { OverlayWidth = Width }).Normalize();
         _appearanceStore.Save(_appearance);
         _trayMenuWindow?.Close();
         UnregisterShowLyricsHotkey();

@@ -78,25 +78,73 @@ public sealed class MainWindowTests
     public Task ItReturnsToTheSavedPlace() => RunAsync(async overlay =>
     {
         var window = overlay.Window;
-        AssertPlace(window, Screen.Left + 100, Screen.Top + 600);
+        AssertPlace(window, Screen.Left + 700, Screen.Top + 600);
 
         window.Hide();
         window.BringToFront();
         await Ui.SettleAsync();
-        AssertPlace(window, Screen.Left + 100, Screen.Top + 600);
-    }, placement: new OverlayPlacement(Screen.Left + 100, Screen.Top + 600));
+        AssertPlace(window, Screen.Left + 700, Screen.Top + 600);
+    }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 600));
+
+    [Fact]
+    public Task ItIsAsWideAsTheLyrics() => RunAsync(async overlay =>
+    {
+        var background = overlay.Window.Find<Border>("HoverBackground");
+        var window = overlay.Window.Width;
+        overlay.Seek(2);
+        await overlay.PlayAsync($"[00:01.00]短\n[00:04.00]短\n[00:07.00]{new string('長', 30)}\n[00:10.00]短\n[00:13.00]{new string('長', 99)}");
+        await Ui.UntilAsync(() => overlay.Viewport.LineCount == 7, "the lyrics are shown");
+        await Ui.SettleAsync();
+        // Never narrower than the buttons.
+        var toolbar = overlay.Window.Find<Border>("Toolbar").ActualWidth;
+        Assert.InRange(toolbar, 300, 600);
+        Assert.Equal(toolbar + 36, background.ActualWidth, 1);
+
+        overlay.Seek(8);
+        var longLine = 30 * 32 + 56;
+        await Ui.UntilAsync(() => Math.Abs(background.ActualWidth - longLine) < 1, "it has grown with the line");
+        overlay.Seek(14);
+        await Ui.UntilAsync(() => background.ActualWidth > longLine + 10, "it grows with the longest line");
+        await Ui.UntilAsync(() => !overlay.Viewport.IsAnimating, "the lines have settled");
+        Assert.InRange(background.ActualWidth, window - 20, window);
+        // The window itself stays as it is.
+        Assert.Equal(window, overlay.Window.Width);
+        Assert.Equal(Screen.Right - Screen.Left - 16, window);
+    });
+
+    [Fact]
+    public Task NearTheSideOfTheScreenItMakesRoomForTheSong() => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        await overlay.PlayAsync(Lyrics);
+        await Ui.UntilAsync(() => overlay.Viewport.LineCount == 5, "the lyrics are shown");
+        await Ui.SettleAsync();
+        var half = (window.Find<Border>("Toolbar").ActualWidth + 36) / 2;
+        window.Left = Screen.Left - 100 - window.Width / 2;
+        window.Top = Screen.Top + 100;
+        window.DropOverlay();
+        await Ui.UntilAsync(() => Math.Abs(Center(window) - (Screen.Left + 8 + half)) < 1, "it has come back to the screen");
+
+        // A song with a long line needs more room, the next one does not.
+        await overlay.PlayAsync(TestData.Track("Long"), $"[00:01.00]{new string('長', 30)}");
+        await Ui.UntilAsync(() => Math.Abs(Center(window) - (Screen.Left + 8 + (30 * 32 + 56) / 2)) < 1, "there is room");
+        await overlay.PlayAsync(TestData.Track("Short"), Lyrics);
+        await Ui.UntilAsync(() => Math.Abs(Center(window) - (Screen.Left + 8 + half)) < 1, "it is back");
+    });
+
+    private static double Center(Window window) => window.Left + window.ActualWidth / 2;
 
     [Fact]
     public Task AGrowingOverlayKeepsItsBottomEdge() => RunAsync(async overlay =>
     {
         var bottom = overlay.Window.Top + overlay.Window.ActualHeight;
-        Assert.Equal(Screen.Bottom - 38, bottom, 1);
+        Assert.Equal(Screen.Bottom - 38, bottom, 1d);
         await overlay.PlayAsync("[00:01.00]夜空に光る");
         var button = overlay.Window.Find<Button>("FuriganaButton");
         await Ui.UntilAsync(() => button.IsEnabled, "the Japanese lyrics are shown");
         Ui.Click(button);
         await Ui.SettleAsync();
-        Assert.Equal(bottom, overlay.Window.Top + overlay.Window.ActualHeight, 1);
+        Assert.Equal(bottom, overlay.Window.Top + overlay.Window.ActualHeight, 1d);
     });
 
     [Fact]
@@ -119,7 +167,7 @@ public sealed class MainWindowTests
     {
         var window = overlay.Window;
         var toolbar = window.Find<Border>("Toolbar");
-        void Move(RoutedEvent to) => window.RaiseEvent(
+        void Move(RoutedEvent to) => window.Find<Grid>("OverlayRoot").RaiseEvent(
             new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = to });
         Assert.Equal(0, toolbar.Opacity);
         Move(Mouse.MouseEnterEvent);
@@ -200,10 +248,11 @@ public sealed class MainWindowTests
     // What the closed list shows; the first text is the choice, the second the arrow.
     private static string TextOf(ComboBox list) => Ui.Descendants<TextBlock>(list).First().Text;
 
-    private static void AssertPlace(Window window, double left, double bottom)
+    private static void AssertPlace(Window window, double center, double bottom)
     {
-        Assert.Equal(left, window.Left, 1);
-        Assert.Equal(bottom, window.Top + window.ActualHeight, 1);
+        // Windows stand on whole pixels.
+        Assert.Equal(center, Center(window), 1d);
+        Assert.Equal(bottom, window.Top + window.ActualHeight, 1d);
     }
 
     private static Task RunAsync(

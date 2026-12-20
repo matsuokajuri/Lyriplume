@@ -39,7 +39,6 @@ public sealed record LyricsAppearanceSettings
     public double StrokeThickness { get; init; } = 1.35;
     public string StrokeColor { get; init; } = "#D64B1C2A";
     public bool ShadowEnabled { get; init; } = true;
-    public double OverlayWidth { get; init; } = 720;
     public ApplicationThemeMode ThemeMode { get; init; } = ApplicationThemeMode.System;
 
     /// <summary>The language of the interface: a tag of <see cref="UiText.Languages"/>
@@ -57,7 +56,6 @@ public sealed record LyricsAppearanceSettings
             CurrentOpacity = Math.Clamp(CurrentOpacity, 0.1, 1),
             NextOpacity = Math.Clamp(NextOpacity, 0.1, 1),
             StrokeThickness = Math.Clamp(StrokeThickness, 0.25, 5),
-            OverlayWidth = Math.Clamp(OverlayWidth, 560, 1600),
             ThemeMode = Enum.IsDefined(typeof(ApplicationThemeMode), ThemeMode)
                 ? ThemeMode
                 : ApplicationThemeMode.System,
@@ -175,6 +173,28 @@ public sealed class LyricsAppearanceSettingsStore
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             return new LyricsAppearanceSettings();
+        }
+    }
+
+    /// <summary>The width of the overlay when the user still set it (until version
+    /// 1.12). Saving the settings removes it.</summary>
+    public double LoadFormerOverlayWidth()
+    {
+        const double defaultWidth = 720;
+        try
+        {
+            using var saved = JsonDocument.Parse(File.ReadAllText(_path));
+            return saved.RootElement.TryGetProperty("OverlayWidth", out var width)
+                ? width.GetDouble()
+                : defaultWidth;
+        }
+        catch (Exception exception) when (exception is IOException
+            or UnauthorizedAccessException
+            or JsonException
+            or InvalidOperationException
+            or FormatException)
+        {
+            return defaultWidth;
         }
     }
 

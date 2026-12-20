@@ -116,6 +116,42 @@ public sealed class RetainedLyricsControlTests
     });
 
     [Fact]
+    public Task TheWidthFollowsTheLinesOnScreen() => RunAsync(async (control, _) =>
+    {
+        var changes = 0;
+        control.ShownWidthChanged += (_, _) => changes++;
+        control.SetLines([Line("一二", 1, 4), Line("一二三四五六", 4, 7), Line("一", 7, 9), Line("二", 9, 10)]);
+        Assert.Equal(6 * 36, control.WidestLine, 1);
+        control.ShowStage(Stage(0, 1), animate: false);
+        // The wide line is still the small one below.
+        Assert.Equal(6 * 36 * NextScale, control.ShownWidth, 1);
+
+        changes = 0;
+        control.ShowStage(Stage(1, 2), animate: true);
+        Assert.Equal(0, changes);
+        await Ui.UntilAsync(() =>
+        {
+            var line = control.GetLineState(1);
+            Assert.True(
+                control.ShownWidth >= line.Highlight.NaturalWidth * line.Scale - 0.5,
+                $"{control.ShownWidth} for a line of {line.Highlight.NaturalWidth * line.Scale}.");
+            return !control.IsAnimating;
+        }, "the lines have settled");
+        Assert.True(changes > 3, $"Only {changes} steps.");
+        Assert.Equal(6 * 36, control.ShownWidth, 0);
+
+        control.ShowStage(Stage(2, 3), animate: true);
+        await Ui.UntilAsync(() => !control.IsAnimating, "the lines have settled");
+        Assert.Equal(36, control.ShownWidth, 0);
+
+        // With every way the width can change at once.
+        control.ApplyAppearance((Appearance with { CurrentFontSize = 60 }).Normalize());
+        Assert.Equal(60, control.ShownWidth, 1);
+        control.ShowMessage(new string('一', 40));
+        Assert.Equal(700 - 32, control.ShownWidth, 1);
+    });
+
+    [Fact]
     public Task OnlyLinesNearTheScreenAreLaidOut() => RunAsync((control, _) =>
     {
         control.SetLines(Enumerable.Range(0, 40).Select(index => Line("行", index, index + 1)));

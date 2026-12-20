@@ -22,7 +22,6 @@ public sealed class ReadmeImages
     private static readonly LyricsAppearanceSettings Appearance = new()
     {
         FuriganaEnabled = true,
-        OverlayWidth = 760,
         UiLanguage = "zh-Hans"
     };
 
@@ -47,7 +46,7 @@ public sealed class ReadmeImages
         for (var frame = 0; watch.Elapsed.TotalSeconds < 15.4; frame++)
         {
             var at = watch.ElapsedMilliseconds;
-            Save((FrameworkElement)overlay.Window.Content, $"word-{at:00000}", scale: 1.5);
+            SaveOverlay(overlay, $"word-{at:00000}", 760);
             await Task.Delay((int)Math.Max(1, at + 50 - watch.ElapsedMilliseconds));
         }
     });
@@ -65,7 +64,7 @@ public sealed class ReadmeImages
         overlay.Window.Find<Border>("Toolbar").Opacity = 1;
         overlay.Window.Find<Border>("HoverBackground").Opacity = 1;
         await Task.Delay(900);
-        Save((FrameworkElement)overlay.Window.Content, "toolbar");
+        SaveOverlay(overlay, "toolbar", overlay.Window.Find<Border>("HoverBackground").ActualWidth + 8);
     });
 
     [Fact]
@@ -83,7 +82,7 @@ public sealed class ReadmeImages
             await overlay.PlayAsync(Song, $"[00:01.00]{text}\n[00:05.00]{text}");
             await Ui.UntilAsync(() => overlay.Viewport.LineCount > 2, "the lyrics are shown");
             await Task.Delay(500);
-            Save((FrameworkElement)overlay.Window.Content, $"font-{name}");
+            SaveOverlay(overlay, $"font-{name}", 760);
         }
     });
 
@@ -166,18 +165,29 @@ public sealed class ReadmeImages
         }
     }
 
-    private static void Save(FrameworkElement element, string name, double scale = 1.5)
+    // The middle of the window, which is as wide as the screen.
+    private static void SaveOverlay(Overlay overlay, string name, double width)
     {
+        var content = (FrameworkElement)overlay.Window.Content;
+        Save(content, name, new Rect((content.ActualWidth - width) / 2, 0, width, content.ActualHeight));
+    }
+
+    private static void Save(FrameworkElement element, string name) =>
+        Save(element, name, new Rect(element.RenderSize));
+
+    private static void Save(FrameworkElement element, string name, Rect part)
+    {
+        const double scale = 1.5;
         var bitmap = new RenderTargetBitmap(
-            (int)(element.ActualWidth * scale), (int)(element.ActualHeight * scale),
+            (int)(part.Width * scale), (int)(part.Height * scale),
             96 * scale, 96 * scale, PixelFormats.Pbgra32);
         // A brush, so that the place of the element in its window does not matter.
         var visual = new DrawingVisual();
         using (var context = visual.RenderOpen())
         {
             context.DrawRectangle(
-                new VisualBrush(element) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(element.RenderSize) },
-                null, new Rect(element.RenderSize));
+                new VisualBrush(element) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = part },
+                null, new Rect(part.Size));
         }
 
         bitmap.Render(visual);

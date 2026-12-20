@@ -29,6 +29,10 @@ public sealed class KaraokeTextControl : FrameworkElement
     // Soft edge of the word-by-word fill, relative to the font size.
     private const double RevealFeatherRatio = 0.35;
     private const double MinimumRevealStep = 0.3;
+    // Room on each side of the text, for its outline and glow.
+    private const double SidePadding = 8;
+    // A line without word timing gets no smaller than this to fit.
+    private const double MinimumFit = 0.5;
     // Word motion: how far a sung word rises (relative to the font size), how
     // much it swells while sung, and its glow at the peak of the swell.
     private const double RiseRatio = 0.07;
@@ -44,6 +48,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     private TimeSpan _revealPosition;
     private LinearGradientBrush? _revealMask;
     private bool _wordMotionEnabled = true;
+    private double? _naturalWidth;
 
     public KaraokeTextControl()
     {
@@ -181,6 +186,7 @@ public sealed class KaraokeTextControl : FrameworkElement
         set
         {
             _furiganaSegments = value;
+            _naturalWidth = null;
             InvalidateMeasure();
             InvalidateVisual();
         }
@@ -197,6 +203,7 @@ public sealed class KaraokeTextControl : FrameworkElement
         set
         {
             _words = value is { Count: > 0 } ? value : null;
+            _naturalWidth = null;
             ClearPieces();
             InvalidateVisual();
             ApplyReveal();
@@ -222,6 +229,13 @@ public sealed class KaraokeTextControl : FrameworkElement
     }
 
     public bool HasWordTiming => _words is not null;
+
+    /// <summary>The width of the text at its full size. With less room than this it
+    /// is drawn smaller.</summary>
+    public double NaturalWidth => _naturalWidth ??= string.IsNullOrWhiteSpace(Text)
+        ? 0
+        : CreateRubyLayouts(Segments, Typeface, VisualTreeHelper.GetDpi(this).PixelsPerDip)
+            .Sum(layout => layout.Width);
 
     public TimeSpan WordsEnd => _words is null ? TimeSpan.Zero : WordReveal.End(_words);
 
@@ -262,6 +276,16 @@ public sealed class KaraokeTextControl : FrameworkElement
     internal double? RevealEdge => OpacityMask is LinearGradientBrush mask
         ? (mask.StartPoint.X + mask.EndPoint.X) / 2
         : null;
+
+    private Typeface Typeface => new(FontFamily, FontStyles.Normal, FontWeight, FontStretches.Normal);
+
+    private bool HasFurigana => FuriganaSegments is { Count: > 0 } segments
+        && segments.Any(segment => segment.HasReading)
+        && segments.Sum(segment => segment.Text.Length) == Text.Length;
+
+    // The parts that are laid out next to each other.
+    private IReadOnlyList<FuriganaSegment> Segments =>
+        HasFurigana ? FuriganaSegments! : [new FuriganaSegment(Text, null)];
 
     protected override int VisualChildrenCount => _pieceVisuals.Count;
 
@@ -392,6 +416,21 @@ public sealed class KaraokeTextControl : FrameworkElement
         return bounds;
     }
 
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        // Applying the settings again creates the same font family anew.
+        if ((e.Property == TextProperty
+                || e.Property == FontSizeProperty
+                || e.Property == FontFamilyProperty
+                || e.Property == FontWeightProperty
+                || e.Property == TextCultureProperty)
+            && !Equals(e.OldValue, e.NewValue))
+        {
+            _naturalWidth = null;
+        }
+    }
+
     protected override Size MeasureOverride(Size availableSize)
     {
         var width = double.IsInfinity(availableSize.Width) ? 340 : availableSize.Width;
@@ -402,18 +441,14 @@ public sealed class KaraokeTextControl : FrameworkElement
     protected override void OnRender(System.Windows.Media.DrawingContext drawingContext)
     {
         base.OnRender(drawingContext);
-        if (string.IsNullOrWhiteSpace(Text) || ActualWidth <= 16 || ActualHeight <= 8)
+        if (string.IsNullOrWhiteSpace(Text) || ActualWidth <= 2 * SidePadding || ActualHeight <= 8)
         {
             ClearPieces();
             return;
         }
 
         var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var typeface = new Typeface(
-            FontFamily,
-            FontStyles.Normal,
-            FontWeight,
-            FontStretches.Normal);
+        var typeface = Typeface;
         if (_words is not null)
         {
             BuildWordPieces(pixelsPerDip, typeface);
@@ -423,8 +458,7 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         ClearPieces();
-        if (FuriganaSegments is { Count: > 0 }
-            && FuriganaSegments.Any(segment => segment.HasReading))
+        if (HasFurigana)
         {
             DrawWithFurigana(drawingContext, pixelsPerDip, typeface);
             return;
@@ -435,12 +469,20 @@ public sealed class KaraokeTextControl : FrameworkElement
             typeface,
             FontSize,
             pixelsPerDip);
-        formattedText.MaxTextWidth = Math.Max(1, ActualWidth - 16);
-        formattedText.MaxTextHeight = Math.Max(1, ActualHeight - 4);
+        var availableWidth = ActualWidth - 2 * SidePadding;
+        var fit = Math.Clamp(
+            availableWidth / Math.Max(1, formattedText.WidthIncludingTrailingWhitespace), MinimumFit, 1);
+        // A little wider, so that rounding does not break a line that just fits.
+        formattedText.MaxTextWidth = availableWidth / fit + 1;
+        formattedText.MaxTextHeight = Math.Max(1, (ActualHeight - 4) / fit);
         formattedText.TextAlignment = TextAlignment.Center;
         formattedText.Trimming = TextTrimming.CharacterEllipsis;
-        var origin = new Point(8, Math.Max(1, (ActualHeight - formattedText.Height) / 2));
+        var origin = new Point(
+            SidePadding / fit - 0.5,
+            Math.Max(1, (ActualHeight / fit - formattedText.Height) / 2));
+        drawingContext.PushTransform(new ScaleTransform(fit, fit));
         DrawTextGeometry(drawingContext, formattedText, origin, StrokeThickness);
+        drawingContext.Pop();
     }
 
     /// <summary>
@@ -450,12 +492,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     private void BuildWordPieces(double pixelsPerDip, Typeface typeface)
     {
         ClearPieces();
-        IReadOnlyList<FuriganaSegment> segments =
-            FuriganaSegments is { Count: > 0 } furigana
-            && furigana.Any(segment => segment.HasReading)
-            && furigana.Sum(segment => segment.Text.Length) == Text.Length
-                ? furigana
-                : [new FuriganaSegment(Text, null)];
+        var segments = Segments;
         var layouts = CreateRubyLayouts(segments, typeface, pixelsPerDip);
         var totalWidth = layouts.Sum(layout => layout.Width);
         if (totalWidth <= 0)
@@ -463,7 +500,7 @@ public sealed class KaraokeTextControl : FrameworkElement
             return;
         }
 
-        var fit = Math.Min(1, Math.Max(1, ActualWidth - 16) / totalWidth);
+        var fit = Math.Min(1, (ActualWidth - 2 * SidePadding) / totalWidth);
         var baseHeight = layouts.Max(layout => layout.Base.Height);
         var rubySpace = MeasureRubySpace(layouts, typeface, pixelsPerDip);
         var rubyY = Math.Max(0, (ActualHeight / fit - (baseHeight + rubySpace)) / 2);
@@ -653,8 +690,7 @@ public sealed class KaraokeTextControl : FrameworkElement
             return;
         }
 
-        var availableWidth = Math.Max(1, ActualWidth - 16);
-        var scale = Math.Min(1, availableWidth / totalWidth);
+        var scale = Math.Min(1, (ActualWidth - 2 * SidePadding) / totalWidth);
         var baseHeight = layouts.Max(layout => layout.Base.Height);
         var rubySpace = MeasureRubySpace(layouts, typeface, pixelsPerDip);
         var contentHeight = baseHeight + rubySpace;

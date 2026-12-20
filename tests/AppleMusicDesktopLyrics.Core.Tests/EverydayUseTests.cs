@@ -19,38 +19,76 @@ public sealed class EverydayUseTests : IDisposable
     [Fact]
     public void TheOverlayReturnsToWhereItWasLeft()
     {
-        Assert.Equal((600, 960 - 200 - 38), Resolve(null, Main));
-        Assert.Equal((100, 300), Resolve(new OverlayPlacement(100, 500), Main));
-        // Partly outside is fine as long as it can be seen and dragged.
-        Assert.Equal((-600, 300), Resolve(new OverlayPlacement(-600, 500), Main));
-        Assert.Equal((600, 722), Resolve(new OverlayPlacement(-780, 500), Main));
-        Assert.Equal((600, 722), Resolve(new OverlayPlacement(100, 20), Main));
-        Assert.Equal((600, 722), Resolve(new OverlayPlacement(double.NaN, 500), Main));
+        Assert.Equal((1000, 960 - 38), Resolve(null, Main));
+        Assert.Equal((700, 500), Resolve(new OverlayPlacement(700, 500), Main));
+        // Partly above or below the screen is fine as long as it can be seen and dragged.
+        Assert.Equal((700, 80), Resolve(new OverlayPlacement(700, 80), Main));
+        Assert.Equal((1000, 922), Resolve(new OverlayPlacement(700, 20), Main));
+        Assert.Equal((1000, 922), Resolve(new OverlayPlacement(-100, 500), Main));
+        Assert.Equal((1000, 922), Resolve(new OverlayPlacement(double.NaN, 500), Main));
+    }
+
+    [Fact]
+    public void NearTheSideOfAScreenTheWidestLineStillFits()
+    {
+        var corner = new OverlayPlacement(150, 500);
+        Assert.Equal((150, 500), Resolve(corner, width: 200, Main));
+        Assert.Equal((408, 500), Resolve(corner, width: 800, Main));
+        Assert.Equal((1592, 500), Resolve(new OverlayPlacement(1990, 500), width: 800, Main));
+        // Wider than the screen: in its middle, and the text is drawn smaller.
+        Assert.Equal((1000, 500), Resolve(corner, width: 5000, Main));
+        Assert.Equal(1984, OverlayPlacement.Resolve(corner, 5000, 200, [Main], MainWorkArea).AvailableWidth);
+    }
+
+    [Fact]
+    public void WhereItIsDroppedItStaysOnTheNearestScreen()
+    {
+        Assert.Equal(new OverlayPlacement(700, 500), Drop(700, 500));
+        Assert.Equal(new OverlayPlacement(0, 500), Drop(-300, 500));
+        Assert.Equal(new OverlayPlacement(700, 60), Drop(700, 10));
+        Assert.Equal(new OverlayPlacement(3000, 1140), Drop(3000, 1300));
+
+        static OverlayPlacement Drop(double center, double bottom) =>
+            OverlayPlacement.Drop(center, bottom, 200, [Main, Right]);
     }
 
     [Fact]
     public void APositionOnAMissingScreenIsUsedAgainWhenTheScreenIsBack()
     {
         var saved = new OverlayPlacement(2500, 900);
-        Assert.Equal((2500, 700), Resolve(saved, Main, Right));
-        Assert.Equal((600, 722), Resolve(saved, Main));
+        Assert.Equal((2500, 900), Resolve(saved, Main, Right));
+        Assert.Equal((1000, 922), Resolve(saved, Main));
     }
 
     private static (double, double) Resolve(OverlayPlacement? saved, params ScreenArea[] screens) =>
-        OverlayPlacement.Resolve(saved, 800, 200, screens, MainWorkArea);
+        Resolve(saved, 800, screens);
+
+    private static (double, double) Resolve(OverlayPlacement? saved, double width, params ScreenArea[] screens)
+    {
+        var spot = OverlayPlacement.Resolve(saved, width, 200, screens, MainWorkArea);
+        return (spot.Center, spot.Bottom);
+    }
 
     [Fact]
     public void ThePositionSurvivesARestartAndABrokenFile()
     {
         var path = Path.Combine(_folder, "placement.json");
-        Assert.Null(new OverlayPlacementStore(path).Load());
+        Assert.Null(Load());
         new OverlayPlacementStore(path).Save(new OverlayPlacement(12.5, 800));
-        Assert.Equal(new OverlayPlacement(12.5, 800), new OverlayPlacementStore(path).Load());
+        Assert.Equal(new OverlayPlacement(12.5, 800), Load());
 
         File.WriteAllText(path, "{ broken");
-        Assert.Null(new OverlayPlacementStore(path).Load());
+        Assert.Null(Load());
         new OverlayPlacementStore(path).Save(null);
         Assert.False(File.Exists(path));
+
+        // Until version 1.12: the left edge, and a width set by the user. That width is
+        // gone from the settings by the next start.
+        File.WriteAllText(path, """{"Left":578,"Bottom":866}""");
+        Assert.Equal(new OverlayPlacement(1028, 866), Load(formerWidth: 900));
+        Assert.Equal(new OverlayPlacement(1028, 866), Load(formerWidth: 720));
+
+        OverlayPlacement? Load(double formerWidth = 0) => new OverlayPlacementStore(path).Load(() => formerWidth);
     }
 
     [Fact]

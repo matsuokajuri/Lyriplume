@@ -140,6 +140,36 @@ public sealed class KaraokeTextControlTests
     });
 
     [Fact]
+    public Task ALongLineWithoutWordTimingShrinksToFitToo() => Ui.RunAsync(async () =>
+    {
+        // One third too long, and the last character is still there.
+        var control = Control(string.Concat(Enumerable.Repeat("一", 29)) + "国");
+        Assert.Equal(960, control.NaturalWidth, 1);
+        var pixels = await DrawAsync(control);
+        var columns = Enumerable.Range(0, pixels.Width).Where(pixels.HasInkInColumn).ToArray();
+        Assert.InRange(columns[0], 4, 40);
+        Assert.InRange(columns[^1], pixels.Width - 40, pixels.Width - 4);
+        // The last character is as tall as the line, unlike the dots of a cut-off text.
+        var last = Enumerable.Range(0, pixels.Height)
+            .Where(y => Enumerable.Range(columns[^1] - 12, 13).Any(x => pixels.Brightness(x, y) > 100)).ToArray();
+        Assert.True(last[^1] - last[0] > 14, $"Only {last[^1] - last[0]} high.");
+    });
+
+    [Fact]
+    public Task TheNaturalWidthFollowsTheTextAndItsFont() => Ui.RunAsync(() =>
+    {
+        var control = Control("国");
+        Assert.Equal(32, control.NaturalWidth, 1);
+        control.FontSize = 64;
+        Assert.Equal(64, control.NaturalWidth, 1);
+        // A long reading makes room for itself.
+        control.FuriganaSegments = [new("国", "国国国国国国")];
+        Assert.Equal(6 * 64 * 0.42, control.NaturalWidth, 1);
+        control.Text = "";
+        Assert.Equal(0, control.NaturalWidth);
+    });
+
+    [Fact]
     public Task EmptyTextIsDrawnWithoutFailing() => Ui.RunAsync(async () =>
     {
         var pixels = await DrawAsync(Control("", Word(1, 2, 0, 0)));

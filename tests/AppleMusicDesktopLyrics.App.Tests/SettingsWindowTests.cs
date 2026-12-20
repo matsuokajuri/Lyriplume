@@ -36,7 +36,6 @@ public sealed class SettingsWindowTests
         StrokeThickness = 2.5,
         StrokeColor = "#FF778899",
         ShadowEnabled = false,
-        OverlayWidth = 900,
         ThemeMode = ApplicationThemeMode.Light,
         UiLanguage = "ko",
         ShowLyricsHotkey = "Ctrl+Shift+L"
@@ -97,9 +96,9 @@ public sealed class SettingsWindowTests
             }
         }
 
-        // These two are not set with a control of this kind.
+        // This one is not set with a control of this kind.
         Assert.Equal(
-            Changed with { OverlayWidth = defaults.OverlayWidth, ShowLyricsHotkey = defaults.ShowLyricsHotkey },
+            Changed with { ShowLyricsHotkey = defaults.ShowLyricsHotkey },
             published);
         edited.Close();
         wanted.Close();
