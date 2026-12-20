@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
 
@@ -7,7 +10,6 @@ namespace AppleMusicDesktopLyrics.App;
 
 public partial class CandidateWindow : Window
 {
-    private const string RematchLabel = "重新匹配来源";
     private const double ClosedMinHeight = 420;
     private const double CustomFormHeight = 140;
     private readonly LyricsCoordinator _coordinator;
@@ -17,7 +19,7 @@ public partial class CandidateWindow : Window
     // The list shows the results of a custom search instead of the track's own.
     private bool _showsCustomResults;
     // Result of the last re-match, shown with the hint until the track changes.
-    private string? _rematchNote;
+    private UiMessage? _rematchNote;
 
     public CandidateWindow(LyricsCoordinator coordinator, LyricsSelection selection)
     {
@@ -26,6 +28,7 @@ public partial class CandidateWindow : Window
         InitializeComponent();
         _ = new WindowTransition(this, AnimatedRoot);
         Closed += (_, _) => CancelCustomSearch();
+        PropertyChangedEventManager.AddHandler(UiText.Current, OnLanguageChanged, nameof(UiText.Language));
         UpdateCustomForm();
         Refresh(selection);
         if (selection.Selected is null && selection.Candidates.Count == 0)
@@ -34,6 +37,10 @@ public partial class CandidateWindow : Window
             SetCustomPanelOpen(true);
         }
     }
+
+    // The names of the sources in the list are translated too.
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e) =>
+        CandidateList.Items.Refresh();
 
     public void Refresh(LyricsSelection selection)
     {
@@ -69,13 +76,14 @@ public partial class CandidateWindow : Window
             : selection.Candidates.FirstOrDefault(candidate =>
                 candidate.Provider == selection.Selected.Provider
                 && candidate.ProviderId == selection.Selected.ProviderId);
-        var hint = selection switch
+        var hint = new UiMessage(selection switch
         {
-            { Selected: null } => "这首歌还没有可用的歌词；可以用自定义匹配换个歌名或歌手再找。",
-            { IsRememberedChoice: true } => "当前使用的是你上次选择的版本；可以随时改选。",
-            _ => "当前使用最佳匹配；手动选择后会为这首歌记住。"
-        };
-        HintText.Text = _rematchNote is null ? hint : $"{_rematchNote}{hint}";
+            { Selected: null } => "candidates.hint.none",
+            { IsRememberedChoice: true } => "candidates.hint.chosen",
+            _ => "candidates.hint.automatic"
+        });
+        HintText.SetMessage(TextBlock.TextProperty, 
+            _rematchNote is null ? hint : new UiMessage("common.sentences", _rematchNote, hint));
     }
 
     private async void RematchButton_OnClick(object sender, RoutedEventArgs e)
@@ -83,9 +91,9 @@ public partial class CandidateWindow : Window
         var fingerprint = _fingerprint;
         ShowTrackResults();
         RematchButton.IsEnabled = false;
-        RematchButton.Content = "正在重新匹配…";
+        RematchButton.SetMessage(ContentProperty, "candidates.rematching");
         _rematchNote = null;
-        HintText.Text = "正在重新查询全部歌词来源，歌词会照常显示。";
+        HintText.SetMessage(TextBlock.TextProperty, "candidates.rematch.running");
         ProviderRefreshResult result;
         try
         {
@@ -94,7 +102,7 @@ public partial class CandidateWindow : Window
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            HintText.Text = $"重新匹配失败：{exception.Message}";
+            HintText.SetMessage(TextBlock.TextProperty, "candidates.rematch.failed", exception.Message);
             return;
         }
         catch (OperationCanceledException)
@@ -104,7 +112,7 @@ public partial class CandidateWindow : Window
         finally
         {
             RematchButton.IsEnabled = true;
-            RematchButton.Content = RematchLabel;
+            RematchButton.SetMessage(ContentProperty, "candidates.rematch");
         }
 
         if (_coordinator.CurrentSelection is not { } current
@@ -116,10 +124,10 @@ public partial class CandidateWindow : Window
         _rematchNote = result switch
         {
             ProviderRefreshResult.Complete =>
-                $"已重新查询全部来源，找到 {current.Candidates.Count} 个版本。",
+                new UiMessage("candidates.rematch.complete", current.Candidates.Count),
             ProviderRefreshResult.Partial =>
-                $"已重新查询，部分来源暂时无法访问；找到 {current.Candidates.Count} 个版本。",
-            ProviderRefreshResult.Failed => "暂时连不上歌词来源，保留原来的结果。",
+                new UiMessage("candidates.rematch.partial", current.Candidates.Count),
+            ProviderRefreshResult.Failed => new UiMessage("candidates.rematch.unreachable"),
             _ => null
         };
         Refresh(current);
@@ -148,7 +156,8 @@ public partial class CandidateWindow : Window
         MinHeight = ClosedMinHeight + (open ? CustomFormHeight : 0);
         ResizeWithinScreen(height);
         CustomPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        CustomToggleButton.Content = open ? "关闭自定义匹配" : "自定义匹配";
+        CustomToggleButton.SetMessage(ContentProperty,
+            open ? "candidates.customClose" : "common.customSearch");
         if (open)
         {
             Dispatcher.BeginInvoke(() => CustomTitleBox.Focus(),
@@ -214,14 +223,15 @@ public partial class CandidateWindow : Window
         var query = ReadCustomQuery(out var durationIsValid);
         var isSearching = _customSearch is not null;
         CustomSearchButton.IsEnabled = query is not null && !isSearching;
-        CustomSearchButton.Content = isSearching ? "正在搜索…" : "搜索歌词";
-        CustomHintText.Text = !durationIsValid
-            ? "时长请写成 3:45，或直接写秒数（如 225）。"
+        CustomSearchButton.SetMessage(ContentProperty,
+            isSearching ? "candidates.searching" : "candidates.search");
+        CustomHintText.SetMessage(TextBlock.TextProperty, !durationIsValid
+            ? "candidates.form.duration"
             : query is null
-                ? "至少填写一项；没填的项不参与匹配。"
+                ? "candidates.form.empty"
                 : query.HasText
-                    ? "没填的项不参与匹配。"
-                    : "只填时长时，会用当前歌曲的歌名和歌手搜索，再按时长排序。";
+                    ? "candidates.form.ready"
+                    : "candidates.form.durationOnly");
     }
 
     private void FillCurrentButton_OnClick(object sender, RoutedEventArgs e)
@@ -258,7 +268,7 @@ public partial class CandidateWindow : Window
         var search = new CancellationTokenSource();
         _customSearch = search;
         UpdateCustomForm();
-        HintText.Text = "正在按你填写的信息搜索全部歌词来源，歌词会照常显示。";
+        HintText.SetMessage(TextBlock.TextProperty, "candidates.custom.running");
         LyricsSearchResult? result = null;
         string? error = null;
         try
@@ -284,18 +294,16 @@ public partial class CandidateWindow : Window
             CandidateList.ItemsSource = result.Candidates;
             CandidateList.SelectedIndex = 0;
             CandidateList.ScrollIntoView(result.Candidates[0]);
-            HintText.Text = $"按你填写的信息找到 {result.Candidates.Count} 个版本"
-                + (result.IsComplete ? "" : "（部分来源暂时无法访问）")
-                + "。选中后点“使用并记住”，就会用在当前这首歌上。";
+            HintText.SetMessage(TextBlock.TextProperty, 
+                result.IsComplete ? "candidates.custom.found" : "candidates.custom.foundPartial",
+                result.Candidates.Count);
             return;
         }
 
         ShowTrackResults();
-        HintText.Text = result is null
-            ? $"搜索失败：{error}"
-            : result.IsComplete
-                ? "没有找到符合的歌词；可以换个写法，或者少填一项再试。"
-                : "没有找到符合的歌词，而且部分来源暂时无法访问；可以稍后再试。";
+        HintText.SetMessage(TextBlock.TextProperty, result is null
+            ? new UiMessage("candidates.custom.failed", error ?? string.Empty)
+            : new UiMessage(result.IsComplete ? "candidates.custom.none" : "candidates.custom.nonePartial"));
     }
 
     private async void UseButton_OnClick(object sender, RoutedEventArgs e) =>
@@ -325,7 +333,7 @@ public partial class CandidateWindow : Window
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            HintText.Text = $"操作失败：{exception.Message}";
+            HintText.SetMessage(TextBlock.TextProperty, "candidates.failed", exception.Message);
             return;
         }
         catch (OperationCanceledException)

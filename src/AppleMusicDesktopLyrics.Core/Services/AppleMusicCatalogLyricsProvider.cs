@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 
 namespace AppleMusicDesktopLyrics.Core.Services;
@@ -14,8 +15,11 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
 
     private const string MusicOrigin = "https://music.apple.com";
     private const string ApiOrigin = "https://amp-api.music.apple.com";
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
     private const string ValidationSongId = "1450330685";
     private readonly HttpClient _httpClient;
+    // For requests with the user's token.
+    private readonly HttpClient _apiClient;
     private readonly bool _ownsClient;
     private readonly AppleMusicMediaUserTokenStore _tokenStore;
     private readonly TrackMatcher _matcher;
@@ -34,11 +38,19 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
         _ownsClient = httpClient is null;
         _httpClient = httpClient ?? new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(15)
+            Timeout = RequestTimeout
         };
+        _apiClient = httpClient ?? CreateApiClient();
         _tokenStore = tokenStore ?? new AppleMusicMediaUserTokenStore();
         _matcher = matcher ?? new TrackMatcher();
     }
+
+    /// <summary>
+    /// A client that does not follow redirects: it would send the user's token along
+    /// to wherever the answer points.
+    /// </summary>
+    internal static HttpClient CreateApiClient() =>
+        new(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = RequestTimeout };
 
     public string Name => ProviderName;
     public bool IsConfigured => _tokenStore.HasToken;
@@ -403,7 +415,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
         var id = item.GetProperty("id").GetString();
         if (string.IsNullOrWhiteSpace(id))
         {
-            throw new JsonException("Apple Music storefront 响应缺少 ID。");
+            throw new JsonException(UiText.Get("error.storefront"));
         }
 
         var language = "en-US";
@@ -470,7 +482,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
                 }
             }
 
-            throw new HttpRequestException("无法从 Apple Music 网页资源取得可用访问令牌。");
+            throw new HttpRequestException(UiText.Get("error.webToken"));
         }
         finally
         {
@@ -486,7 +498,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
             ApiOrigin + "/v1/catalog/us/songs/" + ValidationSongId,
             token,
             null);
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var response = await _apiClient.SendAsync(request, cancellationToken);
         return response.IsSuccessStatusCode;
     }
 
@@ -497,11 +509,11 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
         CancellationToken cancellationToken)
     {
         using var request = CreateApiRequest(url, developerToken, mediaUserToken);
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var response = await _apiClient.SendAsync(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             throw new HttpRequestException(
-                "Apple Music 登录令牌无效或已过期。",
+                UiText.Get("error.tokenInvalid"),
                 null,
                 response.StatusCode);
         }
@@ -646,6 +658,7 @@ public sealed partial class AppleMusicCatalogLyricsProvider : ILyricsProvider
         if (_ownsClient)
         {
             _httpClient.Dispose();
+            _apiClient.Dispose();
         }
     }
 

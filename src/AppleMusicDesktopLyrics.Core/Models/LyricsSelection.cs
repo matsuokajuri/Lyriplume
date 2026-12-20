@@ -1,3 +1,5 @@
+using AppleMusicDesktopLyrics.Core.Localization;
+
 namespace AppleMusicDesktopLyrics.Core.Models;
 
 public sealed record LyricsSelection(
@@ -7,5 +9,5 @@ public sealed record LyricsSelection(
     LyricsCandidate? Selected,
     IReadOnlyList<LyricLine> Lines,
     bool IsRememberedChoice,
-    string? StatusMessage = null,
+    UiMessage? StatusMessage = null,
     TimeSpan PlaybackOffset = default);

@@ -228,7 +228,7 @@ public sealed partial class QqMusicLyricsProvider : ILyricsProvider
             || GetDouble(request, "code") != 0
             || !request.TryGetProperty("data", out var data))
         {
-            throw new HttpRequestException("QQ 音乐接口返回错误。");
+            throw new HttpRequestException("The QQ Music service returned an error.");
         }
 
         return data.Clone();

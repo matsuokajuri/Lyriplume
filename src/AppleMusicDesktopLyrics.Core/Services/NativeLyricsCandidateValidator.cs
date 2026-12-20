@@ -40,14 +40,14 @@ public sealed partial class NativeLyricsCandidateValidator
                 StringComparison.Ordinal))
         {
             return NativeLyricsValidationResult.Reject(
-                "两次读取到的歌词内容不一致",
+                "The two readings have different lyrics",
                 secondHash);
         }
 
         if (!HaveStableIdentity(first, second))
         {
             return NativeLyricsValidationResult.Reject(
-                "两次读取到的曲目标识不一致",
+                "The two readings name different tracks",
                 secondHash);
         }
 
@@ -56,7 +56,7 @@ public sealed partial class NativeLyricsCandidateValidator
             || second.ObservedAt < earliestFreshObservation)
         {
             return NativeLyricsValidationResult.Reject(
-                "候选歌词早于本次切歌事件",
+                "Read before this track started",
                 secondHash);
         }
 
@@ -64,7 +64,7 @@ public sealed partial class NativeLyricsCandidateValidator
             && string.Equals(secondHash, previousAcceptedHash, StringComparison.Ordinal))
         {
             return NativeLyricsValidationResult.Reject(
-                "候选歌词仍是上一首歌的缓存",
+                "Still the lyrics of the previous track",
                 secondHash);
         }
 
@@ -86,7 +86,7 @@ public sealed partial class NativeLyricsCandidateValidator
         if (lines.Count == 0)
         {
             return NativeLyricsValidationResult.Reject(
-                "候选歌词没有可用的时间轴",
+                "No usable timing",
                 secondHash);
         }
 
@@ -95,7 +95,7 @@ public sealed partial class NativeLyricsCandidateValidator
             && (timelineEnd - track.Duration).Duration() > MaximumDurationDifference)
         {
             return NativeLyricsValidationResult.Reject(
-                "歌词时间轴与歌曲时长不一致",
+                "The timing does not fit the length of the track",
                 secondHash);
         }
 
@@ -128,7 +128,7 @@ public sealed partial class NativeLyricsCandidateValidator
                 secondHash,
                 null,
                 [],
-                "候选歌词缺少足够的当前曲目关联证据");
+                "Not enough evidence that these belong to the current track");
         }
 
         return new NativeLyricsValidationResult(

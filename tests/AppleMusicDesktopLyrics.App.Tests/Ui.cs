@@ -101,6 +101,12 @@ internal static class Ui
     public static T Find<T>(this Window window, string name) where T : FrameworkElement =>
         Assert.IsType<T>(window.FindName(name), exactMatch: false);
 
+    /// <summary>The nearest elements of a type below another one, as drawn.</summary>
+    public static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject =>
+        Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(parent))
+            .Select(index => VisualTreeHelper.GetChild(parent, index))
+            .SelectMany(child => child is T match ? [match] : Descendants<T>(child));
+
     private static Dispatcher Start()
     {
         var started = new TaskCompletionSource<Dispatcher>();
@@ -150,6 +156,7 @@ internal static class Ui
         app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         AppThemeManager.SetMode(ApplicationThemeMode.Dark);
+        InterfaceLanguage.Apply("zh-Hans");
     }
 }
 

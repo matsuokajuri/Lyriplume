@@ -42,7 +42,7 @@
 
         <Style x:Key="AppleTitleStyle" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
-            <Setter Property="FontFamily" Value="Segoe UI Variable Display, Microsoft YaHei UI" />
+            <Setter Property="FontFamily" Value="{DynamicResource AppleTitleFontFamily}" />
             <Setter Property="FontSize" Value="28" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
@@ -601,7 +601,7 @@
                                                   Opacity="0.42" />
                             </Border.Effect>
                             <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
-                                              TextElement.FontFamily="Segoe UI Variable Text, Microsoft YaHei UI"
+                                              TextElement.FontFamily="{DynamicResource AppleFontFamily}"
                                               TextElement.FontSize="12" />
                         </Border>
                     </ControlTemplate>

@@ -1,9 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
 using AppleMusicDesktopLyrics.Core.Tests;
 using static AppleMusicDesktopLyrics.App.RetainedLyricsControl;
+using static AppleMusicDesktopLyrics.App.Tests.Overlay;
 
 namespace AppleMusicDesktopLyrics.App.Tests;
 
@@ -96,6 +98,57 @@ public sealed class MainWindowTests
     });
 
     [Fact]
+    public Task ANoticeGoesAwayAlsoWhenNothingPlays() => RunAsync(async overlay =>
+    {
+        string Shown() => overlay.Viewport.GetLineState(0).Highlight.Text;
+        var idle = UiText.Get("status.playSomething");
+        overlay.Window.ShowTransientMessage(new UiMessage("status.tokenRejected"));
+        Assert.Equal(UiText.Get("status.tokenRejected"), Shown());
+        await Ui.UntilAsync(() => Shown() == idle, "the notice has gone");
+
+        await overlay.PlayAsync(null);
+        await Ui.UntilAsync(() => Shown() == UiText.Get("status.notFound"), "the result is shown");
+        overlay.Window.ShowTransientMessage(new UiMessage("status.tokenRejected"));
+        await Ui.UntilAsync(() => Shown() == UiText.Get("status.notFound"), "the result is shown again");
+    });
+
+    [Fact]
+    public Task ChoosingALanguageChangesWhatIsOnScreen() => RunAsync(async overlay =>
+    {
+        try
+        {
+            Ui.Click(overlay.Window.Find<Button>("SettingsButton"));
+            var settings = Application.Current.Windows.OfType<SettingsWindow>().Single();
+            await Ui.SettleAsync();
+            settings.Find<ComboBox>("UiLanguageBox").SelectedValue = "en";
+
+            Assert.Equal("Play a song in Apple Music", overlay.Viewport.GetLineState(0).Highlight.Text);
+            Assert.Equal("Previous", overlay.Window.Find<StackPanel>("ToolbarPanel").Children.OfType<Button>().First().ToolTip);
+            Assert.Equal("Only for Japanese lyrics", overlay.Window.Find<Button>("FuriganaButton").ToolTip);
+            Assert.Equal("Settings", settings.Title);
+            Assert.StartsWith("Not set up.", settings.Find<TextBlock>("AuthorizationStatusText").Text);
+            Assert.Equal("Currently 0.0 s", settings.Find<TextBlock>("OffsetText").Text);
+            await Ui.SettleAsync();
+            Assert.Equal("Same as Windows", TextOf(settings.Find<ComboBox>("ThemeModeBox")));
+            Assert.Equal("English", TextOf(settings.Find<ComboBox>("UiLanguageBox")));
+            // The setting is written a moment after the last change.
+            await Ui.UntilAsync(() => overlay.AppearanceStore.Load().UiLanguage == "en", "the choice is saved");
+            settings.Close();
+
+            // Lyrics are not touched by it.
+            overlay.Seek(5);
+            await overlay.PlayAsync(Lyrics);
+            await Ui.UntilAsync(() => overlay.Viewport.LineCount == 5, "the lyrics are shown");
+            InterfaceLanguage.Apply("ja");
+            Assert.Equal("第二句", overlay.Viewport.GetLineState(2).Highlight.Text);
+        }
+        finally
+        {
+            InterfaceLanguage.Apply("zh-Hans");
+        }
+    });
+
+    [Fact]
     public Task TheRealServicesCanBeCreated() => Ui.RunAsync(() =>
     {
         // Not connected: nothing of the user's is read or written.
@@ -105,13 +158,14 @@ public sealed class MainWindowTests
         services.Coordinator.Dispose();
     });
 
+    // What the closed list shows; the first text is the choice, the second the arrow.
+    private static string TextOf(ComboBox list) => Ui.Descendants<TextBlock>(list).First().Text;
+
     private static void AssertPlace(Window window, double left, double bottom)
     {
         Assert.Equal(left, window.Left, 1);
         Assert.Equal(bottom, window.Top + window.ActualHeight, 1);
     }
-
-    private static readonly ScreenArea Screen = new(-9000, -9000, -7000, -8000);
 
     private static Task RunAsync(
         Func<Overlay, Task> test,
@@ -123,65 +177,4 @@ public sealed class MainWindowTests
         await Ui.SettleAsync();
         await test(overlay);
     });
-
-    private sealed class Overlay : IDisposable
-    {
-        private readonly string _folder = Directory.CreateTempSubdirectory("amdl-overlay-").FullName;
-        private readonly CoordinatorFixture _fixture;
-        private readonly FakeProvider _provider = new("lrclib");
-
-        public Overlay(bool startInBackground, OverlayPlacement? placement)
-        {
-            _fixture = new CoordinatorFixture(_provider);
-            AppearanceStore = new LyricsAppearanceSettingsStore(Path.Combine(_folder, "appearance.json"));
-            var placements = new OverlayPlacementStore(Path.Combine(_folder, "placement.json"));
-            placements.Save(placement);
-            Window = new MainWindow(startInBackground, new OverlayServices
-            {
-                Coordinator = _fixture.Coordinator,
-                TokenStore = new AppleMusicMediaUserTokenStore(Path.Combine(_folder, "auth.bin")),
-                AppearanceStore = AppearanceStore,
-                PlacementStore = placements,
-                Autostart = new AutostartRegistration(
-                    "Test", @"Software\AppleMusicDesktopLyrics.Tests\Run", @"Software\AppleMusicDesktopLyrics.Tests\Approved"),
-                ConnectAsync = () => Task.CompletedTask,
-                // A screen of its own, far from the real ones.
-                GetScreens = _ => new ScreenLayout([Screen], Screen),
-                UsesSystemUi = false
-            })
-            {
-                ShowActivated = false
-            };
-        }
-
-        public MainWindow Window { get; }
-        public LyricsAppearanceSettingsStore AppearanceStore { get; }
-        public RetainedLyricsControl Viewport => Window.Find<RetainedLyricsControl>("LyricsViewport");
-
-        /// <summary>Paused at a position, as far as the playback clock knows.</summary>
-        public void Seek(double seconds) => _fixture.Coordinator.Playback.ApplyTimelineSnapshot(
-            TimeSpan.FromSeconds(seconds),
-            DateTimeOffset.UtcNow,
-            isPlaying: false,
-            force: true,
-            System.Diagnostics.Stopwatch.GetTimestamp(),
-            TimeSpan.Zero);
-
-        public Task PlayAsync(string? lyrics)
-        {
-            var track = TestData.Track();
-            _provider.Search = (found, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
-                lyrics is null ? [] : [TestData.Candidate("lrclib", "1", found, lyrics)]);
-            _fixture.Coordinator.Playback.CurrentTrack = track;
-            return _fixture.Coordinator.LoadTrackAsync(track);
-        }
-
-        public void Dispose()
-        {
-            Window.DisposeResources();
-            Window.Hide();
-            _fixture.Dispose();
-            Directory.Delete(_folder, recursive: true);
-        }
-    }
 }

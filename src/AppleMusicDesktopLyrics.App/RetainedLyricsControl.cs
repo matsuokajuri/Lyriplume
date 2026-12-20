@@ -167,9 +167,9 @@ public sealed class RetainedLyricsControl : Grid
         UpdateLineWidths();
     }
 
-    public void ShowMessage(string message)
+    public void ShowMessage(string message, LyricsLanguage language = LyricsLanguage.Unknown)
     {
-        SetLines([new LyricsDisplayLine(message, LyricsLanguage.Unknown)]);
+        SetLines([new LyricsDisplayLine(message, language)]);
         ShowIndex(0, false);
     }
 

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using AppleMusicDesktopLyrics.Core.Localization;
 
 namespace AppleMusicDesktopLyrics.Core.Services;
 
@@ -61,7 +62,7 @@ public sealed class AppleMusicMediaUserTokenStore
         {
             throw new ArgumentOutOfRangeException(
                 nameof(token),
-                $"Apple Music 登录令牌不能超过 {MaximumTokenCharacters} 个字符。");
+                new UiMessage("error.tokenTooLong", MaximumTokenCharacters).ToString());
         }
 
         var directory = Path.GetDirectoryName(_tokenPath)!;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 
 namespace AppleMusicDesktopLyrics.Core.Services;
@@ -15,7 +16,6 @@ public sealed class LyricsCoordinator : IDisposable
     private const string IncompleteSearchSuffix = "|incomplete";
     // Songs checked for pronunciation, next to those checked for word timing.
     private const string PronunciationCheckSuffix = "#ja-Latn";
-    private const string NoLyricsFoundMessage = "没有找到匹配歌词，可在“切换歌词”中自定义匹配";
     private readonly object _operationGate = new();
     private CancellationTokenSource? _trackCancellation;
     private string? _operationFingerprint;
@@ -125,7 +125,7 @@ public sealed class LyricsCoordinator : IDisposable
             null,
             [],
             false,
-            "请先在 Apple Music 中播放一首歌"));
+            new UiMessage("status.playSomething")));
     }
 
     /// <summary>
@@ -189,10 +189,8 @@ public sealed class LyricsCoordinator : IDisposable
             ? _providers.ProviderSignature
             : _providers.ProviderSignature + IncompleteSearchSuffix;
 
-    private static string NoLyricsMessage(LyricsSearchResult search) =>
-        search.IsComplete
-            ? NoLyricsFoundMessage
-            : "部分歌词源暂时无法访问，下次播放这首歌时会重新搜索";
+    private static UiMessage NoLyricsMessage(LyricsSearchResult search) =>
+        new(search.IsComplete ? "status.notFound" : "status.incomplete");
 
     private static bool IsSameCandidate(LyricsCandidate left, LyricsCandidate right) =>
         string.Equals(left.Provider, right.Provider, StringComparison.OrdinalIgnoreCase)
@@ -417,7 +415,7 @@ public sealed class LyricsCoordinator : IDisposable
             null,
             [],
             false,
-            "正在读取已保存的歌词匹配…"));
+            new UiMessage("status.readingSaved")));
 
         try
         {
@@ -513,7 +511,7 @@ public sealed class LyricsCoordinator : IDisposable
                     null,
                     [],
                     false,
-                    "正在验证 Apple Music 同步歌词…"));
+                    new UiMessage("status.verifyingNative")));
                 var nativeSelection = await TryResolveNativeLyricsAsync(
                     track,
                     fingerprint,
@@ -582,7 +580,7 @@ public sealed class LyricsCoordinator : IDisposable
                         null,
                         [],
                         false,
-                        NoLyricsFoundMessage));
+                        new UiMessage("status.notFound")));
                     return;
                 }
             }
@@ -596,7 +594,7 @@ public sealed class LyricsCoordinator : IDisposable
                     null,
                     [],
                     false,
-                    "正在搜索歌词"));
+                    new UiMessage("status.searching")));
             }
 
             track = await ConfirmDurationAsync(generation, track, cancellationToken);
@@ -648,7 +646,7 @@ public sealed class LyricsCoordinator : IDisposable
                 null,
                 [],
                 false,
-                $"歌词匹配失败：{exception.Message}"));
+                new UiMessage("status.matchFailed", exception.Message)));
         }
     }
 
@@ -677,7 +675,7 @@ public sealed class LyricsCoordinator : IDisposable
         {
             PublishIfCurrent(generation, current with
             {
-                StatusMessage = "正在搜索歌词"
+                StatusMessage = new UiMessage("status.searching")
             });
         }
 

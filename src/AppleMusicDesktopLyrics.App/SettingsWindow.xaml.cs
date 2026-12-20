@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using Brush = System.Windows.Media.Brush;
 using Button = System.Windows.Controls.Button;
@@ -52,22 +54,19 @@ public partial class SettingsWindow : Window
         JapaneseFontBox.ItemsSource = fontFamilies;
         EnglishFontBox.ItemsSource = fontFamilies;
         KoreanFontBox.ItemsSource = fontFamilies;
-        ChineseConversionBox.ItemsSource = new ChineseConversionOption[]
-        {
-            new(ChineseLyricsConversionMode.Unchanged, "不改变"),
-            new(ChineseLyricsConversionMode.Simplified, "统一为简体中文"),
-            new(ChineseLyricsConversionMode.Traditional, "统一为繁体中文")
-        };
-        ChineseConversionBox.DisplayMemberPath = nameof(ChineseConversionOption.DisplayName);
-        ChineseConversionBox.SelectedValuePath = nameof(ChineseConversionOption.Mode);
-        ThemeModeBox.ItemsSource = new ThemeModeOption[]
-        {
-            new ThemeModeOption(ApplicationThemeMode.System, "跟随系统"),
-            new ThemeModeOption(ApplicationThemeMode.Light, "浅色"),
-            new ThemeModeOption(ApplicationThemeMode.Dark, "深色")
-        };
-        ThemeModeBox.DisplayMemberPath = nameof(ThemeModeOption.DisplayName);
-        ThemeModeBox.SelectedValuePath = nameof(ThemeModeOption.Mode);
+        SetOptions(ChineseConversionBox,
+            new(ChineseLyricsConversionMode.Unchanged, "settings.conversion.unchanged"),
+            new(ChineseLyricsConversionMode.Simplified, "settings.conversion.simplified"),
+            new(ChineseLyricsConversionMode.Traditional, "settings.conversion.traditional"));
+        SetOptions(ThemeModeBox,
+            new(ApplicationThemeMode.System, "settings.followWindows"),
+            new(ApplicationThemeMode.Light, "settings.theme.light"),
+            new(ApplicationThemeMode.Dark, "settings.theme.dark"));
+        // Languages are named in themselves, whatever the one in use.
+        SetOptions(UiLanguageBox,
+            [new(UiText.FollowWindows, "settings.followWindows"),
+                .. UiText.Languages.Select(tag => new Option(tag, null, UiText.NameOf(tag)))]);
+        PropertyChangedEventManager.AddHandler(UiText.Current, OnLanguageChanged, nameof(UiText.Language));
         LoadSettingsIntoControls();
         _isLoading = false;
         Closed += (_, _) =>
@@ -97,7 +96,7 @@ public partial class SettingsWindow : Window
     public event Action<string>? ShowLyricsHotkeyChangeRequested;
 
     public void UpdatePlaybackOffset(TimeSpan offset) =>
-        OffsetText.Text = $"当前 {offset.TotalSeconds:+0.0;-0.0;0.0} 秒";
+        OffsetText.SetMessage(TextBlock.TextProperty, "settings.offset.value", offset.TotalSeconds);
 
     public void UpdateFuriganaEnabled(bool enabled)
     {
@@ -109,15 +108,15 @@ public partial class SettingsWindow : Window
 
     public void UpdateAutostart(bool enabled) => AutostartToggle.IsChecked = enabled;
 
-    public void UpdateAppleMusicAuthorization(string status, bool needsAttention)
+    public void UpdateAppleMusicAuthorization(UiMessage status, bool needsAttention)
     {
-        AuthorizationStatusText.Text = status;
+        AuthorizationStatusText.SetMessage(TextBlock.TextProperty, status);
         AuthorizationStatusText.SetResourceReference(
             TextBlock.ForegroundProperty,
             needsAttention ? "AppleAccentBrush" : "AppleSecondaryTextBrush");
     }
 
-    public void UpdateShowLyricsHotkey(string value, string? errorMessage = null)
+    public void UpdateShowLyricsHotkey(string value, UiMessage? error = null)
     {
         _settings = (_settings with { ShowLyricsHotkey = value }).Normalize();
         HotkeyBox.Text = GlobalHotkeyGesture.TryParse(
@@ -125,11 +124,15 @@ public partial class SettingsWindow : Window
             out var gesture)
             ? gesture.DisplayText
             : GlobalHotkeyGesture.Default.DisplayText;
-        HotkeyStatusText.Text = errorMessage
-            ?? "按下此快捷键可在歌词隐藏时重新显示。";
+        ShowHotkeyStatus(error ?? new UiMessage("hotkey.hint"), needsAttention: error is not null);
+    }
+
+    private void ShowHotkeyStatus(UiMessage status, bool needsAttention = false)
+    {
+        HotkeyStatusText.SetMessage(TextBlock.TextProperty, status);
         HotkeyStatusText.SetResourceReference(
             TextBlock.ForegroundProperty,
-            errorMessage is null ? "AppleSecondaryTextBrush" : "AppleAccentBrush");
+            needsAttention ? "AppleAccentBrush" : "AppleSecondaryTextBrush");
     }
 
     private void LoadSettingsIntoControls()
@@ -156,6 +159,7 @@ public partial class SettingsWindow : Window
         StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
         ShadowToggle.IsChecked = _settings.ShadowEnabled;
         ThemeModeBox.SelectedValue = _settings.ThemeMode;
+        UiLanguageBox.SelectedValue = _settings.UiLanguage;
         UpdateShowLyricsHotkey(_settings.ShowLyricsHotkey);
         UpdateColorPreviews();
     }
@@ -170,11 +174,8 @@ public partial class SettingsWindow : Window
         }
 
         _isCapturingHotkey = true;
-        HotkeyBox.Text = "请按新快捷键…";
-        HotkeyStatusText.Text = "至少包含 Ctrl、Alt、Shift 或 Win 中的一个。按 Esc 取消。";
-        HotkeyStatusText.SetResourceReference(
-            TextBlock.ForegroundProperty,
-            "AppleSecondaryTextBrush");
+        HotkeyBox.Text = UiText.Get("hotkey.press");
+        ShowHotkeyStatus(new UiMessage("hotkey.requirement"));
         HotkeyCaptureStarted?.Invoke();
     }
 
@@ -203,10 +204,7 @@ public partial class SettingsWindow : Window
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         if (!GlobalHotkeyGesture.TryCreate(Keyboard.Modifiers, key, out var gesture))
         {
-            HotkeyStatusText.Text = "请同时按下修饰键和一个字母、数字或功能键。";
-            HotkeyStatusText.SetResourceReference(
-                TextBlock.ForegroundProperty,
-                "AppleAccentBrush");
+            ShowHotkeyStatus(new UiMessage("hotkey.incomplete"), needsAttention: true);
             return;
         }
 
@@ -216,10 +214,7 @@ public partial class SettingsWindow : Window
             ShowLyricsHotkey = gesture.CanonicalText
         }).Normalize();
         HotkeyBox.Text = gesture.DisplayText;
-        HotkeyStatusText.Text = "正在启用快捷键…";
-        HotkeyStatusText.SetResourceReference(
-            TextBlock.ForegroundProperty,
-            "AppleSecondaryTextBrush");
+        ShowHotkeyStatus(new UiMessage("hotkey.enabling"));
         ShowLyricsHotkeyChangeRequested?.Invoke(_settings.ShowLyricsHotkey);
         Keyboard.ClearFocus();
     }
@@ -338,7 +333,8 @@ public partial class SettingsWindow : Window
             ShadowEnabled = ShadowToggle.IsChecked == true,
             ThemeMode = ThemeModeBox.SelectedValue is ApplicationThemeMode themeMode
                 ? themeMode
-                : _settings.ThemeMode
+                : _settings.ThemeMode,
+            UiLanguage = UiLanguageBox.SelectedValue as string ?? _settings.UiLanguage
         }).Normalize();
 
         _isLoading = true;
@@ -474,17 +470,33 @@ public partial class SettingsWindow : Window
     private void AuthorizationButton_OnClick(object sender, RoutedEventArgs e) =>
         AuthorizationRequested?.Invoke();
 
-    private sealed record ThemeModeOption(
-        ApplicationThemeMode Mode,
-        string DisplayName)
+    private static void SetOptions(ComboBox comboBox, params Option[] options)
     {
-        public override string ToString() => DisplayName;
+        comboBox.ItemsSource = options;
+        comboBox.DisplayMemberPath = nameof(Option.Name);
+        comboBox.SelectedValuePath = nameof(Option.Value);
     }
 
-    private sealed record ChineseConversionOption(
-        ChineseLyricsConversionMode Mode,
-        string DisplayName)
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
     {
-        public override string ToString() => DisplayName;
+        foreach (var option in new[] { ChineseConversionBox, ThemeModeBox, UiLanguageBox }
+            .SelectMany(comboBox => comboBox.ItemsSource.Cast<Option>()))
+        {
+            option.Refresh();
+        }
+    }
+
+    /// <summary>A choice of a list, with a text of the interface or a fixed name.</summary>
+    private sealed class Option(object value, string? key, string? fixedName = null) : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public object Value { get; } = value;
+        public string Name => fixedName ?? UiText.Get(key!);
+
+        public void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
+
+        // Read by screen readers.
+        public override string ToString() => Name;
     }
 }

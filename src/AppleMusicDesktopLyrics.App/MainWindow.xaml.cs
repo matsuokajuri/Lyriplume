@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
 using Forms = System.Windows.Forms;
@@ -46,7 +47,9 @@ public partial class MainWindow : Window
     private TimeSpan? _lastLyricsPosition;
     private HwndSource? _windowSource;
     private GlobalHotkeyGesture? _registeredShowLyricsHotkey;
-    private string? _showLyricsHotkeyError;
+    private UiMessage? _showLyricsHotkeyError;
+    // What is shown in place of lyrics, if anything.
+    private UiMessage? _message;
     private DispatcherTimer? _transientMessageTimer;
     private DispatcherTimer? _saveAppearanceTimer;
     private bool? _shownPlayingState;
@@ -99,7 +102,7 @@ public partial class MainWindow : Window
         _appIcon = LoadApplicationIcon();
         _trayIcon = new Forms.NotifyIcon
         {
-            Text = "Apple Music 桌面歌词",
+            Text = UiText.Get("app.name"),
             Icon = _appIcon,
             Visible = services.UsesSystemUi
         };
@@ -124,6 +127,7 @@ public partial class MainWindow : Window
         }
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        UiText.Current.PropertyChanged += OnLanguageChanged;
         _trayIcon.BalloonTipClicked += (_, _) => Dispatcher.BeginInvoke(OpenAppleMusicAuthorization);
     }
 
@@ -150,7 +154,7 @@ public partial class MainWindow : Window
             _ = Task.Run(_displayBuilder.WarmUp);
         }
 
-        LyricsViewport.ShowMessage("正在连接 Apple Music…");
+        ShowMessage(new UiMessage("status.connecting"));
         // Start line updates first. Initialisation can fail or be superseded by a
         // track change, and lyrics published afterwards must still advance.
         if (IsVisible)
@@ -163,12 +167,12 @@ public partial class MainWindow : Window
             await _services.ConnectAsync();
             if (_coordinator.CurrentSelection is null)
             {
-                LyricsViewport.ShowMessage("请先在 Apple Music 中播放一首歌");
+                ShowMessage(new UiMessage("status.playSomething"));
             }
         }
         catch (Exception exception)
         {
-            LyricsViewport.ShowMessage($"连接失败：{exception.Message}");
+            ShowMessage(new UiMessage("status.connectionFailed", exception.Message));
         }
     }
 
@@ -262,22 +266,14 @@ public partial class MainWindow : Window
         // Also without any candidate: the window can search with other details.
         ChooseButton.IsEnabled = selection.Candidates.Count > 0
             || _coordinator.Playback.CurrentTrack is not null;
-        if (!string.IsNullOrWhiteSpace(selection.StatusMessage))
+        if (selection.StatusMessage is { } status)
         {
-            LyricsViewport.ShowMessage(selection.StatusMessage);
+            ShowMessage(status);
         }
         else
         {
             _display = _displayBuilder.Build(selection.Lines, selection.Track.Duration, _appearance);
-            if (_display.Entries.Count == 0)
-            {
-                LyricsViewport.ShowMessage("这个歌词版本没有可显示的内容，可在“切换歌词”中换一个");
-            }
-            else
-            {
-                LyricsViewport.SetLines(_display.Entries.Select(entry => entry.ToDisplayLine()));
-                UpdateCurrentLine();
-            }
+            ShowLyrics();
         }
 
         UpdateFuriganaButtonState();
@@ -294,7 +290,7 @@ public partial class MainWindow : Window
             provider = selection.Selected?.Provider,
             providerId = selection.Selected?.ProviderId,
             lineCount = selection.Lines.Count,
-            selection.StatusMessage
+            StatusMessage = selection.StatusMessage?.Key
         });
     }
 
@@ -396,11 +392,11 @@ public partial class MainWindow : Window
     private void UpdateFuriganaButtonState()
     {
         FuriganaButton.IsEnabled = _display.HasJapanese;
-        FuriganaButton.ToolTip = !_display.HasJapanese
-            ? "仅在日语歌词中可用"
+        FuriganaButton.SetMessage(ToolTipProperty, !_display.HasJapanese
+            ? "overlay.furigana.unavailable"
             : _appearance.FuriganaEnabled
-                ? "隐藏振假名"
-                : "显示振假名";
+                ? "overlay.furigana.hide"
+                : "overlay.furigana.show");
         FuriganaButton.SetResourceReference(
             System.Windows.Controls.Control.ForegroundProperty,
             _display.HasJapanese && _appearance.FuriganaEnabled
@@ -434,7 +430,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            ShowTransientMessage($"调整歌词偏移失败：{exception.Message}");
+            ShowTransientMessage(new UiMessage("status.offsetFailed", exception.Message));
         }
         catch (OperationCanceledException)
         {
@@ -447,7 +443,8 @@ public partial class MainWindow : Window
     private void UpdateOffsetIndicators()
     {
         var offset = _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero;
-        OffsetIndicator.Text = $"偏移 {offset.TotalSeconds:+0.0;-0.0;0.0}s";
+        OffsetIndicator.SetMessage(
+            System.Windows.Controls.TextBlock.TextProperty, "overlay.offset", offset.TotalSeconds);
         OffsetIndicator.Visibility = offset == TimeSpan.Zero
             ? Visibility.Collapsed
             : Visibility.Visible;
@@ -517,12 +514,12 @@ public partial class MainWindow : Window
         return IntPtr.Zero;
     }
 
-    private bool TryRegisterShowLyricsHotkey(string value, out string? error)
+    private bool TryRegisterShowLyricsHotkey(string value, out UiMessage? error)
     {
         error = null;
         if (!GlobalHotkeyGesture.TryParse(value, out var gesture))
         {
-            error = "快捷键格式无效，请重新设置。";
+            error = new UiMessage("hotkey.invalid");
             return false;
         }
 
@@ -554,8 +551,8 @@ public partial class MainWindow : Window
 
         var errorCode = Marshal.GetLastWin32Error();
         error = errorCode == 1409
-            ? "该快捷键已被其他程序占用，请换一个。"
-            : $"快捷键注册失败（系统错误 {errorCode}）。";
+            ? new UiMessage("hotkey.taken")
+            : new UiMessage("hotkey.failed", errorCode);
         PlaybackDiagnostics.Write("hotkey.registration-failed", new
         {
             gesture = gesture.CanonicalText,
@@ -620,11 +617,17 @@ public partial class MainWindow : Window
                 != settings.FuriganaEnabled;
             var themeChanged = _appearance.ThemeMode != settings.ThemeMode;
             var wordByWordChanged = _appearance.WordByWordEnabled != settings.WordByWordEnabled;
+            var languageChanged = _appearance.UiLanguage != settings.UiLanguage;
             // The width is changed on the overlay itself, not in this window.
             _appearance = settings.Normalize() with { OverlayWidth = _appearance.OverlayWidth };
             if (themeChanged)
             {
                 AppThemeManager.SetMode(_appearance.ThemeMode);
+            }
+
+            if (languageChanged)
+            {
+                InterfaceLanguage.Apply(_appearance.UiLanguage);
             }
 
             if (conversionChanged || furiganaChanged || wordByWordChanged)
@@ -677,6 +680,7 @@ public partial class MainWindow : Window
             _appearance.ShowLyricsHotkey,
             _showLyricsHotkeyError);
         window.Closed += (_, _) => _settingsWindow = null;
+        _services.PrepareWindow(window);
         window.Show();
     }
 
@@ -685,15 +689,43 @@ public partial class MainWindow : Window
         var selection = _coordinator.CurrentSelection;
         if (selection is null
             || selection.Lines.Count == 0
-            || !string.IsNullOrWhiteSpace(selection.StatusMessage))
+            || selection.StatusMessage is not null)
         {
             return;
         }
 
         _displayedStage = int.MinValue;
         _display = _displayBuilder.Build(selection.Lines, selection.Track.Duration, _appearance);
+        ShowLyrics();
+    }
+
+    private void ShowLyrics()
+    {
+        if (_display.Entries.Count == 0)
+        {
+            ShowMessage(new UiMessage("status.emptyLyrics"));
+            return;
+        }
+
+        _message = null;
         LyricsViewport.SetLines(_display.Entries.Select(entry => entry.ToDisplayLine()));
         UpdateCurrentLine();
+    }
+
+    private void ShowMessage(UiMessage message)
+    {
+        _message = message;
+        LyricsViewport.ShowMessage(message.ToString(), InterfaceLanguage.OfMessages);
+    }
+
+    // Everything else on the windows is bound to the language.
+    private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        _trayIcon.Text = UiText.Get("app.name");
+        if (_message is not null)
+        {
+            ShowMessage(_message);
+        }
     }
 
     private async Task RunPlaybackCommandAsync(Func<Task<bool>> command)
@@ -704,20 +736,22 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShowTransientMessage($"播放控制失败：{exception.Message}");
+            ShowTransientMessage(new UiMessage("status.playbackFailed", exception.Message));
         }
     }
+
+    internal TimeSpan TransientMessageDuration { get; init; } = TimeSpan.FromSeconds(4);
 
     /// <summary>
     /// Shows a short notice in place of the lyrics, then restores the current
     /// selection. The viewport's message replaces its line list, so without the
     /// restore a notice would cover the lyrics until the next track.
     /// </summary>
-    private void ShowTransientMessage(string message)
+    internal void ShowTransientMessage(UiMessage message)
     {
-        LyricsViewport.ShowMessage(message);
+        ShowMessage(message);
         _transientMessageTimer?.Stop();
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        var timer = new DispatcherTimer { Interval = TransientMessageDuration };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
@@ -727,9 +761,18 @@ public partial class MainWindow : Window
             }
 
             _transientMessageTimer = null;
-            if (!_disposed && _coordinator.CurrentSelection is { } selection)
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (_coordinator.CurrentSelection is { } selection)
             {
                 ApplySelection(selection);
+            }
+            else
+            {
+                ShowMessage(new UiMessage("status.playSomething"));
             }
         };
         _transientMessageTimer = timer;
@@ -772,12 +815,19 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShowTransientMessage($"恢复失败：{exception.Message}");
+            ShowTransientMessage(new UiMessage("status.restoreFailed", exception.Message));
         }
     }
 
     private async Task RefreshFromProvidersAsync()
     {
+        if (_coordinator.CurrentSelection is null)
+        {
+            // Nothing to search for, and nothing that would replace the notice.
+            ShowMessage(new UiMessage("status.playSomething"));
+            return;
+        }
+
         try
         {
             await _coordinator.RefreshFromProvidersAsync();
@@ -787,7 +837,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShowTransientMessage($"重新查询失败：{exception.Message}");
+            ShowTransientMessage(new UiMessage("status.refreshFailed", exception.Message));
         }
     }
 
@@ -812,13 +862,12 @@ public partial class MainWindow : Window
             }
             else if (!string.IsNullOrWhiteSpace(dialog.Token))
             {
-                LyricsViewport.ShowMessage("正在验证 Apple Music 登录令牌…");
+                ShowMessage(new UiMessage("status.verifyingToken"));
                 using var validator = new AppleMusicCatalogLyricsProvider(
                     tokenStore: _appleMusicTokenStore);
                 if (!await validator.ValidateAuthorizationAsync(dialog.Token))
                 {
-                    ShowTransientMessage(
-                        "Apple Music 登录令牌验证失败，请重新复制 media-user-token");
+                    ShowTransientMessage(new UiMessage("status.tokenRejected"));
                     return;
                 }
 
@@ -830,7 +879,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            ShowTransientMessage($"保存 Apple Music 授权失败：{exception.Message}");
+            ShowTransientMessage(new UiMessage("status.tokenSaveFailed", exception.Message));
         }
     }
 
@@ -872,8 +921,8 @@ public partial class MainWindow : Window
             UpdateAuthorizationStatus();
             _trayIcon.ShowBalloonTip(
                 10000,
-                "Apple Music 歌词登录已过期",
-                "歌词暂时改用其他来源，逐字效果和振假名会受影响。点击这里重新授权。",
+                UiText.Get("notification.signInExpired.title"),
+                UiText.Get("notification.signInExpired.text"),
                 Forms.ToolTipIcon.Warning);
         });
 
@@ -881,11 +930,11 @@ public partial class MainWindow : Window
     {
         var isRejected = _coordinator.AppleMusic?.IsAuthorizationRejected == true;
         _settingsWindow?.UpdateAppleMusicAuthorization(
-            isRejected
-                ? "登录已过期，歌词暂时改用其他来源。请重新授权。"
+            new UiMessage(isRejected
+                ? "authorization.status.expired"
                 : _appleMusicTokenStore.HasToken
-                    ? "已授权，优先使用 Apple Music 歌词。"
-                    : "未授权。授权后可使用 Apple Music 歌词、逐字效果和准确的振假名。",
+                    ? "authorization.status.active"
+                    : "authorization.status.none"),
             isRejected);
     }
 
@@ -899,7 +948,7 @@ public partial class MainWindow : Window
             or UnauthorizedAccessException
             or System.Security.SecurityException)
         {
-            ShowTransientMessage($"设置开机自启动失败：{exception.Message}");
+            ShowTransientMessage(new UiMessage("status.autostartFailed", exception.Message));
         }
 
         _settingsWindow?.UpdateAutostart(_autostart.IsEnabled);
@@ -1216,6 +1265,7 @@ public partial class MainWindow : Window
         _saveAppearanceTimer?.Stop();
         _transientMessageTimer?.Stop();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        UiText.Current.PropertyChanged -= OnLanguageChanged;
         _coordinator.SelectionChanged -= OnSelectionChanged;
         _coordinator.Dispose();
         PlaybackDiagnostics.Write("app.stop");

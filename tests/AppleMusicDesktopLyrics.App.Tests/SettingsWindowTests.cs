@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
 using Microsoft.Win32;
@@ -19,10 +20,10 @@ public sealed class SettingsWindowTests
         NextOpacity = 0.5,
         FontFamily = "Segoe UI",
         SimplifiedChineseFontFamily = "SimSun",
-        TraditionalChineseFontFamily = "Microsoft JhengHei UI",
-        JapaneseFontFamily = "Yu Gothic UI",
+        TraditionalChineseFontFamily = "Microsoft YaHei UI",
+        JapaneseFontFamily = "MS Gothic",
         EnglishFontFamily = "Arial",
-        KoreanFontFamily = "Malgun Gothic",
+        KoreanFontFamily = "Segoe UI",
         ChineseConversionMode = ChineseLyricsConversionMode.Traditional,
         FuriganaEnabled = true,
         WordByWordEnabled = false,
@@ -33,6 +34,7 @@ public sealed class SettingsWindowTests
         ShadowEnabled = false,
         OverlayWidth = 900,
         ThemeMode = ApplicationThemeMode.Light,
+        UiLanguage = "ko",
         ShowLyricsHotkey = "Ctrl+Shift+L"
     }.Normalize();
 
@@ -131,8 +133,9 @@ public sealed class SettingsWindowTests
         Ui.Click(window.Find<CheckBox>("AutostartToggle"));
         Assert.False(requested);
 
-        window.UpdateAppleMusicAuthorization("登录已过期", needsAttention: true);
-        Assert.Equal("登录已过期", window.Find<TextBlock>("AuthorizationStatusText").Text);
+        window.UpdateAppleMusicAuthorization(
+            new UiMessage("authorization.status.active"), needsAttention: true);
+        Assert.Equal(UiText.Get("authorization.status.active"), window.Find<TextBlock>("AuthorizationStatusText").Text);
         window.Close();
     });
 

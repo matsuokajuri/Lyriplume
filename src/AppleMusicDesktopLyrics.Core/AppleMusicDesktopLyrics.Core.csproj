@@ -12,6 +12,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Not satellite assemblies: the interface switches language while it runs. -->
+    <EmbeddedResource Include="Localization\Strings\*.json" WithCulture="false"
+                      LogicalName="Strings.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Lucene.Net.Analysis.Kuromoji" Version="4.8.0-beta00018" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
     <PackageReference Include="OpenccNetLib" Version="1.6.1" />

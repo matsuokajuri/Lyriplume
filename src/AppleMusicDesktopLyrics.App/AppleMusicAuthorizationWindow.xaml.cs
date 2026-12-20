@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 
 namespace AppleMusicDesktopLyrics.App;
@@ -12,9 +13,8 @@ public partial class AppleMusicAuthorizationWindow : Window
     {
         InitializeComponent();
         _transition = new WindowTransition(this, AnimatedRoot);
-        StoredStatusText.Text = hasStoredToken
-            ? "已保存令牌"
-            : "尚未保存令牌";
+        StoredStatusText.SetMessage(TextBlock.TextProperty,
+            hasStoredToken ? "authorization.stored" : "authorization.notStored");
     }
 
     public string? Token { get; private set; }
@@ -25,14 +25,14 @@ public partial class AppleMusicAuthorizationWindow : Window
         var token = TokenBox.Password.Trim();
         if (string.IsNullOrWhiteSpace(token))
         {
-            ValidationText.Text = "请粘贴 media-user-token。";
+            ValidationText.SetMessage(TextBlock.TextProperty, "authorization.missing");
             TokenBox.Focus();
             return;
         }
 
         if (token.Length < 32)
         {
-            ValidationText.Text = "令牌长度异常，请确认复制的是 media-user-token 的完整值。";
+            ValidationText.SetMessage(TextBlock.TextProperty, "authorization.tooShort");
             TokenBox.Focus();
             return;
         }

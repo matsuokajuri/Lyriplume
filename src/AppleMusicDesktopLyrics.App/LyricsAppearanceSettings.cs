@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.IO;
+using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 
 namespace AppleMusicDesktopLyrics.App;
@@ -20,11 +21,12 @@ public sealed record LyricsAppearanceSettings
     public double CurrentOpacity { get; init; } = 1;
     public double NextOpacity { get; init; } = 0.78;
     public string FontFamily { get; init; } = "Microsoft YaHei UI";
+    // Fonts that come with every Windows 10 and 11, with the shapes each language uses.
     public string SimplifiedChineseFontFamily { get; init; } = "";
-    public string TraditionalChineseFontFamily { get; init; } = "";
-    public string JapaneseFontFamily { get; init; } = "";
+    public string TraditionalChineseFontFamily { get; init; } = "Microsoft JhengHei UI";
+    public string JapaneseFontFamily { get; init; } = "Yu Gothic";
     public string EnglishFontFamily { get; init; } = "";
-    public string KoreanFontFamily { get; init; } = "";
+    public string KoreanFontFamily { get; init; } = "Malgun Gothic";
     public ChineseLyricsConversionMode ChineseConversionMode { get; init; } =
         ChineseLyricsConversionMode.Unchanged;
     public bool FuriganaEnabled { get; init; }
@@ -39,6 +41,10 @@ public sealed record LyricsAppearanceSettings
     public bool ShadowEnabled { get; init; } = true;
     public double OverlayWidth { get; init; } = 720;
     public ApplicationThemeMode ThemeMode { get; init; } = ApplicationThemeMode.System;
+
+    /// <summary>The language of the interface: a tag of <see cref="UiText.Languages"/>
+    /// or <see cref="UiText.FollowWindows"/>.</summary>
+    public string UiLanguage { get; init; } = UiText.FollowWindows;
     public string ShowLyricsHotkey { get; init; } = GlobalHotkeyGesture.DefaultText;
 
     public LyricsAppearanceSettings Normalize()
@@ -55,6 +61,7 @@ public sealed record LyricsAppearanceSettings
             ThemeMode = Enum.IsDefined(typeof(ApplicationThemeMode), ThemeMode)
                 ? ThemeMode
                 : ApplicationThemeMode.System,
+            UiLanguage = UiText.NormalizeSetting(UiLanguage),
             ChineseConversionMode = Enum.IsDefined(
                 typeof(ChineseLyricsConversionMode),
                 ChineseConversionMode)
@@ -150,16 +157,22 @@ public sealed class LyricsAppearanceSettingsStore
                 return new LyricsAppearanceSettings();
             }
 
-            var settings = JsonSerializer.Deserialize<LyricsAppearanceSettings>(
-                File.ReadAllText(_path),
-                JsonOptions);
-            return (settings ?? new LyricsAppearanceSettings()).Normalize();
+            using var saved = JsonDocument.Parse(File.ReadAllText(_path));
+            if (saved.Deserialize<LyricsAppearanceSettings>(JsonOptions) is not { } settings)
+            {
+                return new LyricsAppearanceSettings();
+            }
+
+            // Until version 1.10 the interface was in Chinese only. It stays so for
+            // those who used it, whatever the language of their Windows.
+            if (!saved.RootElement.TryGetProperty(nameof(LyricsAppearanceSettings.UiLanguage), out _))
+            {
+                settings = settings with { UiLanguage = UiText.SimplifiedChinese };
+            }
+
+            return settings.Normalize();
         }
-        catch (IOException)
-        {
-            return new LyricsAppearanceSettings();
-        }
-        catch (JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             return new LyricsAppearanceSettings();
         }

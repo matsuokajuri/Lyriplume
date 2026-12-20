@@ -66,7 +66,6 @@ Write-Host "正在发布 $Runtime 自包含程序……"
     -p:PublishSingleFile=false `
     -p:PublishTrimmed=false `
     -p:PublishReadyToRun=true `
-    -p:SatelliteResourceLanguages=zh-Hans `
     -p:DebugType=None `
     -p:DebugSymbols=false `
     -p:Version=$Version

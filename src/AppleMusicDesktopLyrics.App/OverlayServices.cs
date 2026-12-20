@@ -42,6 +42,9 @@ internal sealed class OverlayServices
     /// <summary>The screens, in the coordinates of the given window.</summary>
     public required Func<Window, ScreenLayout> GetScreens { get; init; }
 
+    /// <summary>Called before a window is opened from the overlay.</summary>
+    public Action<Window> PrepareWindow { get; init; } = _ => { };
+
     /// <summary>Whether to add the tray icon and register the global hotkey.</summary>
     public bool UsesSystemUi { get; init; } = true;
 

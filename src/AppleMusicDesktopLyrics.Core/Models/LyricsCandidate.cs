@@ -1,3 +1,5 @@
+using AppleMusicDesktopLyrics.Core.Localization;
+
 namespace AppleMusicDesktopLyrics.Core.Models;
 
 public sealed record LyricsCandidate(
@@ -27,9 +29,9 @@ public sealed record LyricsCandidate(
     public string ProviderDisplayName => Provider switch
     {
         "lrclib" => "LRCLIB",
-        "qqmusic" => "QQ音乐",
-        "kugou" => "酷狗音乐",
-        "netease" => "网易云音乐",
+        "qqmusic" => UiText.Get("source.qqmusic"),
+        "kugou" => UiText.Get("source.kugou"),
+        "netease" => UiText.Get("source.netease"),
         "musixmatch" => "Musixmatch",
         "applemusic" => "Apple Music",
         "apple-native" => "Apple Music",
@@ -41,5 +43,5 @@ public sealed record LyricsCandidate(
 
     public string DisplayName =>
         $"[{ProviderDisplayName}] {TrackName} — {ArtistName} · {DurationText}" +
-        (IsSynced ? " · 同步" : " · 静态");
+        $" · {UiText.Get(IsSynced ? "source.synced" : "source.unsynced")}";
 }

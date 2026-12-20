@@ -76,6 +76,36 @@ public sealed class EverydayUseTests : IDisposable
     }
 
     [Fact]
+    public async Task TheSignInIsNotSentWhereARedirectPoints()
+    {
+        using var server = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        server.Start();
+        var address = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/";
+        var connections = 0;
+        var answering = Task.Run(async () =>
+        {
+            while (true)
+            {
+                using var connection = await server.AcceptTcpClientAsync();
+                connections++;
+                var stream = connection.GetStream();
+                _ = await stream.ReadAsync(new byte[4096]);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 302 Found\r\nLocation: {address}elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+            }
+        });
+
+        using var client = AppleMusicCatalogLyricsProvider.CreateApiClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.TryAddWithoutValidation("media-user-token", "sign-in");
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Assert.Equal(1, connections);
+        server.Stop();
+        await Assert.ThrowsAnyAsync<Exception>(() => answering);
+    }
+
+    [Fact]
     public async Task OtherFailuresAreNotBlamedOnTheSignIn()
     {
         var tokens = new AppleMusicMediaUserTokenStore(Path.Combine(_folder, "auth.bin"));

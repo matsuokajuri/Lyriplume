@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Windows;
+using AppleMusicDesktopLyrics.Core.Localization;
 
 namespace AppleMusicDesktopLyrics.App;
 
@@ -39,14 +40,22 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
         var settings = new LyricsAppearanceSettingsStore().Load();
         AppThemeManager.Initialize(settings.ThemeMode);
+        InterfaceLanguage.Apply(settings.UiLanguage);
+        var reported = new HashSet<string>();
         DispatcherUnhandledException += (_, args) =>
         {
+            args.Handled = true;
+            // Once each: a failing timer would raise it again behind the message.
+            if (!reported.Add(args.Exception.Message))
+            {
+                return;
+            }
+
             System.Windows.MessageBox.Show(
                 args.Exception.Message,
-                "Apple Music 桌面歌词",
+                UiText.Get("app.name"),
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
-            args.Handled = true;
         };
 
         var window = new MainWindow(startInBackground);

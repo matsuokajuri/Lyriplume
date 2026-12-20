@@ -138,7 +138,7 @@ var result = new
     },
     remembered = selection.IsRememberedChoice,
     firstLine,
-    status = selection.StatusMessage
+    status = selection.StatusMessage?.ToString()
 };
 
 Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions

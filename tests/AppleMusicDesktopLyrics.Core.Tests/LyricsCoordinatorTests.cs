@@ -20,7 +20,7 @@ public sealed class LyricsCoordinatorTests
 
         await fixture.Coordinator.LoadTrackAsync(track);
         Assert.Null(fixture.Coordinator.CurrentSelection!.Selected);
-        Assert.Contains("暂时无法访问", fixture.Coordinator.CurrentSelection.StatusMessage);
+        Assert.Equal("status.incomplete", fixture.Coordinator.CurrentSelection.StatusMessage?.Key);
 
         // Network back: the next play must search again and find the lyrics.
         provider.Search = (t, _) => Found(TestData.Candidate("netease", "1", t));
@@ -69,7 +69,7 @@ public sealed class LyricsCoordinatorTests
         // republished (which would reset the view) when the result is the same.
         Assert.Equal(2, good.SearchCount);
         Assert.Equal(2, flaky.SearchCount);
-        Assert.DoesNotContain(fixture.Published, selection => selection.StatusMessage == "正在搜索歌词");
+        Assert.DoesNotContain(fixture.Published, selection => selection.StatusMessage?.Key == "status.searching");
         Assert.Single(fixture.Published, selection => selection.Selected is not null);
 
         // That search was complete, so a third play uses the cache only.
