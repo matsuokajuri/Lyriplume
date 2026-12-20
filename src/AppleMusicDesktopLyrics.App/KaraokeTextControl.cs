@@ -16,8 +16,7 @@ namespace AppleMusicDesktopLyrics.App;
 
 public enum RevealPart
 {
-    Sung,
-    Unsung,
+    Text,
     // Only the light on the words being sung.
     Glow
 }
@@ -29,8 +28,8 @@ public sealed class KaraokeTextControl : FrameworkElement
     private const double RubyGapRatio = 0.2;
     // Soft edge of the word-by-word fill, relative to the font size.
     private const double RevealFeatherRatio = 0.35;
-    // The fill goes this far past a word where there is room, as far as its swelling
-    // letters reach.
+    // The fill goes this far past a word where there is room, as slanted letters and
+    // outlines do.
     private const double RevealOverhang = 0.15;
     private const double MinimumRevealStep = 0.3;
     // Room on each side of the text, for its outline and glow.
@@ -41,6 +40,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     // much it swells while sung. With the swell it goes slightly out of focus.
     private const double RiseRatio = 0.07;
     private const double SwellScale = 0.06;
+    private const double SoftFocusRatio = 0.011;
     private readonly VisualCollection _pieceVisuals;
     private IReadOnlyList<FuriganaSegment>? _furiganaSegments;
     private IReadOnlyList<LyricWord>? _words;
@@ -48,9 +48,14 @@ public sealed class KaraokeTextControl : FrameworkElement
     private PieceVisual[]? _pieces;
     private RevealState _revealState = RevealState.Rest;
     private TimeSpan _revealPosition;
-    private LinearGradientBrush? _revealMask;
+    // The color of the words, which changes where the sung part ends.
+    private LinearGradientBrush? _fill;
+    private (double From, double To) _revealed = (double.NaN, double.NaN);
+    private double _fit = 1;
     private bool _wordMotionEnabled = true;
     private double? _naturalWidth;
+    private Color _unsungColor = Colors.White;
+    private double _unsungOpacity = 1;
 
     public KaraokeTextControl()
     {
@@ -59,7 +64,7 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     private enum RevealState
     {
-        // Not the current line: whole text, words at rest.
+        // Not the current line: nothing sung, words at rest.
         Rest,
         // Current line, sung up to the reveal position.
         Singing,
@@ -212,10 +217,19 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
     }
 
-    /// <summary>Which part of a line being sung this layer shows: the sung text, (for
-    /// the layer underneath) the text not sung yet, or (for the one on top) the
-    /// light.</summary>
-    public RevealPart RevealPart { get; init; } = RevealPart.Sung;
+    /// <summary>What this layer of a word-timed line shows: the text, or (for the one
+    /// on top) the light.</summary>
+    public RevealPart RevealPart { get; init; } = RevealPart.Text;
+
+    /// <summary>How the words not sung yet look. <see cref="BaseBrush"/> and the first
+    /// opacity are for the sung ones.</summary>
+    public void SetUnsungLook(Color color, double sungOpacity, double unsungOpacity)
+    {
+        (_unsungColor, SungOpacity, _unsungOpacity) = (color, sungOpacity, unsungOpacity);
+        InvalidateVisual();
+    }
+
+    internal double SungOpacity { get; private set; } = 1;
 
     /// <summary>Whether sung words rise, swell and glow.</summary>
     public bool WordMotionEnabled
@@ -251,7 +265,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     /// <summary>Shows the line as sung: whole text, every word risen.</summary>
     public void CompleteReveal() => SetRevealState(RevealState.Sung, TimeSpan.Zero);
 
-    /// <summary>Shows the line at rest: whole text, no word risen.</summary>
+    /// <summary>Shows the line at rest: nothing sung, no word risen.</summary>
     public void ClearReveal() => SetRevealState(RevealState.Rest, TimeSpan.Zero);
 
     private void SetRevealState(RevealState state, TimeSpan position)
@@ -270,12 +284,14 @@ public sealed class KaraokeTextControl : FrameworkElement
     /// <summary>How the separately moving pieces of the line are shown.</summary>
     internal IReadOnlyList<(WordPiece Piece, double Rise, double Scale, double Softness, double Glow)> PieceStates =>
         _pieces?.Select(piece => (
-            piece.Piece, piece.Rise, piece.Scale, piece.Text?.Softness ?? 0, piece.Glow?.Level ?? 0)).ToArray() ?? [];
+            piece.Piece, piece.Rise, piece.Scale, piece.Softness, piece.Glow?.Level ?? 0)).ToArray() ?? [];
+
+    internal bool IsBeingSung => _revealState == RevealState.Singing;
 
     /// <summary>Where the sung part ends, or null when the line is not being
-    /// revealed.</summary>
-    internal double? RevealEdge => OpacityMask is LinearGradientBrush mask
-        ? (mask.StartPoint.X + mask.EndPoint.X) / 2
+    /// sung.</summary>
+    internal double? RevealEdge => IsBeingSung && _fill is not null
+        ? (_revealed.From + _revealed.To) / 2
         : null;
 
     private Typeface Typeface => new(FontFamily, FontStyles.Normal, FontWeight, FontStretches.Normal);
@@ -300,64 +316,46 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     private double RevealFeather => Math.Max(2, FontSize * RevealFeatherRatio);
 
+    /// <summary>
+    /// Colors the line up to where it is sung. The color changes within the text itself,
+    /// so that also half transparent pixels, at the edges of the letters, get it. With
+    /// the sung text over the other one, both would show there.
+    /// </summary>
     private void ApplyReveal()
     {
-        if (_words is null
-            || _revealState == RevealState.Rest
-            || RevealPart == RevealPart.Glow
-            || (_revealState == RevealState.Sung && RevealPart == RevealPart.Sung))
-        {
-            if (OpacityMask is not null)
-            {
-                OpacityMask = null;
-            }
-
-            return;
-        }
-
-        // Nothing is left unsung in a sung line. While it fades, the text underneath
-        // would show through the sung text.
-        var (x, softness) = _revealState == RevealState.Sung ? (ActualWidth + FontSize, 0) : SungEdge;
-        var feather = Math.Max(0.5, RevealFeather * softness);
-        var edge = Math.Max(x, -2 * RevealFeather);
-        _revealMask ??= CreateRevealMask(RevealPart);
-        // Absolute mapping in this element's coordinates; moving the points
-        // changes the mask only, text geometry is not rebuilt. The sung text
-        // fades out across the soft edge. The unsung text starts where the sung
-        // text stops being fully opaque, so the two never show through each
-        // other and the soft edge blends into the unsung colour.
-        var (from, to) = RevealPart == RevealPart.Sung
-            ? (edge - feather, edge + feather)
-            : (edge - feather, edge - feather + 1);
-        // Sub-pixel moves (and pauses between words) do not need a new frame.
-        if (ReferenceEquals(OpacityMask, _revealMask)
-            && Math.Abs(_revealMask.StartPoint.X - from) < MinimumRevealStep
-            && Math.Abs(_revealMask.EndPoint.X - to) < MinimumRevealStep)
+        if (_fill is null)
         {
             return;
         }
 
-        _revealMask.StartPoint = new Point(from, 0);
-        _revealMask.EndPoint = new Point(to, 0);
-        if (!ReferenceEquals(OpacityMask, _revealMask))
+        var (x, softness) = _revealState switch
         {
-            OpacityMask = _revealMask;
-        }
-    }
-
-    private static LinearGradientBrush CreateRevealMask(RevealPart part)
-    {
-        var mask = new LinearGradientBrush
-        {
-            MappingMode = BrushMappingMode.Absolute,
-            SpreadMethod = GradientSpreadMethod.Pad
+            RevealState.Rest => (double.NegativeInfinity, 0),
+            RevealState.Sung => (double.PositiveInfinity, 0),
+            _ => SungEdge
         };
-        var opaque = Color.FromArgb(255, 0, 0, 0);
-        var transparent = Color.FromArgb(0, 0, 0, 0);
-        mask.GradientStops.Add(new GradientStop(part == RevealPart.Sung ? opaque : transparent, 0));
-        mask.GradientStops.Add(new GradientStop(part == RevealPart.Sung ? transparent : opaque, 1));
-        return mask;
+        var feather = Math.Max(0.5, RevealFeather * softness);
+        var edge = Math.Clamp(x, -2 * RevealFeather, ActualWidth + 2 * RevealFeather);
+        var (from, to) = (edge - feather, edge + feather);
+        // Sub-pixel moves (and pauses between words) do not need a new frame.
+        if (Math.Abs(_revealed.From - from) < MinimumRevealStep && Math.Abs(_revealed.To - to) < MinimumRevealStep)
+        {
+            return;
+        }
+
+        _revealed = (from, to);
+        // The words are drawn at their full size and then made to fit.
+        _fill.StartPoint = new Point(from / _fit, 0);
+        _fill.EndPoint = new Point(to / _fit, 0);
+        if (OpacityMask is LinearGradientBrush mask)
+        {
+            mask.StartPoint = new Point(from, 0);
+            mask.EndPoint = new Point(to, 0);
+        }
     }
+
+    private static LinearGradientBrush CreateRevealBrush(Color sung, Color unsung) =>
+        new(sung, unsung, new Point(), new Point()) { MappingMode = BrushMappingMode.Absolute };
 
     private void ApplyMotion()
     {
@@ -385,7 +383,7 @@ public sealed class KaraokeTextControl : FrameworkElement
                 ? WordMotion.Evaluate(_words, piece.Piece, _revealPosition)
                 : (0, 0, 0);
             piece.Move(rise * riseDistance, 1 + SwellScale * emphasis);
-            piece.Text?.Soften(emphasis);
+            piece.Soften(emphasis);
             piece.Glow?.Show(glow, edge / piece.Fit, RevealFeather / piece.Fit);
         }
     }
@@ -403,6 +401,9 @@ public sealed class KaraokeTextControl : FrameworkElement
     {
         _wordBounds = null;
         _pieces = null;
+        _fill = null;
+        _revealed = (double.NaN, double.NaN);
+        OpacityMask = null;
         if (_pieceVisuals.Count > 0)
         {
             _pieceVisuals.Clear();
@@ -531,6 +532,18 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         var fit = Math.Min(1, (ActualWidth - 2 * SidePadding) / totalWidth);
+        _fit = fit;
+        var sungColor = (BaseBrush as SolidColorBrush)?.Color ?? Colors.White;
+        if (RevealPart == RevealPart.Text)
+        {
+            _fill = CreateRevealBrush(sungColor, _unsungColor);
+            if (SungOpacity < 1 || _unsungOpacity < 1)
+            {
+                OpacityMask = CreateRevealBrush(
+                    Color.FromScRgb((float)SungOpacity, 0, 0, 0), Color.FromScRgb((float)_unsungOpacity, 0, 0, 0));
+            }
+        }
+
         var baseHeight = layouts.Max(layout => layout.Base.Height);
         var rubySpace = MeasureRubySpace(layouts, typeface, pixelsPerDip);
         var rubyY = Math.Max(0, (ActualHeight / fit - (baseHeight + rubySpace)) / 2);
@@ -614,32 +627,26 @@ public sealed class KaraokeTextControl : FrameworkElement
 
             var visual = new ContainerVisual();
             WordGlow? glow = null;
-            WordText? wordText = null;
+            DrawingVisual? words = null;
             if (RevealPart == RevealPart.Glow)
             {
                 glow = new WordGlow(
                     new GeometryGroup { Children = { baseGeometry, rubyGeometry }, FillRule = FillRule.Nonzero },
-                    (BaseBrush as SolidColorBrush)?.Color ?? Colors.White,
+                    sungColor,
                     FontSize);
                 visual.Children.Add(glow.Visual);
             }
             else
             {
-                wordText = new WordText(Draw, FontSize, pixelsPerDip);
-                visual.Children.Add(wordText.Visual);
-            }
-
-            DrawingVisual Draw()
-            {
-                var text = new DrawingVisual();
-                using var context = text.RenderOpen();
-                context.DrawGeometry(BaseBrush, pen, baseGeometry);
+                words = new DrawingVisual();
+                using var context = words.RenderOpen();
+                context.DrawGeometry(_fill, pen, baseGeometry);
                 if (rubyGeometry.Children.Count > 0)
                 {
-                    context.DrawGeometry(BaseBrush, rubyPen, rubyGeometry);
+                    context.DrawGeometry(_fill, rubyPen, rubyGeometry);
                 }
 
-                return text;
+                visual.Children.Add(words);
             }
 
             var bounds = baseGeometry.Bounds;
@@ -647,7 +654,8 @@ public sealed class KaraokeTextControl : FrameworkElement
                 ? new Point(0, 0)
                 : new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
             _pieceVisuals.Add(visual);
-            pieces.Add(new PieceVisual(piece, visual, center, fit, wordText, glow));
+            pieces.Add(new PieceVisual(
+                piece, visual, center, fit, words, FontSize * fit * pixelsPerDip * SoftFocusRatio, glow));
         }
 
         _pieces = [.. pieces];
@@ -811,13 +819,26 @@ public sealed class KaraokeTextControl : FrameworkElement
     {
         private readonly MatrixTransform _transform = new();
         private readonly Point _center;
+        private readonly DrawingVisual? _text;
+        private readonly double _softRadius;
+        private SoftFocusEffect? _softFocus;
 
+        /// <param name="visual">The whole piece, which is moved.</param>
+        /// <param name="text">The text in it, if this is not the light.</param>
+        /// <param name="softRadius">The blur at its strongest, in pixels.</param>
         public PieceVisual(
-            WordPiece piece, ContainerVisual visual, Point center, double fit, WordText? text, WordGlow? glow)
+            WordPiece piece,
+            ContainerVisual visual,
+            Point center,
+            double fit,
+            DrawingVisual? text,
+            double softRadius,
+            WordGlow? glow)
         {
             Piece = piece;
             Fit = fit;
-            Text = text;
+            _text = text;
+            _softRadius = softRadius;
             Glow = glow;
             _center = center;
             visual.Transform = _transform;
@@ -826,8 +847,10 @@ public sealed class KaraokeTextControl : FrameworkElement
 
         public WordPiece Piece { get; }
         public double Fit { get; }
-        public WordText? Text { get; }
         public WordGlow? Glow { get; }
+
+        /// <summary>How far the text is out of focus, from 0 to 1.</summary>
+        public double Softness { get; private set; }
         public double Rise { get; private set; } = double.NaN;
         public double Scale { get; private set; } = double.NaN;
 
@@ -845,6 +868,34 @@ public sealed class KaraokeTextControl : FrameworkElement
             matrix.Scale(Fit, Fit);
             _transform.Matrix = matrix;
             (Rise, Scale) = (rise, scale);
+        }
+
+        public void Soften(double amount)
+        {
+            if (_text is null || (amount == Softness))
+            {
+                return;
+            }
+
+            if (amount < 0.01)
+            {
+                _text.Effect = null;
+                Softness = 0;
+                return;
+            }
+
+            if (Softness > 0 && Math.Abs(amount - Softness) < 0.01)
+            {
+                return;
+            }
+
+            _softFocus ??= new SoftFocusEffect(_softRadius);
+            _softFocus.Amount = amount;
+            Softness = amount;
+            if (_text.Effect is null)
+            {
+                _text.Effect = _softFocus;
+            }
         }
     }
 

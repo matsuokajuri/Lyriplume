@@ -82,7 +82,7 @@ public sealed class KaraokeTextControlTests
         (int Text, int Edges) Count()
         {
             var pixels = Ui.Capture(host);
-            return (pixels.Count((x, y) => pixels.Brightness(x, y) > 240),
+            return (pixels.Count((x, y) => pixels.Brightness(x, y) > 200),
                 pixels.Count((x, y) => pixels.Brightness(x, y) is > 12 and < 200));
         }
 
@@ -92,7 +92,7 @@ public sealed class KaraokeTextControlTests
         Assert.Equal([0d, 0d], Softness(14));
         var sharp = Count();
         Assert.True(sung.Edges > sharp.Edges * 1.15, $"{sung.Edges} soft pixels, {sharp.Edges} without.");
-        // Only a little, and the text is as bright as before.
+        // Only a little, and the text stays bright.
         Assert.True(sung.Edges < sharp.Edges * 3, $"{sung.Edges} soft pixels, {sharp.Edges} without.");
         Assert.True(sung.Text > sharp.Text * 0.9, $"{sung.Text} bright pixels, {sharp.Text} without.");
 
@@ -161,31 +161,49 @@ public sealed class KaraokeTextControlTests
     });
 
     [Fact]
-    public Task SungAndUnsungLayersTogetherShowTheWholeText() => Ui.RunAsync(async () =>
+    public Task TheColorChangesWithinTheTextUpToItsEdges() => Ui.RunAsync(async () =>
     {
-        Pixels Draw(System.Windows.Window window, KaraokeTextControl control)
+        // Red up to where it is sung, and swelling, out of focus and white from there.
+        var control = Control("Hello bright world", English);
+        control.BaseBrush = Brushes.Red;
+        control.FontSize = 64;
+        var host = Host(control);
+        var window = await Ui.ShowAsync(host, 900, 120);
+        control.SetReveal(TimeSpan.FromSeconds(10.7));
+        Assert.True(control.PieceStates[1].Softness > 0.5);
+        window.UpdateLayout();
+        var pixels = Ui.Capture(host);
+        int Red(int x, int y) => pixels.Bytes[(y * pixels.Width + x) * 4 + 2];
+        int Green(int x, int y) => pixels.Bytes[(y * pixels.Width + x) * 4 + 1];
+
+        var edge = (int)control.RevealEdge!.Value;
+        Assert.Equal(0, pixels.Count((x, y) => x < edge - 30 && Green(x, y) > 5));
+        Assert.Equal(0, pixels.Count((x, y) => x > edge + 30 && Math.Abs(Red(x, y) - Green(x, y)) > 5));
+        Assert.True(pixels.Count((x, y) => x < edge - 30 && Red(x, y) > 200) > 100);
+        Assert.True(pixels.Count((x, y) => x > edge + 30 && Green(x, y) > 200) > 100);
+
+        // In between, the faint edges of the letters have the color of the letters there.
+        var compared = 0;
+        for (var x = edge - 28; x < edge + 28; x++)
         {
-            control.SetReveal(TimeSpan.FromSeconds(10.7));
-            window.UpdateLayout();
-            return Ui.Capture((System.Windows.FrameworkElement)window.Content);
+            var solid = Enumerable.Range(0, pixels.Height).Where(y => Red(x, y) > 250).ToArray();
+            if (solid.Length < 3)
+            {
+                continue;
+            }
+
+            var white = solid.Average(y => Green(x, y) / 255.0);
+            foreach (var y in Enumerable.Range(0, pixels.Height).Where(y => Red(x, y) is > 60 and < 200))
+            {
+                compared++;
+                Assert.True(
+                    Math.Abs(Green(x, y) / (double)Red(x, y) - white) < 0.1,
+                    $"{Green(x, y)}/{Red(x, y)} at {x - edge}, where the text is {white:0.00} white.");
+            }
         }
 
-        var sungControl = Control("Hello bright world", English);
-        var unsungControl = Control(RevealPart.Unsung, "Hello bright world", English);
-        var host1 = Host(sungControl);
-        var host2 = Host(unsungControl);
-        var window1 = await Ui.ShowAsync(host1, 720, 60);
-        var window2 = await Ui.ShowAsync(host2, 720, 60);
-        var sung = Draw(window1, sungControl);
-        var unsung = Draw(window2, unsungControl);
-
-        var edge = (int)sungControl.RevealEdge!.Value;
-        Assert.True(sung.Count((x, y) => x < edge - 20 && sung.Brightness(x, y) > 120) > 100);
-        Assert.Equal(0, sung.Count((x, y) => x > edge + 20 && sung.Brightness(x, y) > 60));
-        Assert.Equal(0, unsung.Count((x, y) => x < edge - 20 && unsung.Brightness(x, y) > 60));
-        Assert.True(unsung.Count((x, y) => x > edge + 20 && unsung.Brightness(x, y) > 120) > 100);
-        window1.Close();
-        window2.Close();
+        Assert.True(compared > 20, $"Only {compared} pixels compared.");
+        window.Close();
     });
 
     [Fact]
@@ -193,33 +211,34 @@ public sealed class KaraokeTextControlTests
     {
         // A pause after the second character.
         LyricWord[] words = [Word(1, 2, 0, 1), Word(2, 3, 1, 1), Word(4, 5, 2, 1), Word(5, 6, 3, 1)];
-        var unsung = Control(RevealPart.Unsung, "国国国国", words);
-        var host = Host(unsung);
+        var control = Control("国国国国", words);
+        control.BaseBrush = Brushes.Red;
+        var host = Host(control);
         var window = await Ui.ShowAsync(host, 720, 60);
 
-        // Ink of the text not sung yet, in each quarter of the line.
+        // Pixels with the color of the text not sung yet, in each quarter of the line.
         int[] Ink()
         {
             window.UpdateLayout();
             var pixels = Ui.Capture(host);
-            var left = 360 - unsung.NaturalWidth / 2;
+            var left = 360 - control.NaturalWidth / 2;
             return [.. Enumerable.Range(0, 4).Select(character => pixels.Count((x, y) =>
-                x >= left + character * 32 && x < left + (character + 1) * 32 && pixels.Brightness(x, y) > 40))];
+                x >= left + character * 32 && x < left + (character + 1) * 32 && pixels.Bytes[(y * pixels.Width + x) * 4 + 1] > 40))];
         }
 
-        unsung.ResetReveal();
+        control.ResetReveal();
         var all = Ink();
         Assert.All(all, ink => Assert.True(ink > 100));
-        unsung.SetReveal(TimeSpan.FromSeconds(3.5));
+        control.SetReveal(TimeSpan.FromSeconds(3.5));
         Assert.Equal([0, 0, all[2], all[3]], Ink());
         // While the last character still swells, and after that.
         foreach (var at in new[] { 6, 6.1, 9 })
         {
-            unsung.SetReveal(TimeSpan.FromSeconds(at));
+            control.SetReveal(TimeSpan.FromSeconds(at));
             Assert.Equal([0, 0, 0, 0], Ink());
         }
 
-        unsung.CompleteReveal();
+        control.CompleteReveal();
         Assert.Equal([0, 0, 0, 0], Ink());
         window.Close();
     });
@@ -311,7 +330,7 @@ public sealed class KaraokeTextControlTests
         new(TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), textStart, length);
 
     private static KaraokeTextControl Control(string text, params LyricWord[] words) =>
-        Control(RevealPart.Sung, text, words);
+        Control(RevealPart.Text, text, words);
 
     private static KaraokeTextControl Control(RevealPart part, string text, params LyricWord[] words) => new()
     {

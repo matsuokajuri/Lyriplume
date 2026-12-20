@@ -97,7 +97,7 @@ public sealed class RetainedLyricsControl : Grid
     }
 
     public MediaBrush HighlightBrush { get; set; } = MediaBrushes.HotPink;
-    public MediaBrush SecondaryBrush { get; set; } = MediaBrushes.White;
+    public SolidColorBrush SecondaryBrush { get; private set; } = MediaBrushes.White;
     public MediaBrush StrokeBrush { get; set; } = MediaBrushes.DarkRed;
 
     /// <summary>
@@ -161,7 +161,11 @@ public sealed class RetainedLyricsControl : Grid
         foreach (var visual in _lines)
         {
             ApplyAppearance(visual.Highlight, HighlightBrush, visual.Language);
-            ApplyAppearance(visual.Secondary, SecondaryBrush, visual.Language);
+            if (visual.Secondary is { } secondary)
+            {
+                ApplyAppearance(secondary, SecondaryBrush, visual.Language);
+            }
+
             if (visual.Glow is { } glow)
             {
                 ApplyAppearance(glow, HighlightBrush, visual.Language);
@@ -258,8 +262,7 @@ public sealed class RetainedLyricsControl : Grid
 
             MoveTo(visual, RowPosition(placement), shouldAnimate);
             AnimateScale(visual, TargetScale(placement), shouldAnimate);
-            AnimateHighlight(visual, HighlightOpacity(placement), shouldAnimate, OpacityDuration);
-            AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, placement), shouldAnimate);
+            AnimateText(visual, placement, shouldAnimate, OpacityDuration);
             AnimateDots(visual, 1, shouldAnimate, OpacityDuration);
             if (!IsSung(placement))
             {
@@ -315,7 +318,6 @@ public sealed class RetainedLyricsControl : Grid
             visual.Offset.Y / _lineSlotHeight,
             visual.Scale.ScaleX,
             visual.Highlight.Opacity,
-            visual.Secondary.Opacity,
             visual.Container.Visibility == Visibility.Visible,
             visual.Highlight,
             visual.Glow,
@@ -327,8 +329,7 @@ public sealed class RetainedLyricsControl : Grid
         LinePlacement Placement,
         double Row,
         double Scale,
-        double HighlightOpacity,
-        double SecondaryOpacity,
+        double Opacity,
         bool IsVisible,
         KaraokeTextControl Highlight,
         KaraokeTextControl? Glow,
@@ -358,15 +359,30 @@ public sealed class RetainedLyricsControl : Grid
     private double TargetScale(LinePlacement placement) =>
         placement == LinePlacement.Preview ? _futureLineScale : 1;
 
-    private double HighlightOpacity(LinePlacement placement) =>
-        IsSung(placement) ? _currentOpacity : 0;
+    /// <summary>
+    /// A line without word timing has a layer for each look, and one fades into the
+    /// other. Word-timed text has both looks itself: the words not sung yet look like
+    /// the next line.
+    /// </summary>
+    private void AnimateText(LineVisual visual, LinePlacement placement, bool animate, Duration duration)
+    {
+        var highlighted = IsSung(placement) ? _currentOpacity : 0;
+        if (visual.Secondary is { } secondary)
+        {
+            AnimateOpacity(secondary, placement == LinePlacement.Preview ? _futureLineOpacity : 0, animate, duration);
+            AnimateOpacity(visual.Highlight, highlighted, animate, duration);
+        }
+        else
+        {
+            AnimateOpacity(visual.Highlight, placement == LinePlacement.None ? 0 : 1, animate, duration);
+        }
 
-    // A word-timed current line shows its not-yet-sung text as the next line
-    // looks (colour and opacity), next to the progressively revealed highlight.
-    private double SecondaryOpacity(LineVisual visual, LinePlacement placement) =>
-        placement == LinePlacement.Preview || (IsSung(placement) && visual.Highlight.HasWordTiming)
-            ? _futureLineOpacity
-            : 0;
+        // The light belongs to the sung text.
+        if (visual.Glow is { } glow)
+        {
+            AnimateOpacity(glow, highlighted, animate, duration);
+        }
+    }
 
     private void Leave(LineVisual visual, LinePlacement before, bool isForward, bool animate)
     {
@@ -387,19 +403,8 @@ public sealed class RetainedLyricsControl : Grid
             AnimateScale(visual, before == LinePlacement.Preview ? _futureLineScale : 0.96, animate);
         }
 
-        AnimateHighlight(visual, 0, animate, duration);
-        AnimateOpacity(visual.Secondary, 0, animate, duration);
+        AnimateText(visual, LinePlacement.None, animate, duration);
         AnimateDots(visual, 0, animate, duration);
-    }
-
-    // The light belongs to the sung text.
-    private static void AnimateHighlight(LineVisual visual, double opacity, bool animate, Duration duration)
-    {
-        AnimateOpacity(visual.Highlight, opacity, animate, duration);
-        if (visual.Glow is { } glow)
-        {
-            AnimateOpacity(glow, opacity, animate, duration);
-        }
     }
 
     private static void AnimateDots(LineVisual visual, double opacity, bool animate, Duration duration)
@@ -541,18 +546,14 @@ public sealed class RetainedLyricsControl : Grid
             IsHitTestVisible = false,
             Visibility = Visibility.Collapsed
         };
-        var secondary = CreateTextLayer(
-            line.Text,
-            SecondaryBrush,
-            line.Language,
-            line.FuriganaSegments,
-            RevealPart.Unsung);
         var highlight = CreateTextLayer(
             line.Text,
             HighlightBrush,
             line.Language,
             line.FuriganaSegments);
+        KaraokeTextControl? secondary = null;
         KaraokeTextControl? glow = null;
+        KaraokeTextControl[] layers;
         if (line.Words is { Count: > 0 })
         {
             glow = CreateTextLayer(
@@ -562,11 +563,18 @@ public sealed class RetainedLyricsControl : Grid
                 line.FuriganaSegments,
                 RevealPart.Glow);
             glow.Effect = null;
+            layers = [highlight, glow];
+        }
+        else
+        {
+            secondary = CreateTextLayer(
+                line.Text,
+                SecondaryBrush,
+                line.Language,
+                line.FuriganaSegments);
+            layers = [secondary, highlight];
         }
 
-        // The layers move each sung word together: the text not sung yet, over it the
-        // sung text, and on top the light.
-        KaraokeTextControl[] layers = glow is null ? [secondary, highlight] : [secondary, highlight, glow];
         foreach (var layer in layers)
         {
             layer.Opacity = 0;
@@ -602,21 +610,19 @@ public sealed class RetainedLyricsControl : Grid
         MediaBrush baseBrush,
         LyricsLanguage language,
         IReadOnlyList<FuriganaSegment>? furiganaSegments,
-        RevealPart part = RevealPart.Sung) => new()
+        RevealPart part = RevealPart.Text)
     {
-        RevealPart = part,
-        Text = text,
-        FuriganaSegments = furiganaSegments,
-        Margin = new Thickness(LineMargin, 0, LineMargin, 0),
-        FontSize = _currentFontSize,
-        FontFamily = ResolveFontFamily(language),
-        TextCulture = ResolveCulture(language),
-        BaseBrush = baseBrush,
-        StrokeBrush = StrokeBrush,
-        StrokeThickness = _strokeThickness,
-        Effect = _textEffect,
-        IsHitTestVisible = false
-    };
+        var layer = new KaraokeTextControl
+        {
+            RevealPart = part,
+            Text = text,
+            FuriganaSegments = furiganaSegments,
+            Margin = new Thickness(LineMargin, 0, LineMargin, 0),
+            IsHitTestVisible = false
+        };
+        ApplyAppearance(layer, baseBrush, language);
+        return layer;
+    }
 
     private void ApplyAppearance(
         KaraokeTextControl text,
@@ -627,6 +633,7 @@ public sealed class RetainedLyricsControl : Grid
         text.FontFamily = ResolveFontFamily(language);
         text.TextCulture = ResolveCulture(language);
         text.BaseBrush = baseBrush;
+        text.SetUnsungLook(SecondaryBrush.Color, _currentOpacity, _futureLineOpacity);
         text.StrokeBrush = StrokeBrush;
         text.StrokeThickness = _strokeThickness;
         text.Effect = _textEffect;
@@ -699,8 +706,7 @@ public sealed class RetainedLyricsControl : Grid
 
             MoveTo(visual, RowPosition(visual.Placement), false);
             AnimateScale(visual, TargetScale(visual.Placement), false);
-            AnimateHighlight(visual, HighlightOpacity(visual.Placement), false, OpacityDuration);
-            AnimateOpacity(visual.Secondary, SecondaryOpacity(visual, visual.Placement), false);
+            AnimateText(visual, visual.Placement, false, OpacityDuration);
         }
 
         UpdateShownWidth(false);
@@ -709,7 +715,7 @@ public sealed class RetainedLyricsControl : Grid
     private static SpringValue CreateScaleSpring(double value, double tolerance = 0.0001) =>
         new(value, 2, 25, 100, tolerance);
 
-    private static MediaBrush CreateBrush(string value)
+    private static SolidColorBrush CreateBrush(string value)
     {
         System.Windows.Media.Color color;
         try
@@ -966,11 +972,11 @@ public sealed class RetainedLyricsControl : Grid
             bottomIsSung = stage.BottomIsSung,
             activeOffset = active.Offset.Y,
             activeHighlightOpacity = active.Highlight.Opacity,
-            activeSecondaryOpacity = active.Secondary.Opacity,
+            activeSecondaryOpacity = active.Secondary?.Opacity ?? 0,
             activeScale = active.Scale.ScaleX,
             previousHighlightOpacity = previous?.Highlight.Opacity ?? 0,
             previousScale = previous?.Scale.ScaleX ?? 0,
-            nextSecondaryOpacity = next?.Secondary.Opacity ?? 0,
+            nextSecondaryOpacity = (next?.Secondary ?? next?.Highlight)?.Opacity ?? 0,
             nextScale = next?.Scale.ScaleX ?? 0
         });
     }
@@ -991,7 +997,9 @@ public sealed class RetainedLyricsControl : Grid
     private sealed record LineVisual(
         Grid Container,
         KaraokeTextControl Highlight,
-        KaraokeTextControl Secondary,
+        // As the next line. Only for text without word timing.
+        KaraokeTextControl? Secondary,
+        // Only for text with it.
         KaraokeTextControl? Glow,
         // The ones above, from the bottom up.
         KaraokeTextControl[] Layers,

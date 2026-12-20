@@ -23,6 +23,7 @@
   <ItemGroup>
     <Resource Include="Assets\AppTile.png" />
     <Resource Include="Assets\TrayIcon.ico" />
+    <Resource Include="Effects\SoftFocus.ps" />
   </ItemGroup>
 
   <ItemGroup>

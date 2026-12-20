@@ -16,8 +16,8 @@ public sealed class RetainedLyricsControlTests
     {
         control.SetLines([Line("一", 1, 4), Line("二", 4, 7), Line("三", 7, 9)]);
         control.ShowStage(Stage(0, 1), animate: false);
-        AssertState(control, 0, LinePlacement.Top, 0, 1, 1);
-        AssertState(control, 1, LinePlacement.Preview, 1, NextScale, 0);
+        AssertState(control, 0, LinePlacement.Top, 0, 1);
+        AssertState(control, 1, LinePlacement.Preview, 1, NextScale);
 
         control.ShowStage(Stage(1, 2), animate: true);
         Assert.True(control.IsAnimating);
@@ -25,11 +25,11 @@ public sealed class RetainedLyricsControlTests
         Assert.InRange(control.GetLineState(1).Row, 0.5, 1);
         await Ui.UntilAsync(() => !control.IsAnimating, "the lines have settled");
 
-        AssertState(control, 1, LinePlacement.Top, 0, 1, 1);
-        AssertState(control, 2, LinePlacement.Preview, 1, NextScale, 0);
+        AssertState(control, 1, LinePlacement.Top, 0, 1);
+        AssertState(control, 2, LinePlacement.Preview, 1, NextScale);
         Assert.Equal(LinePlacement.None, control.GetLineState(0).Placement);
         Assert.Equal(-1, control.GetLineState(0).Row, 2);
-        await Ui.UntilAsync(() => control.GetLineState(0).HighlightOpacity == 0, "the old line has faded");
+        await Ui.UntilAsync(() => control.GetLineState(0).Opacity == 0, "the old line has faded");
     });
 
     [Fact]
@@ -37,6 +37,7 @@ public sealed class RetainedLyricsControlTests
     {
         control.SetLines([Line("一二三", 1, 1.6), Line("四", 5, 6)]);
         control.ShowStage(Stage(0, 1), animate: false);
+        await Ui.SettleAsync();
         clock.Start(at: 1.05);
         control.UpdatePlayback(clock.Now, isPlaying: true);
         Assert.True(control.IsAnimating);
@@ -47,7 +48,6 @@ public sealed class RetainedLyricsControlTests
         Assert.True(clock.Now >= TimeSpan.FromSeconds(1.6), "Stopped before the line ended.");
         // The next line stays at rest, unsung text as the next line looks.
         Assert.Null(control.GetLineState(1).Highlight.RevealEdge);
-        Assert.Equal(NextOpacity, control.GetLineState(0).SecondaryOpacity);
         Assert.All(control.GetLineState(0).Glow!.PieceStates, piece => Assert.Equal(0, piece.Glow, 2));
 
         control.UpdatePlayback(TimeSpan.FromSeconds(1.1), isPlaying: false);
@@ -71,7 +71,7 @@ public sealed class RetainedLyricsControlTests
         var dimmed = 0;
         await Ui.UntilAsync(() =>
         {
-            var opacity = control.GetLineState(0).HighlightOpacity;
+            var opacity = control.GetLineState(0).Opacity;
             if (opacity is > 0.2 and < 0.8)
             {
                 dimmed++;
@@ -97,7 +97,7 @@ public sealed class RetainedLyricsControlTests
         // Still lit, it fades together with the text.
         control.ShowStage(Stage(1, 2), animate: true);
         Assert.Equal(WordMotion.BrightestGlow, Light(0), 2);
-        Assert.Equal(control.GetLineState(0).HighlightOpacity, control.GetLineState(0).Glow!.Opacity, 2);
+        Assert.Equal(control.GetLineState(0).Opacity, control.GetLineState(0).Glow!.Opacity, 2);
         await Ui.UntilAsync(() => control.GetLineState(0).Glow!.Opacity == 0, "the light has faded");
 
         // Out of sight, it is put away.
@@ -114,8 +114,8 @@ public sealed class RetainedLyricsControlTests
         control.ShowStage(Stage(0, 1, bothSung: true), animate: false);
         control.UpdatePlayback(TimeSpan.FromSeconds(4), isPlaying: false);
         await Ui.SettleAsync();
-        AssertState(control, 0, LinePlacement.Top, 0, 1, 1);
-        AssertState(control, 1, LinePlacement.Bottom, 1, 1, 1);
+        AssertState(control, 0, LinePlacement.Top, 0, 1);
+        AssertState(control, 1, LinePlacement.Bottom, 1, 1);
         // Each is filled by its own times.
         Assert.True(control.GetLineState(0).Highlight.PieceStates[1].Rise > 0);
         Assert.Equal(0, control.GetLineState(1).Highlight.PieceStates[1].Rise);
@@ -125,17 +125,17 @@ public sealed class RetainedLyricsControlTests
         control.UpdatePlayback(TimeSpan.FromSeconds(5.1), isPlaying: false);
         await Ui.UntilAsync(() =>
         {
-            AssertState(control, 1, LinePlacement.Bottom, 1, 1, 1);
+            AssertState(control, 1, LinePlacement.Bottom, 1, 1);
             return !control.IsAnimating;
         }, "the lines have settled");
-        AssertState(control, 2, LinePlacement.Top, 0, 1, 1);
+        AssertState(control, 2, LinePlacement.Top, 0, 1);
         Assert.True(control.GetLineState(1).Highlight.PieceStates[0].Rise > 0);
 
         control.ShowStage(Stage(2, 3), animate: true);
         await Ui.UntilAsync(() => !control.IsAnimating, "the lines have settled");
-        AssertState(control, 2, LinePlacement.Top, 0, 1, 1);
-        AssertState(control, 3, LinePlacement.Preview, 1, NextScale, 0);
-        await Ui.UntilAsync(() => control.GetLineState(1).HighlightOpacity == 0, "the finished voice has faded");
+        AssertState(control, 2, LinePlacement.Top, 0, 1);
+        AssertState(control, 3, LinePlacement.Preview, 1, NextScale);
+        await Ui.UntilAsync(() => control.GetLineState(1).Opacity == 0, "the finished voice has faded");
     });
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class RetainedLyricsControlTests
         control.ShowStage(Stage(0, 1), animate: false);
         control.ShowMessage("没有找到匹配歌词");
         Assert.Equal(1, control.LineCount);
-        AssertState(control, 0, LinePlacement.Top, 0, 1, 1);
+        AssertState(control, 0, LinePlacement.Top, 0, 1);
         // A stage of the replaced lyrics is ignored.
         control.ShowStage(Stage(1, 2), animate: true);
         Assert.Equal(LinePlacement.Top, control.GetLineState(0).Placement);
@@ -247,7 +247,7 @@ public sealed class RetainedLyricsControlTests
         control.ApplyAppearance((Appearance with { CurrentFontSize = 60, NextFontSize = 40, CurrentOpacity = 0.7 }).Normalize());
 
         Assert.True(control.PreferredViewportHeight > height);
-        Assert.Equal((0.7, 60d), (control.GetLineState(0).HighlightOpacity, control.GetLineState(0).Highlight.FontSize));
+        Assert.Equal((0.7, 60d), (control.GetLineState(0).Highlight.SungOpacity, control.GetLineState(0).Highlight.FontSize));
         Assert.Equal((1d, 40d / 60), (control.GetLineState(1).Row, control.GetLineState(1).Scale));
         return Task.CompletedTask;
     });
@@ -276,14 +276,19 @@ public sealed class RetainedLyricsControlTests
     });
 
     private static void AssertState(
-        RetainedLyricsControl control, int index, LinePlacement placement, double row, double scale, double highlight)
+        RetainedLyricsControl control, int index, LinePlacement placement, double row, double scale)
     {
         var state = control.GetLineState(index);
         Assert.Equal(placement, state.Placement);
         Assert.True(state.IsVisible);
         Assert.Equal(row, state.Row, 2);
         Assert.Equal(scale, state.Scale, 2);
-        Assert.Equal(highlight, state.HighlightOpacity, 2);
+        Assert.Equal(1, state.Opacity, 2);
+        if (state.Highlight.HasWordTiming && state.Highlight.IsArrangeValid)
+        {
+            // The next line looks as if nothing of it was sung.
+            Assert.Equal(placement != LinePlacement.Preview, state.Highlight.IsBeingSung);
+        }
     }
 
     private static TimeSpan Seconds(double value) => TimeSpan.FromSeconds(value);
