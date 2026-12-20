@@ -29,6 +29,9 @@ public sealed class KaraokeTextControl : FrameworkElement
     private const double RubyGapRatio = 0.2;
     // Soft edge of the word-by-word fill, relative to the font size.
     private const double RevealFeatherRatio = 0.35;
+    // The fill goes this far past a word where there is room, as far as its swelling
+    // letters reach.
+    private const double RevealOverhang = 0.15;
     private const double MinimumRevealStep = 0.3;
     // Room on each side of the text, for its outline and glow.
     private const double SidePadding = 8;
@@ -291,15 +294,18 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     // Where the sung part ends. Until the layout is known (first render), nothing is
     // sung rather than the whole line for a moment.
-    private double SungEdge => _words is null || _wordBounds is null
-        ? double.NegativeInfinity
-        : WordReveal.RevealedX(_words, _wordBounds, _revealPosition) ?? double.NegativeInfinity;
+    private (double X, double Softness) SungEdge => _words is null || _wordBounds is null
+        ? (double.NegativeInfinity, 0)
+        : WordReveal.Reveal(_words, _wordBounds, _revealPosition) ?? (double.NegativeInfinity, 0);
 
     private double RevealFeather => Math.Max(2, FontSize * RevealFeatherRatio);
 
     private void ApplyReveal()
     {
-        if (_words is null || _revealState != RevealState.Singing || RevealPart == RevealPart.Glow)
+        if (_words is null
+            || _revealState == RevealState.Rest
+            || RevealPart == RevealPart.Glow
+            || (_revealState == RevealState.Sung && RevealPart == RevealPart.Sung))
         {
             if (OpacityMask is not null)
             {
@@ -309,8 +315,11 @@ public sealed class KaraokeTextControl : FrameworkElement
             return;
         }
 
-        var feather = RevealFeather;
-        var edge = Math.Max(SungEdge, -2 * feather);
+        // Nothing is left unsung in a sung line. While it fades, the text underneath
+        // would show through the sung text.
+        var (x, softness) = _revealState == RevealState.Sung ? (ActualWidth + FontSize, 0) : SungEdge;
+        var feather = Math.Max(0.5, RevealFeather * softness);
+        var edge = Math.Max(x, -2 * RevealFeather);
         _revealMask ??= CreateRevealMask(RevealPart);
         // Absolute mapping in this element's coordinates; moving the points
         // changes the mask only, text geometry is not rebuilt. The sung text
@@ -369,7 +378,7 @@ public sealed class KaraokeTextControl : FrameworkElement
             return;
         }
 
-        var edge = RevealPart == RevealPart.Glow ? SungEdge : 0;
+        var edge = RevealPart == RevealPart.Glow ? SungEdge.X : 0;
         foreach (var piece in _pieces)
         {
             var (rise, emphasis, glow) = _wordMotionEnabled && _revealState == RevealState.Singing
@@ -425,6 +434,17 @@ public sealed class KaraokeTextControl : FrameworkElement
 
         return bounds;
     }
+
+    private static (double Left, double Right)[] WithOverhang(double most, (double Left, double Right)[] bounds) =>
+        [.. bounds.Select(word =>
+        {
+            // Half of the space before the next word, if there is one.
+            var next = bounds.Where(other => other.Left >= word.Right - 0.01 && other.Right > word.Right)
+                .Select(other => other.Left)
+                .DefaultIfEmpty(double.PositiveInfinity)
+                .Min();
+            return (word.Left, word.Right + Math.Clamp((next - word.Right) / 2, 0, most));
+        })];
 
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {
@@ -533,7 +553,7 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         // Word extents for the reveal mask, in this element's coordinates.
-        _wordBounds = MeasureWords((start, length) =>
+        _wordBounds = WithOverhang(FontSize * fit * RevealOverhang, MeasureWords((start, length) =>
         {
             Rect? union = null;
             for (var index = 0; index < layouts.Length; index++)
@@ -554,7 +574,7 @@ public sealed class KaraokeTextControl : FrameworkElement
             }
 
             return union;
-        });
+        }));
 
         // A reading stays whole, so words under one reading move together.
         var unbreakable = segments

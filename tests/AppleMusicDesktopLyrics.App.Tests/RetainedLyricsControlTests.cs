@@ -55,6 +55,36 @@ public sealed class RetainedLyricsControlTests
     });
 
     [Fact]
+    public Task ASungLineKeepsItsColorWhileItFades() => RunAsync(async (control, _) =>
+    {
+        control.ApplyAppearance((Appearance with
+        {
+            CurrentColor = "#FFFF0000", NextColor = "#FFFFFFFF", NextOpacity = 1, StrokeEnabled = false, WordMotionEnabled = false
+        }).Normalize());
+        // Nothing but the first line is drawn.
+        control.SetLines([Line("国国国", 1, 2), new(" ", LyricsLanguage.Japanese)]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        control.UpdatePlayback(TimeSpan.FromSeconds(3), isPlaying: false);
+        await Ui.SettleAsync();
+
+        control.ShowStage(Stage(1, -1), animate: true);
+        var dimmed = 0;
+        await Ui.UntilAsync(() =>
+        {
+            var opacity = control.GetLineState(0).HighlightOpacity;
+            if (opacity is > 0.2 and < 0.8)
+            {
+                dimmed++;
+                var pixels = Ui.Capture(control);
+                var white = Enumerable.Range(0, pixels.Width * pixels.Height).Count(index => pixels.Bytes[index * 4 + 1] > 12);
+                Assert.True(white == 0, $"{white} pixels are not red at {opacity:0.00}.");
+            }
+
+            return dimmed > 0 && opacity == 0;
+        }, "the old line has faded");
+    });
+
+    [Fact]
     public Task TheLightLeavesWithItsLine() => RunAsync(async (control, _) =>
     {
         control.SetLines([Line("長", 1, 3), Line("二", 3, 5), Line("三", 5, 7), new("無", LyricsLanguage.Japanese)]);

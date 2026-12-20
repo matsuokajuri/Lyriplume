@@ -81,11 +81,16 @@ internal sealed class WordGlow
         }
 
         Level = level;
-        if (edge >= _bounds.Right + feather)
+        // The light spreads farther than the letters. It has reached all around them when
+        // the word is sung, and nothing of it is there before.
+        var sung = Math.Clamp((edge - _bounds.Left) / Math.Max(1, _bounds.Width), 0, 1);
+        if (sung >= 1)
         {
             _visual.OpacityMask = null;
             return;
         }
+
+        edge += Math.Pow(sung, 3) * (FarRadius * _fontSize + feather) - Math.Pow(1 - sung, 3) * feather;
 
         if (_visual.OpacityMask is null || Math.Abs(_edge.EndPoint.X - edge - feather) >= 0.3)
         {

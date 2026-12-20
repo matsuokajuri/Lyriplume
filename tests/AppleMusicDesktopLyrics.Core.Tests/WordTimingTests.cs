@@ -98,6 +98,32 @@ public sealed class WordTimingTests
     }
 
     [Fact]
+    public void TheEdgeOfTheFillIsSharpWhereItRests()
+    {
+        // Two words without a pause, one after it.
+        LyricWord[] words =
+        [
+            new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), 0, 1),
+            new(TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3), 1, 1),
+            new(TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(5), 2, 1)
+        ];
+        (double, double)[] bounds = [(0, 10), (10, 20), (20, 30)];
+        double Softness(double at) => WordReveal.Reveal(words, bounds, TimeSpan.FromSeconds(at))!.Value.Softness;
+
+        Assert.Equal(0, Softness(1));
+        Assert.Equal(1, Softness(1.5), 3);
+        Assert.Equal(1, Softness(2), 3);
+        // The second word and the last one are filled completely.
+        Assert.Equal(0, Softness(3), 3);
+        Assert.Equal(0, Softness(3.5), 3);
+        Assert.Equal(1, Softness(4.5), 3);
+        Assert.Equal(0, Softness(5), 3);
+        Assert.Equal(0, Softness(60), 3);
+        var all = Enumerable.Range(0, 450).Select(step => Softness(1 + step * 0.01)).ToArray();
+        Assert.All(all.Zip(all.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, -0.05, 0.05));
+    }
+
+    [Fact]
     public void OverlappingBackgroundVocalsDoNotMoveTheFillBackwards()
     {
         LyricWord[] words =

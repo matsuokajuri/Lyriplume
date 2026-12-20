@@ -189,6 +189,42 @@ public sealed class KaraokeTextControlTests
     });
 
     [Fact]
+    public Task WhatIsSungIsFilledCompletely() => Ui.RunAsync(async () =>
+    {
+        // A pause after the second character.
+        LyricWord[] words = [Word(1, 2, 0, 1), Word(2, 3, 1, 1), Word(4, 5, 2, 1), Word(5, 6, 3, 1)];
+        var unsung = Control(RevealPart.Unsung, "国国国国", words);
+        var host = Host(unsung);
+        var window = await Ui.ShowAsync(host, 720, 60);
+
+        // Ink of the text not sung yet, in each quarter of the line.
+        int[] Ink()
+        {
+            window.UpdateLayout();
+            var pixels = Ui.Capture(host);
+            var left = 360 - unsung.NaturalWidth / 2;
+            return [.. Enumerable.Range(0, 4).Select(character => pixels.Count((x, y) =>
+                x >= left + character * 32 && x < left + (character + 1) * 32 && pixels.Brightness(x, y) > 40))];
+        }
+
+        unsung.ResetReveal();
+        var all = Ink();
+        Assert.All(all, ink => Assert.True(ink > 100));
+        unsung.SetReveal(TimeSpan.FromSeconds(3.5));
+        Assert.Equal([0, 0, all[2], all[3]], Ink());
+        // While the last character still swells, and after that.
+        foreach (var at in new[] { 6, 6.1, 9 })
+        {
+            unsung.SetReveal(TimeSpan.FromSeconds(at));
+            Assert.Equal([0, 0, 0, 0], Ink());
+        }
+
+        unsung.CompleteReveal();
+        Assert.Equal([0, 0, 0, 0], Ink());
+        window.Close();
+    });
+
+    [Fact]
     public Task WordsUnderOneReadingMoveTogether() => Ui.RunAsync(async () =>
     {
         var control = Control("夜空に光る",
