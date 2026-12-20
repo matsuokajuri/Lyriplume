@@ -38,6 +38,17 @@ NAudio is distributed under the MIT License. The complete permission grant,
 notice-retention condition, and warranty disclaimer quoted above also apply
 to NAudio, with the NAudio copyright notice given in this section.
 
+## AMLL TTML DB
+
+The application downloads lyrics timed word by word from the AMLL TTML DB while
+it runs. Nothing from it is part of this repository or the installer.
+
+- Made by the contributors of the AMLL TTML DB; each file names its author
+- https://github.com/amll-dev/amll-ttml-db
+
+The contributors have dedicated their work to the public domain (CC0 1.0). The
+words of the songs belong to their rights holders.
+
 ## Components distributed with the application
 
 The installer ships a self-contained build. Besides this application's own

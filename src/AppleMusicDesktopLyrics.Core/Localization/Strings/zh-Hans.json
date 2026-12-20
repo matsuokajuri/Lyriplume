@@ -116,7 +116,7 @@
   "settings.conversion.traditional": "统一为繁体中文",
   "settings.furigana.hint": "在日语汉字上方标注读音。",
   "settings.wordByWord": "逐字高亮",
-  "settings.wordByWord.hint": "当前句随演唱逐字变色，适用于有逐字时间轴的 Apple Music 歌词。",
+  "settings.wordByWord.hint": "当前句随演唱逐字变色，适用于有逐字时间轴的歌词。",
   "settings.wordMotion": "逐字动效",
   "settings.wordMotion.hint": "唱到的字微微上浮并发光。",
   "settings.fonts": "按歌词语言",

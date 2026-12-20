@@ -10,6 +10,7 @@ public sealed partial class TrackMatcher
 {
     private const double PreferredAppleMusicScoreThreshold = 50;
     private const double SameTitleSimilarity = 0.6;
+    private const double SameNameSimilarity = 0.9;
     // An unrelated song of the same length reaches about 30, the same song
     // written in another Chinese script at least 40.
     private const double AutomaticScoreThreshold = 35;
@@ -56,12 +57,14 @@ public sealed partial class TrackMatcher
 
     public LyricsCandidate Score(TrackMetadata track, LyricsCandidate candidate)
     {
-        var titleSimilarity = Similarity(
-            NormalizeTitle(track.Title),
-            NormalizeTitle(candidate.TrackName));
-        var artistSimilarity = Similarity(
-            NormalizeArtist(track.Artist),
-            NormalizeArtist(candidate.ArtistName));
+        // The same name can share few characters: in another Chinese script
+        // ("後來", "后来"), or with additions.
+        var titleSimilarity = Math.Max(
+            Similarity(NormalizeTitle(track.Title), NormalizeTitle(candidate.TrackName)),
+            SongNames.IsSameTitle(track.Title, candidate.TrackName) ? SameNameSimilarity : 0);
+        var artistSimilarity = Math.Max(
+            Similarity(NormalizeArtist(track.Artist), NormalizeArtist(candidate.ArtistName)),
+            SongNames.IsSameArtist(track.Artist, candidate.ArtistName) ? SameNameSimilarity : 0);
         var albumSimilarity = Similarity(
             NormalizeText(track.Album),
             NormalizeText(candidate.AlbumName));
@@ -128,6 +131,7 @@ public sealed partial class TrackMatcher
         candidates
             .Select(candidate => Score(track, candidate))
             .OrderByDescending(candidate => IsPreferredAppleMusicCandidate(track, candidate))
+            .ThenByDescending(candidate => IsPreferredWordTimedCandidate(track, candidate))
             .ThenByDescending(candidate => candidate.Score)
             .ThenBy(candidate => track.IsCustomQuery && track.Duration <= TimeSpan.Zero
                 ? 0
@@ -168,6 +172,18 @@ public sealed partial class TrackMatcher
             || (DurationDifference(track, candidate) <= 2
                 && Similarity(NormalizeArtist(track.Artist), NormalizeArtist(candidate.ArtistName))
                     >= SameTitleSimilarity));
+
+    /// <summary>
+    /// Then come lyrics that say when each word is sung, if they are surely for this
+    /// song and version. By score they would lose to any line-timed lyrics whose
+    /// source also says how long the song is.
+    /// </summary>
+    private static bool IsPreferredWordTimedCandidate(TrackMetadata track, LyricsCandidate candidate) =>
+        candidate.IsWordTimed
+        && candidate.Score >= AutomaticScoreThreshold
+        && SongNames.IsSameTitle(track.Title, candidate.TrackName)
+        && SongNames.IsSameArtist(track.Artist, candidate.ArtistName)
+        && !(DurationDifference(track, candidate) > 5);
 
     private static double? DurationDifference(TrackMetadata track, LyricsCandidate candidate) =>
         track.Duration > TimeSpan.Zero && candidate.DurationSeconds > 0

@@ -26,8 +26,13 @@ public sealed record LyricsCandidate(
         && (LrcTimestampPattern.IsMatch(SyncedLyrics)
             || SyncedLyrics.Contains("begin=", StringComparison.Ordinal));
 
+    /// <summary>Whether the lyrics say when each word is sung, not only each line.</summary>
+    public bool IsWordTimed =>
+        SyncedLyrics?.Contains("itunes:timing=\"Word\"", StringComparison.Ordinal) == true;
+
     public string ProviderDisplayName => Provider switch
     {
+        "amll" => "AMLL TTML DB",
         "lrclib" => "LRCLIB",
         "kugou" => UiText.Get("source.kugou"),
         "applemusic" => "Apple Music",
@@ -42,10 +47,12 @@ public sealed record LyricsCandidate(
     /// <summary>How closely the lyrics can follow the song.</summary>
     public string TimingDisplayName => UiText.Get(!IsSynced
         ? "source.timing.none"
-        : SyncedLyrics!.Contains("itunes:timing=\"Word\"", StringComparison.Ordinal)
+        : IsWordTimed
             ? "source.timing.word"
             : "source.timing.line");
 
-    public string DurationText =>
-        $"{(int)Math.Round(DurationSeconds) / 60}:{(int)Math.Round(DurationSeconds) % 60:00}";
+    /// <summary>Empty when the source does not say.</summary>
+    public string DurationText => DurationSeconds <= 0
+        ? string.Empty
+        : $"{(int)Math.Round(DurationSeconds) / 60}:{(int)Math.Round(DurationSeconds) % 60:00}";
 }

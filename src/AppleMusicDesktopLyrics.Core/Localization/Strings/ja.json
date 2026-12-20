@@ -116,7 +116,7 @@
   "settings.conversion.traditional": "繁体字に統一",
   "settings.furigana.hint": "漢字の上に読みを表示します。",
   "settings.wordByWord": "単語ごとのハイライト",
-  "settings.wordByWord.hint": "単語ごとのタイミングがある Apple Music の歌詞で、歌に合わせて色が変わります。",
+  "settings.wordByWord.hint": "単語ごとのタイミングがある歌詞で、歌に合わせて色が変わります。",
   "settings.wordMotion": "単語の動き",
   "settings.wordMotion.hint": "歌っている単語が少し浮き上がって光ります。",
   "settings.fonts": "歌詞の言語ごと",

@@ -10,14 +10,15 @@ public sealed record CandidateRow(LyricsCandidate Candidate, bool IsInUse, bool 
     public string Source => Candidate.ProviderDisplayName;
     public string Timing => Candidate.TimingDisplayName;
     public string Song => $"{Candidate.TrackName} — {Candidate.ArtistName}";
-    public string Release => Candidate.AlbumName.Length == 0
-        ? Candidate.DurationText
-        : $"{Candidate.AlbumName} · {Candidate.DurationText}";
+    public string Release => string.Join(" · ", new[] { Candidate.AlbumName, Candidate.DurationText }
+        .Where(part => part.Length > 0));
     public Visibility BestVisibility => IsBest ? Visibility.Visible : Visibility.Collapsed;
     public Visibility InUseVisibility => IsInUse ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>For screen readers.</summary>
-    public string Description => $"{Source}, {Timing}, {Song}, {Release}";
+    public string Description => Release.Length == 0
+        ? $"{Source}, {Timing}, {Song}"
+        : $"{Source}, {Timing}, {Song}, {Release}";
 }
 
 /// <summary>A line of the lyrics being looked at.</summary>

@@ -149,13 +149,14 @@ Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
 if (args.Contains("--smoke-providers", StringComparer.OrdinalIgnoreCase))
 {
     var smokeTrack = new TrackMetadata(
-        "Hello",
-        "Adele",
-        "25",
-        TimeSpan.FromSeconds(295),
+        "晴天",
+        "周杰伦",
+        "叶惠美",
+        TimeSpan.FromSeconds(269),
         "provider-smoke-test");
     ILyricsProvider[] smokeProviders =
     [
+        new AmllLyricsProvider(),
         new LrclibLyricsProvider(),
         new KugouLyricsProvider()
     ];

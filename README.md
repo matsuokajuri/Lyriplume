@@ -25,7 +25,7 @@ Floating lyrics for Apple Music on Windows: word by word, with furigana and duet
 - **Furigana**: readings above Japanese kanji. With Apple Music lyrics they show what is actually sung, such as とき for 時間.
 - **Duets**: when two people sing different words at once, both lines are highlighted.
 - **Interludes**: three dots that light up one after another, as in Apple Music.
-- **Several sources**: Apple Music, LRCLIB and Kugou Music. The best match is chosen automatically; you can pick another or search with your own title, and your choice is remembered for each song.
+- **Several sources**: Apple Music, [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db), LRCLIB and Kugou Music. The best match is chosen automatically; you can pick another or search with your own title, and your choice is remembered for each song.
 - **Your look**: size, colors, outline, shadow and opacity, with a live preview; a separate font for each lyrics language, and conversion between Simplified and Traditional Chinese.
 - **Out of the way**: lock the lyrics so that clicks pass through, start with Windows and wait for music in the background, or bring the lyrics back with a shortcut.
 - **Five interface languages**: English, 简体中文, 繁體中文, 日本語, 한국어.
@@ -54,7 +54,7 @@ Move the pointer over the lyrics for the buttons. From left to right: previous, 
 
 ### Lyrics from Apple Music
 
-The app works without this, using the other sources. Word-by-word effects and furigana as sung need access with your own Apple Music subscription:
+The app works without this, using the other sources. Furigana as sung, and word-by-word effects for most songs, need access with your own Apple Music subscription:
 
 1. Open Settings → Apple Music → Manage Access.
 2. Follow the steps there to copy `media-user-token` from a browser signed in to `music.apple.com`.
@@ -64,7 +64,7 @@ You get a notification when it expires; just do it again. `media-user-token` wor
 ## Questions
 
 **Why do some songs have no word-by-word effect?**
-Only songs that Apple Music has timed by word do, about half of those sampled. Others are highlighted line by line.
+Only songs that someone has timed by word do: Apple Music, for about half of those sampled, or the volunteers of AMLL TTML DB, mostly for Chinese and Japanese songs. Others are highlighted line by line.
 
 **The lyrics are early or late.**
 For a few songs the lyrics themselves are off. Adjust them with the − and + buttons; this is remembered for the song.
@@ -77,7 +77,7 @@ No, only with the Apple Music app from the Microsoft Store.
 
 ## Privacy
 
-- To find lyrics, the title, artist, album and length of the current song are sent to the sources listed above. A custom search sends what you typed.
+- To find lyrics, the title, artist, album and length of the current song are sent to the sources listed above. A custom search sends what you typed. AMLL TTML DB is searched on your own computer instead: the app downloads its list of songs from GitHub, at most once a day, and then only the lyrics that fit.
 - `media-user-token` is only sent to Apple's `amp-api.music.apple.com`. It is stored encrypted with Windows DPAPI and never logged. The settings show the name and picture of your Apple Music profile; these are only kept in memory.
 - For timing, the app reads the progress bar of the Apple Music window and whether Apple Music is making sound. It does not read the audio itself or the memory of Apple Music.
 - No statistics, telemetry or automatic updates. Settings and cached lyrics are in `%LOCALAPPDATA%\AppleMusicDesktopLyrics`; deleting that folder removes everything.

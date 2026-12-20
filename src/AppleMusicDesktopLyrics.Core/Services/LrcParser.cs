@@ -234,6 +234,14 @@ public sealed partial class LrcParser
         var order = new List<XElement>();
         foreach (var node in line.DescendantNodes().OfType<XText>())
         {
+            // Other sources put translation and romanisation inside the line.
+            if (node.Ancestors().TakeWhile(element => element != line).Any(element =>
+                element.Attributes().Any(attribute => attribute.Name.LocalName == "role"
+                    && attribute.Value is "x-translation" or "x-roman")))
+            {
+                continue;
+            }
+
             var span = node.Parent?.AncestorsAndSelf()
                 .TakeWhile(element => element != line)
                 .FirstOrDefault(element => element.Name.LocalName == "span"

@@ -116,7 +116,7 @@
   "settings.conversion.traditional": "Convert to Traditional",
   "settings.furigana.hint": "Readings above Japanese kanji.",
   "settings.wordByWord": "Word-by-word highlight",
-  "settings.wordByWord.hint": "Colors the current line as it is sung, for Apple Music lyrics timed by word.",
+  "settings.wordByWord.hint": "Colors the current line as it is sung, for lyrics timed by word.",
   "settings.wordMotion": "Word motion",
   "settings.wordMotion.hint": "The word being sung rises slightly and glows.",
   "settings.fonts": "For each lyrics language",

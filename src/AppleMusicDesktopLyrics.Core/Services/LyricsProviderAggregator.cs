@@ -14,6 +14,7 @@ public sealed class LyricsProviderAggregator : IDisposable
         _providers = providers?.ToArray()
             ?? [
                 new AppleMusicCatalogLyricsProvider(),
+                new AmllLyricsProvider(),
                 new LrclibLyricsProvider(),
                 new KugouLyricsProvider()
             ];

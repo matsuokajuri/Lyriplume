@@ -12,7 +12,7 @@ public sealed class FormerSourcesTests
     public void OnlyTheseSourcesAreSearched()
     {
         using var providers = new LyricsProviderAggregator();
-        Assert.Equal(["applemusic", "lrclib", "kugou"], providers.ProviderNames);
+        Assert.Equal(["applemusic", "amll", "lrclib", "kugou"], providers.ProviderNames);
     }
 
     [Theory]

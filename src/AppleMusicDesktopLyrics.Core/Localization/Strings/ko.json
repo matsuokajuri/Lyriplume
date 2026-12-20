@@ -116,7 +116,7 @@
   "settings.conversion.traditional": "번체로 통일",
   "settings.furigana.hint": "일본어 한자 위에 읽는 법을 표시합니다.",
   "settings.wordByWord": "단어별 강조",
-  "settings.wordByWord.hint": "단어별 타이밍이 있는 Apple Music 가사에서 노래에 맞춰 색이 바뀝니다.",
+  "settings.wordByWord.hint": "단어별 타이밍이 있는 가사에서 노래에 맞춰 색이 바뀝니다.",
   "settings.wordMotion": "단어 움직임",
   "settings.wordMotion.hint": "부르는 단어가 살짝 떠오르며 빛납니다.",
   "settings.fonts": "가사 언어별",
