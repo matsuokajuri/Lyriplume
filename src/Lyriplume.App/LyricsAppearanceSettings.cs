@@ -15,19 +15,22 @@ public enum ApplicationThemeMode
 
 public sealed record LyricsAppearanceSettings
 {
-    public double CurrentFontSize { get; init; } = 32;
-    public double NextFontSize { get; init; } = 18;
-    public string CurrentColor { get; init; } = "#FFFF6F8E";
-    public string NextColor { get; init; } = "#FFF8FAFC";
+    private const string DefaultCurrentColor = "#FF3B82F6";
+    private const string DefaultNextColor = "#FFF8FAFC";
+    private const string DefaultStrokeColor = "#FF1A4A99";
+
+    public double CurrentFontSize { get; init; } = 36;
+    public double NextFontSize { get; init; } = 36;
+    public string CurrentColor { get; init; } = DefaultCurrentColor;
+    public string NextColor { get; init; } = DefaultNextColor;
     public double CurrentOpacity { get; init; } = 1;
-    public double NextOpacity { get; init; } = 0.78;
-    public string FontFamily { get; init; } = "Microsoft YaHei UI";
-    // Fonts that come with every Windows 10 and 11, with the shapes each language uses.
-    public string SimplifiedChineseFontFamily { get; init; } = "";
-    public string TraditionalChineseFontFamily { get; init; } = "Microsoft JhengHei UI";
-    public string JapaneseFontFamily { get; init; } = "Yu Gothic";
-    public string EnglishFontFamily { get; init; } = "";
-    public string KoreanFontFamily { get; init; } = "Malgun Gothic";
+    public double NextOpacity { get; init; } = 1;
+    public string FontFamily { get; init; } = LyricsFonts.Included;
+    public string SimplifiedChineseFontFamily { get; init; } = LyricsFonts.Included;
+    public string TraditionalChineseFontFamily { get; init; } = LyricsFonts.Included;
+    public string JapaneseFontFamily { get; init; } = LyricsFonts.Included;
+    public string EnglishFontFamily { get; init; } = LyricsFonts.Included;
+    public string KoreanFontFamily { get; init; } = LyricsFonts.Included;
     public ChineseLyricsConversionMode ChineseConversionMode { get; init; } =
         ChineseLyricsConversionMode.Unchanged;
     public bool FuriganaEnabled { get; init; }
@@ -36,9 +39,9 @@ public sealed record LyricsAppearanceSettings
 
     /// <summary>Sung words rise slightly, swell and glow (with word-by-word on).</summary>
     public bool WordMotionEnabled { get; init; } = true;
-    public bool StrokeEnabled { get; init; } = true;
-    public double StrokeThickness { get; init; } = 1.35;
-    public string StrokeColor { get; init; } = "#D64B1C2A";
+    public bool StrokeEnabled { get; init; }
+    public double StrokeThickness { get; init; } = 0.6;
+    public string StrokeColor { get; init; } = DefaultStrokeColor;
     public bool ShadowEnabled { get; init; } = true;
     public ApplicationThemeMode ThemeMode { get; init; } = ApplicationThemeMode.System;
 
@@ -49,7 +52,7 @@ public sealed record LyricsAppearanceSettings
 
     public LyricsAppearanceSettings Normalize()
     {
-        var fallbackFont = NormalizeFont(FontFamily, "Microsoft YaHei UI");
+        var fallbackFont = NormalizeFont(FontFamily, LyricsFonts.Included);
         return this with
         {
             CurrentFontSize = Math.Clamp(CurrentFontSize, 18, 64),
@@ -77,9 +80,9 @@ public sealed record LyricsAppearanceSettings
             JapaneseFontFamily = NormalizeFont(JapaneseFontFamily, fallbackFont),
             EnglishFontFamily = NormalizeFont(EnglishFontFamily, fallbackFont),
             KoreanFontFamily = NormalizeFont(KoreanFontFamily, fallbackFont),
-            CurrentColor = NormalizeColor(CurrentColor, "#FFFF6F8E"),
-            NextColor = NormalizeColor(NextColor, "#FFF8FAFC"),
-            StrokeColor = NormalizeColor(StrokeColor, "#D64B1C2A")
+            CurrentColor = NormalizeColor(CurrentColor, DefaultCurrentColor),
+            NextColor = NormalizeColor(NextColor, DefaultNextColor),
+            StrokeColor = NormalizeColor(StrokeColor, DefaultStrokeColor)
         };
     }
 

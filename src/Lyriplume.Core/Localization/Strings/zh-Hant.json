@@ -104,7 +104,7 @@
   "settings.nextLine": "下一句",
   "settings.fontSize": "字型大小",
   "settings.color": "顏色",
-  "settings.color.hint": "十六進位顏色，例如 #FF6F8E",
+  "settings.color.hint": "十六進位顏色，例如 #3B82F6",
   "settings.opacity": "不透明度",
   "settings.outline": "描邊",
   "settings.outline.width": "粗細",

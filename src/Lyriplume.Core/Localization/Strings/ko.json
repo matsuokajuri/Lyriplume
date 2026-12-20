@@ -104,7 +104,7 @@
   "settings.nextLine": "다음 줄",
   "settings.fontSize": "글자 크기",
   "settings.color": "색상",
-  "settings.color.hint": "16진수 색상(예: #FF6F8E)",
+  "settings.color.hint": "16진수 색상(예: #3B82F6)",
   "settings.opacity": "불투명도",
   "settings.outline": "외곽선",
   "settings.outline.width": "두께",

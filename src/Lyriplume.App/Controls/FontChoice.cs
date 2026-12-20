@@ -20,13 +20,14 @@ public sealed class FontChoice(string source, string name)
     /// <summary>The font itself, for its name; the one of the interface for fonts of
     /// symbols. Only asked for what is on screen.</summary>
     public FontFamily Preview => _preview ??= HasLetters()
-        ? new FontFamily(Source)
+        ? LyricsFonts.Create(Source)
         : (FontFamily)System.Windows.Application.Current.Resources["AppleFontFamily"];
 
     public override string ToString() => Name;
 
-    /// <summary>All installed fonts in the order of their names.</summary>
-    public static IReadOnlyList<FontChoice> GetInstalled()
+    /// <summary>The font that comes with the app and all installed ones, in the order of
+    /// their names.</summary>
+    public static IReadOnlyList<FontChoice> GetAvailable()
     {
         var languages = (UiText.Current.Language switch
         {
@@ -38,16 +39,22 @@ public sealed class FontChoice(string source, string name)
         }).Select(XmlLanguage.GetLanguage).ToArray();
         var comparer = StringComparer.Create(CultureInfo.GetCultureInfo(UiText.Current.Language), ignoreCase: true);
         return Fonts.SystemFontFamilies
-            .GroupBy(family => family.Source, StringComparer.OrdinalIgnoreCase)
-            .Select(group => new FontChoice(group.Key, languages
-                .Select(language => group.First().FamilyNames.TryGetValue(language, out var name) ? name : null)
-                .FirstOrDefault(name => name is not null) ?? group.Key))
+            .Select(family => family.Source)
+            .Append(LyricsFonts.Included)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(source =>
+            {
+                var names = LyricsFonts.Create(source).FamilyNames;
+                return new FontChoice(source, languages
+                    .Select(language => names.TryGetValue(language, out var name) ? name : null)
+                    .FirstOrDefault(name => name is not null) ?? source);
+            })
             .OrderBy(choice => choice.Name, comparer)
             .ToArray();
     }
 
     private bool HasLetters() =>
-        new Typeface(new FontFamily(Source), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal)
+        new Typeface(LyricsFonts.Create(Source), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal)
             .TryGetGlyphTypeface(out var glyphs)
         && !glyphs.Symbol
         && glyphs.CharacterToGlyphMap.ContainsKey('a');

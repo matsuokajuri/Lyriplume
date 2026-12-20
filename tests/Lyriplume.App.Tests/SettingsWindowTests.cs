@@ -32,7 +32,7 @@ public sealed class SettingsWindowTests
         FuriganaEnabled = true,
         WordByWordEnabled = false,
         WordMotionEnabled = false,
-        StrokeEnabled = false,
+        StrokeEnabled = true,
         StrokeThickness = 2.5,
         StrokeColor = "#FF778899",
         ShadowEnabled = false,

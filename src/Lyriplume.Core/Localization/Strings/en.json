@@ -104,7 +104,7 @@
   "settings.nextLine": "Next line",
   "settings.fontSize": "Font size",
   "settings.color": "Color",
-  "settings.color.hint": "Hexadecimal color, such as #FF6F8E",
+  "settings.color.hint": "Hexadecimal color, such as #3B82F6",
   "settings.opacity": "Opacity",
   "settings.outline": "Outline",
   "settings.outline.width": "Width",

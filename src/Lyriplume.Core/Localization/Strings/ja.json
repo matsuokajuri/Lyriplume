@@ -104,7 +104,7 @@
   "settings.nextLine": "次の行",
   "settings.fontSize": "文字サイズ",
   "settings.color": "色",
-  "settings.color.hint": "16 進数の色（例：#FF6F8E）",
+  "settings.color.hint": "16 進数の色（例：#3B82F6）",
   "settings.opacity": "不透明度",
   "settings.outline": "縁取り",
   "settings.outline.width": "太さ",

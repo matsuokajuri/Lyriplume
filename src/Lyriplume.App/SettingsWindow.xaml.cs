@@ -218,7 +218,7 @@ public partial class SettingsWindow : Window
 
     private void LoadFonts()
     {
-        var installed = FontChoice.GetInstalled();
+        var installed = FontChoice.GetAvailable();
         var chosen = new[]
         {
             _settings.FontFamily, _settings.SimplifiedChineseFontFamily, _settings.TraditionalChineseFontFamily,

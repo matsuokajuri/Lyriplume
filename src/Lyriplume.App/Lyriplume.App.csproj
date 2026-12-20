@@ -31,6 +31,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Next to the program instead of inside it: Windows then reads only what it shows. -->
+    <Content Include="Fonts\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Lyriplume.App.Tests" />
   </ItemGroup>
 

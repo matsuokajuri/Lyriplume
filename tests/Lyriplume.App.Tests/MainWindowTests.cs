@@ -101,7 +101,7 @@ public sealed class MainWindowTests
         Assert.Equal(toolbar + 36, background.ActualWidth, 1);
 
         overlay.Seek(8);
-        var longLine = 30 * 32 + 56;
+        var longLine = LongLine;
         await Ui.UntilAsync(() => Math.Abs(background.ActualWidth - longLine) < 1, "it has grown with the line");
         overlay.Seek(14);
         await Ui.UntilAsync(() => background.ActualWidth > longLine + 10, "it grows with the longest line");
@@ -127,10 +127,13 @@ public sealed class MainWindowTests
 
         // A song with a long line needs more room, the next one does not.
         await overlay.PlayAsync(TestData.Track("Long"), $"[00:01.00]{new string('長', 30)}");
-        await Ui.UntilAsync(() => Math.Abs(Center(window) - (Screen.Left + 8 + (30 * 32 + 56) / 2)) < 1, "there is room");
+        await Ui.UntilAsync(() => Math.Abs(Center(window) - (Screen.Left + 8 + LongLine / 2)) < 1, "there is room");
         await overlay.PlayAsync(TestData.Track("Short"), Lyrics);
         await Ui.UntilAsync(() => Math.Abs(Center(window) - (Screen.Left + 8 + half)) < 1, "it is back");
     });
+
+    /// <summary>The width with a line of 30 characters.</summary>
+    private static double LongLine => 30 * new LyricsAppearanceSettings().CurrentFontSize + 56;
 
     private static double Center(Window window) => window.Left + window.ActualWidth / 2;
 

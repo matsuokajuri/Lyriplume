@@ -660,7 +660,7 @@ public sealed class RetainedLyricsControl : Grid
     {
         if (!_fontFamilies.TryGetValue(language, out var family))
         {
-            family = new MediaFontFamily(_appearance.GetFontFamily(language));
+            family = LyricsFonts.Create(_appearance.GetFontFamily(language));
             _fontFamilies[language] = family;
         }
 

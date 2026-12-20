@@ -38,6 +38,20 @@ NAudio is distributed under the MIT License. The complete permission grant,
 notice-retention condition, and warranty disclaimer quoted above also apply
 to NAudio, with the NAudio copyright notice given in this section.
 
+## Source Han Sans
+
+The application includes the font Source Han Sans SC Bold, version 2.005, as
+published by Adobe and unchanged.
+
+- Copyright 2014-2025 Adobe (http://www.adobe.com/), with Reserved Font Name
+  'Source'. Source is a trademark of Adobe in the United States and/or other
+  countries.
+- https://github.com/adobe-fonts/source-han-sans
+
+It is licensed under the SIL Open Font License, Version 1.1. The license is in
+`LICENSE.txt` next to the font, in the folder `Fonts` of the application and in
+`src/Lyriplume.App/Fonts` of this repository.
+
 ## AMLL TTML DB
 
 The application downloads lyrics timed word by word from the AMLL TTML DB while
