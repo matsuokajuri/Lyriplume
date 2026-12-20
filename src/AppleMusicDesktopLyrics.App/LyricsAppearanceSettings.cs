@@ -45,7 +45,7 @@ public sealed record LyricsAppearanceSettings
     /// <summary>The language of the interface: a tag of <see cref="UiText.Languages"/>
     /// or <see cref="UiText.FollowWindows"/>.</summary>
     public string UiLanguage { get; init; } = UiText.FollowWindows;
-    public string ShowLyricsHotkey { get; init; } = GlobalHotkeyGesture.DefaultText;
+    public string ShowLyricsHotkey { get; init; } = GlobalHotkeyGesture.Default.CanonicalText;
 
     public LyricsAppearanceSettings Normalize()
     {

@@ -6,10 +6,23 @@ internal readonly record struct GlobalHotkeyGesture(
     ModifierKeys Modifiers,
     Key Key)
 {
-    public const string DefaultText = "Ctrl+Alt+D";
+    // Ctrl+Alt is AltGr on many keyboards, and D types a character with it on a
+    // fifth of the layouts of Windows, such as US-International, Polish and Czech.
+    // J and H are free on most of those; function keys are free on all.
+    private static readonly Key[] DefaultKeys = [Key.D, Key.J, Key.H, Key.F10];
 
-    public static GlobalHotkeyGesture Default =>
-        new(ModifierKeys.Control | ModifierKeys.Alt, Key.D);
+    /// <summary>Ctrl+Alt+D, or another key where that would take a character away
+    /// from typing.</summary>
+    public static GlobalHotkeyGesture Default { get; } = ChooseDefault(
+        gesture => KeyboardLayouts.Types(gesture.VirtualKey, KeyboardLayouts.Control, KeyboardLayouts.Alt));
+
+    internal static GlobalHotkeyGesture ChooseDefault(Func<GlobalHotkeyGesture, bool> typesCharacter)
+    {
+        var gestures = DefaultKeys
+            .Select(key => new GlobalHotkeyGesture(ModifierKeys.Control | ModifierKeys.Alt, key))
+            .ToArray();
+        return gestures.Where(gesture => !typesCharacter(gesture)).DefaultIfEmpty(gestures[^1]).First();
+    }
 
     public string CanonicalText => string.Join(
         "+",
@@ -106,7 +119,7 @@ internal readonly record struct GlobalHotkeyGesture(
     public static string NormalizeOrDefault(string? value) =>
         TryParse(value, out var gesture)
             ? gesture.CanonicalText
-            : DefaultText;
+            : Default.CanonicalText;
 
     private IEnumerable<string> GetParts(string keyText)
     {

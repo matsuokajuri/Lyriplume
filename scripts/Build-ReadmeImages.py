@@ -74,7 +74,7 @@ def main():
         OUTPUT.mkdir(parents=True, exist_ok=True)
         animation(drawn)
         window(drawn, "toolbar", "overlay.webp", 0.75, margin=40)
-        for language in ("zh-Hans", "en"):
+        for language in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
             window(drawn, f"settings-{language}", f"settings.{language}.webp", 0.65)
             window(drawn, f"sources-{language}", f"sources.{language}.webp", 0.7)
 

@@ -139,6 +139,26 @@ public sealed class SettingsWindowTests
         window.Close();
     });
 
+    [Theory]
+    [InlineData("", "Ctrl+Alt+D")]
+    [InlineData("D", "Ctrl+Alt+J")] // US-International, Polish, Czech
+    [InlineData("DJ", "Ctrl+Alt+H")] // Hungarian
+    [InlineData("DJH", "Ctrl+Alt+F10")]
+    public void TheDefaultShortcutDoesNotGetInTheWayOfTyping(string typed, string expected) =>
+        Assert.Equal(expected, GlobalHotkeyGesture.ChooseDefault(
+            gesture => typed.Contains(gesture.Key.ToString())).CanonicalText);
+
+    [Fact]
+    public void KeysThatTypeAreRecognized()
+    {
+        // The same on every keyboard, unlike what Ctrl+Alt does.
+        Assert.True(KeyboardLayouts.Types('5'));
+        Assert.False(KeyboardLayouts.Types('D', KeyboardLayouts.Control));
+        Assert.False(KeyboardLayouts.Types(0x79, KeyboardLayouts.Control, KeyboardLayouts.Alt)); // F10
+        Assert.False(KeyboardLayouts.Types(
+            GlobalHotkeyGesture.Default.VirtualKey, KeyboardLayouts.Control, KeyboardLayouts.Alt));
+    }
+
     [Fact]
     public void AutostartFollowsWindowsOwnSwitch()
     {

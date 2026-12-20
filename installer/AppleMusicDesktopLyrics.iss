@@ -68,6 +68,19 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; An update in another language would add its shortcuts next to the earlier ones.
+Type: files; Name: "{autoprograms}\Apple Music Desktop Lyrics.lnk"; Languages: not english
+Type: files; Name: "{autodesktop}\Apple Music Desktop Lyrics.lnk"; Languages: not english
+Type: files; Name: "{autoprograms}\Apple Music 桌面歌词.lnk"; Languages: not chinesesimplified
+Type: files; Name: "{autodesktop}\Apple Music 桌面歌词.lnk"; Languages: not chinesesimplified
+Type: files; Name: "{autoprograms}\Apple Music 桌面歌詞.lnk"; Languages: not chinesetraditional
+Type: files; Name: "{autodesktop}\Apple Music 桌面歌詞.lnk"; Languages: not chinesetraditional
+Type: files; Name: "{autoprograms}\Apple Music デスクトップ歌詞.lnk"; Languages: not japanese
+Type: files; Name: "{autodesktop}\Apple Music デスクトップ歌詞.lnk"; Languages: not japanese
+Type: files; Name: "{autoprograms}\Apple Music 데스크톱 가사.lnk"; Languages: not korean
+Type: files; Name: "{autodesktop}\Apple Music 데스크톱 가사.lnk"; Languages: not korean
+
 [Icons]
 Name: "{autoprograms}\{cm:AppTitle}"; Filename: "{app}\{#AppExeName}"
 Name: "{autodesktop}\{cm:AppTitle}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
