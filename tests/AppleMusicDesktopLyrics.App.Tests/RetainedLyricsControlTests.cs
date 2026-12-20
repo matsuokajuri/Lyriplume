@@ -48,9 +48,32 @@ public sealed class RetainedLyricsControlTests
         // The next line stays at rest, unsung text as the next line looks.
         Assert.Null(control.GetLineState(1).Highlight.RevealEdge);
         Assert.Equal(NextOpacity, control.GetLineState(0).SecondaryOpacity);
+        Assert.All(control.GetLineState(0).Glow!.PieceStates, piece => Assert.Equal(0, piece.Glow, 2));
 
         control.UpdatePlayback(TimeSpan.FromSeconds(1.1), isPlaying: false);
         Assert.False(control.IsAnimating);
+    });
+
+    [Fact]
+    public Task TheLightLeavesWithItsLine() => RunAsync(async (control, _) =>
+    {
+        control.SetLines([Line("長", 1, 3), Line("二", 3, 5), Line("三", 5, 7), new("無", LyricsLanguage.Japanese)]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        await Ui.SettleAsync();
+        control.UpdatePlayback(TimeSpan.FromSeconds(2.9), isPlaying: false);
+        double Light(int line) => control.GetLineState(line).Glow!.PieceStates[0].Glow;
+        Assert.Equal(1, Light(0), 2);
+
+        // Still lit, it fades together with the text.
+        control.ShowStage(Stage(1, 2), animate: true);
+        Assert.Equal(1, Light(0), 2);
+        Assert.Equal(control.GetLineState(0).HighlightOpacity, control.GetLineState(0).Glow!.Opacity, 2);
+        await Ui.UntilAsync(() => control.GetLineState(0).Glow!.Opacity == 0, "the light has faded");
+
+        // Out of sight, it is put away.
+        control.ShowStage(Stage(2, 3), animate: true);
+        Assert.Equal(0, Light(0));
+        Assert.Null(control.GetLineState(3).Glow);
     });
 
     [Fact]

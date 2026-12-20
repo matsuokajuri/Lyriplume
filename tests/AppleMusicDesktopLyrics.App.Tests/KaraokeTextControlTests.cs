@@ -33,23 +33,22 @@ public sealed class KaraokeTextControlTests
     public Task SungWordsRiseOneAfterAnotherAndStayRisen() => Ui.RunAsync(async () =>
     {
         var control = Control("Hello bright world", English);
-        control.GlowEnabled = true;
         var window = await Ui.ShowAsync(control, 720, 60);
 
         control.SetReveal(TimeSpan.FromSeconds(9.9));
-        Assert.All(control.PieceStates, piece => Assert.Equal((0d, 1d, false), (piece.Rise, piece.Scale, piece.Glows)));
+        Assert.All(control.PieceStates, piece => Assert.Equal((0d, 1d), (piece.Rise, piece.Scale)));
         Assert.True(control.RevealEdge < 0, "Nothing is sung yet.");
 
         control.SetReveal(TimeSpan.FromSeconds(10.7));
         var (first, second, third) = (control.PieceStates[0], control.PieceStates[1], control.PieceStates[2]);
         Assert.True(first.Rise > second.Rise && second.Rise > 0 && third.Rise == 0);
-        Assert.True(second.Scale > 1.02 && second.Glows);
+        Assert.True(second.Scale > 1.02);
         Assert.Equal(1, third.Scale);
         var edge = control.RevealEdge!.Value;
 
         control.SetReveal(TimeSpan.FromSeconds(13));
         Assert.True(control.RevealEdge > edge);
-        Assert.All(control.PieceStates, piece => Assert.Equal((first.Rise, 1d, false), (piece.Rise, piece.Scale, piece.Glows)));
+        Assert.All(control.PieceStates, piece => Assert.Equal((first.Rise, 1d), (piece.Rise, piece.Scale)));
 
         control.CompleteReveal();
         Assert.Null(control.RevealEdge);
@@ -59,30 +58,84 @@ public sealed class KaraokeTextControlTests
 
         control.WordMotionEnabled = false;
         control.SetReveal(TimeSpan.FromSeconds(10.7));
-        Assert.All(control.PieceStates, piece => Assert.Equal((0d, 1d, false), (piece.Rise, piece.Scale, piece.Glows)));
+        Assert.All(control.PieceStates, piece => Assert.Equal((0d, 1d), (piece.Rise, piece.Scale)));
         Assert.Equal(edge, control.RevealEdge!.Value, 1);
+        window.Close();
+    });
+
+    [Fact]
+    public Task TheLightFollowsTheSungPartAndFadesSlowly() => Ui.RunAsync(async () =>
+    {
+        // A quick word, then one held for two seconds.
+        var control = Control(RevealPart.Glow, "la shine", Word(10, 10.2, 0, 2), Word(10.2, 12.2, 3, 5));
+        var host = Host(control);
+        var window = await Ui.ShowAsync(host, 720, 100);
+        double[] Levels(double at)
+        {
+            control.SetReveal(TimeSpan.FromSeconds(at));
+            window.UpdateLayout();
+            return control.PieceStates.Select(piece => piece.Glow).ToArray();
+        }
+
+        // Where there is light: the left, the middle and the right of the second word.
+        int[] Light()
+        {
+            var pixels = Ui.Capture(host);
+            var (left, right) = (360 - control.NaturalWidth / 2 + 40, 360 + control.NaturalWidth / 2);
+            return [.. Enumerable.Range(0, 3).Select(third => pixels.Count((x, y) =>
+                x >= left + (right - left) * third / 3 && x < left + (right - left) * (third + 1) / 3
+                && pixels.Brightness(x, y) > 40))];
+        }
+
+        Assert.Equal([0d, 0d], Levels(9.9));
+        Assert.Equal(0, Light().Sum());
+        // The quick word is only touched by it, and still faintly lit after its end.
+        Assert.InRange(Levels(10.2)[0], 0.2, 0.4);
+        Assert.InRange(Levels(10.5)[0], 0.05, 0.25);
+        Assert.Equal(0, Levels(11)[0]);
+
+        Assert.InRange(Levels(11.1)[1], 0.9, 1);
+        var half = Light();
+        Assert.True(half[0] > 200 && half[2] == 0, $"Lit: {string.Join(", ", half)}.");
+        Levels(12.2);
+        Assert.True(Light()[2] > 200);
+
+        // No step from one moment to the next.
+        var all = Enumerable.Range(0, 330).Select(step => Levels(10 + step * 0.01)).ToArray();
+        Assert.All(all.Zip(all.Skip(1)), pair =>
+            Assert.All(pair.First.Zip(pair.Second), level => Assert.InRange(level.Second - level.First, -0.04, 0.04)));
+        Assert.Equal([0d, 0d], all[^1]);
+
+        // A line that leaves keeps its light while it fades, then gives it back.
+        Levels(12);
+        control.CompleteReveal();
+        Assert.Equal(1, control.PieceStates[1].Glow, 2);
+        control.ClearGlow();
+        Assert.Equal(0, control.PieceStates[1].Glow);
+
+        control.WordMotionEnabled = false;
+        Assert.Equal([0d, 0d], Levels(12));
         window.Close();
     });
 
     [Fact]
     public Task SungAndUnsungLayersTogetherShowTheWholeText() => Ui.RunAsync(async () =>
     {
-        Pixels Draw(RevealPart part, System.Windows.Window window, KaraokeTextControl control)
+        Pixels Draw(System.Windows.Window window, KaraokeTextControl control)
         {
-            control.RevealPart = part;
             control.SetReveal(TimeSpan.FromSeconds(10.7));
             window.UpdateLayout();
             return Ui.Capture((System.Windows.FrameworkElement)window.Content);
         }
 
         var sungControl = Control("Hello bright world", English);
-        var unsungControl = Control("Hello bright world", English);
+        var unsungControl = Control(RevealPart.Unsung, "Hello bright world", English);
         var host1 = Host(sungControl);
         var host2 = Host(unsungControl);
         var window1 = await Ui.ShowAsync(host1, 720, 60);
         var window2 = await Ui.ShowAsync(host2, 720, 60);
-        var sung = Draw(RevealPart.Sung, window1, sungControl);
-        var unsung = Draw(RevealPart.Unsung, window2, unsungControl);
+        var sung = Draw(window1, sungControl);
+        var unsung = Draw(window2, unsungControl);
 
         var edge = (int)sungControl.RevealEdge!.Value;
         Assert.True(sung.Count((x, y) => x < edge - 20 && sung.Brightness(x, y) > 120) > 100);
@@ -179,8 +232,12 @@ public sealed class KaraokeTextControlTests
     private static LyricWord Word(double start, double end, int textStart, int length) =>
         new(TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), textStart, length);
 
-    private static KaraokeTextControl Control(string text, params LyricWord[] words) => new()
+    private static KaraokeTextControl Control(string text, params LyricWord[] words) =>
+        Control(RevealPart.Sung, text, words);
+
+    private static KaraokeTextControl Control(RevealPart part, string text, params LyricWord[] words) => new()
     {
+        RevealPart = part,
         Text = text,
         Words = words,
         FontSize = 32,

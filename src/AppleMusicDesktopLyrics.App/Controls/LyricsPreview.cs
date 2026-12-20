@@ -35,6 +35,7 @@ public sealed class LyricsPreview : Border
     {
         Height = 148;
         CornerRadius = new CornerRadius(10);
+        ClipToBounds = true;
         Background = new LinearGradientBrush(Color.FromRgb(44, 52, 92), Color.FromRgb(122, 74, 112), 20);
         // Large text makes the whole picture smaller instead of cutting it off.
         Child = new Viewbox

@@ -108,6 +108,9 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
+            <local:RetainedLyricsControl x:Name="LyricsViewport"
+                                         Grid.Row="1" />
+
             <Border x:Name="Toolbar"
                     Height="34"
                     Margin="0,6,0,0"
@@ -150,9 +153,6 @@
                             Click="HideButton_OnClick" Content="&#xE711;" />
                 </StackPanel>
             </Border>
-
-            <local:RetainedLyricsControl x:Name="LyricsViewport"
-                                         Grid.Row="1" />
         </Grid>
 
         <Button x:Name="UnlockButton"

@@ -47,9 +47,10 @@ def animation(drawn):
     frames = []
     for file in files:
         with Image.open(file) as frame:
-            # Without the room for the buttons, which are hidden here.
-            frame = frame.convert("RGBA").crop((0, 54, frame.width, frame.height))
-            frames.append(placed(frame, frame.width, frame.height + 30, shadow=False))
+            # Without most of the room for the buttons, which are hidden here. The light
+            # on the words reaches into it.
+            frame = frame.convert("RGBA").crop((0, 24, frame.width, frame.height))
+            frames.append(placed(frame, frame.width, frame.height, shadow=False))
     durations = [later - earlier for earlier, later in zip(times, times[1:])] + [900]
     frames[0].save(OUTPUT / "word-by-word.webp", save_all=True, append_images=frames[1:],
                    duration=durations, loop=0, quality=82, method=4)

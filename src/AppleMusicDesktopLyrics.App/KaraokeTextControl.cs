@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
 using Brush = System.Windows.Media.Brush;
@@ -18,7 +17,9 @@ namespace AppleMusicDesktopLyrics.App;
 public enum RevealPart
 {
     Sung,
-    Unsung
+    Unsung,
+    // Only the light on the words being sung.
+    Glow
 }
 
 public sealed class KaraokeTextControl : FrameworkElement
@@ -33,12 +34,10 @@ public sealed class KaraokeTextControl : FrameworkElement
     private const double SidePadding = 8;
     // A line without word timing gets no smaller than this to fit.
     private const double MinimumFit = 0.5;
-    // Word motion: how far a sung word rises (relative to the font size), how
-    // much it swells while sung, and its glow at the peak of the swell.
+    // Word motion: how far a sung word rises (relative to the font size) and how
+    // much it swells while sung.
     private const double RiseRatio = 0.07;
     private const double SwellScale = 0.06;
-    private const double GlowRadiusRatio = 0.5;
-    private const double GlowOpacity = 0.85;
     private readonly VisualCollection _pieceVisuals;
     private IReadOnlyList<FuriganaSegment>? _furiganaSegments;
     private IReadOnlyList<LyricWord>? _words;
@@ -210,12 +209,10 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
     }
 
-    /// <summary>Which part of a line being sung this layer shows: the sung
-    /// text, or (for the layer underneath) the text not sung yet.</summary>
-    public RevealPart RevealPart { get; set; } = RevealPart.Sung;
-
-    /// <summary>Whether swelling words glow (in a lighter shade of the text).</summary>
-    public bool GlowEnabled { get; set; }
+    /// <summary>Which part of a line being sung this layer shows: the sung text, (for
+    /// the layer underneath) the text not sung yet, or (for the one on top) the
+    /// light.</summary>
+    public RevealPart RevealPart { get; init; } = RevealPart.Sung;
 
     /// <summary>Whether sung words rise, swell and glow.</summary>
     public bool WordMotionEnabled
@@ -240,7 +237,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     public TimeSpan WordsEnd => _words is null ? TimeSpan.Zero : WordReveal.End(_words);
 
     /// <summary>When the last word's motion has settled.</summary>
-    public TimeSpan MotionEnd => WordsEnd + (_wordMotionEnabled ? WordMotion.Release : TimeSpan.Zero);
+    public TimeSpan MotionEnd => WordsEnd + (_wordMotionEnabled ? WordMotion.Afterglow : TimeSpan.Zero);
 
     /// <summary>Shows the part of the line sung by <paramref name="position"/>.</summary>
     public void SetReveal(TimeSpan position) => SetRevealState(RevealState.Singing, position);
@@ -268,8 +265,8 @@ public sealed class KaraokeTextControl : FrameworkElement
     }
 
     /// <summary>How the separately moving pieces of the line are shown.</summary>
-    internal IReadOnlyList<(WordPiece Piece, double Rise, double Scale, bool Glows)> PieceStates =>
-        _pieces?.Select(piece => (piece.Piece, piece.Rise, piece.Scale, piece.Glows)).ToArray() ?? [];
+    internal IReadOnlyList<(WordPiece Piece, double Rise, double Scale, double Glow)> PieceStates =>
+        _pieces?.Select(piece => (piece.Piece, piece.Rise, piece.Scale, piece.Glow?.Level ?? 0)).ToArray() ?? [];
 
     /// <summary>Where the sung part ends, or null when the line is not being
     /// revealed.</summary>
@@ -291,10 +288,17 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     protected override Visual GetVisualChild(int index) => _pieceVisuals[index];
 
+    // Where the sung part ends. Until the layout is known (first render), nothing is
+    // sung rather than the whole line for a moment.
+    private double SungEdge => _words is null || _wordBounds is null
+        ? double.NegativeInfinity
+        : WordReveal.RevealedX(_words, _wordBounds, _revealPosition) ?? double.NegativeInfinity;
+
+    private double RevealFeather => Math.Max(2, FontSize * RevealFeatherRatio);
+
     private void ApplyReveal()
     {
-        var position = _revealPosition;
-        if (_words is null || _revealState != RevealState.Singing)
+        if (_words is null || _revealState != RevealState.Singing || RevealPart == RevealPart.Glow)
         {
             if (OpacityMask is not null)
             {
@@ -304,13 +308,8 @@ public sealed class KaraokeTextControl : FrameworkElement
             return;
         }
 
-        var feather = Math.Max(2, FontSize * RevealFeatherRatio);
-        // Until the layout is known (first render), reveal nothing rather than
-        // flash the whole line.
-        var x = _wordBounds is null
-            ? double.NegativeInfinity
-            : WordReveal.RevealedX(_words, _wordBounds, position) ?? double.NegativeInfinity;
-        var edge = double.IsNegativeInfinity(x) ? -2 * feather : x;
+        var feather = RevealFeather;
+        var edge = Math.Max(SungEdge, -2 * feather);
         _revealMask ??= CreateRevealMask(RevealPart);
         // Absolute mapping in this element's coordinates; moving the points
         // changes the mask only, text geometry is not rebuilt. The sung text
@@ -358,26 +357,35 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         var riseDistance = FontSize * RiseRatio;
-        var glowColor = BaseBrush is SolidColorBrush solid
-            ? Color.FromRgb(Lighten(solid.Color.R), Lighten(solid.Color.G), Lighten(solid.Color.B))
-            : Colors.White;
-        var glowRadius = FontSize * GlowRadiusRatio;
-        foreach (var piece in _pieces)
+        if (_wordMotionEnabled && _revealState == RevealState.Sung)
         {
-            var (rise, emphasis) = !_wordMotionEnabled || _revealState == RevealState.Rest
-                ? (0, 0)
-                : _revealState == RevealState.Sung
-                    ? (1, 0)
-                    : WordMotion.Evaluate(_words, piece.Piece, _revealPosition);
-            piece.Apply(
-                rise * riseDistance,
-                1 + SwellScale * emphasis,
-                GlowEnabled ? GlowOpacity * emphasis : 0,
-                glowColor,
-                glowRadius);
+            // The line is leaving. A word that still swells or glows fades with it.
+            foreach (var piece in _pieces)
+            {
+                piece.Move(riseDistance, piece.Scale);
+            }
+
+            return;
         }
 
-        static byte Lighten(byte channel) => (byte)(channel + (255 - channel) * 0.4);
+        var edge = RevealPart == RevealPart.Glow ? SungEdge : 0;
+        foreach (var piece in _pieces)
+        {
+            var (rise, emphasis, glow) = _wordMotionEnabled && _revealState == RevealState.Singing
+                ? WordMotion.Evaluate(_words, piece.Piece, _revealPosition)
+                : (0, 0, 0);
+            piece.Move(rise * riseDistance, 1 + SwellScale * emphasis);
+            piece.Glow?.Show(glow, edge / piece.Fit, RevealFeather / piece.Fit);
+        }
+    }
+
+    /// <summary>Takes the light off a line that is no longer on screen.</summary>
+    public void ClearGlow()
+    {
+        foreach (var piece in _pieces ?? [])
+        {
+            piece.Glow?.Show(0, 0, 0);
+        }
     }
 
     private void ClearPieces()
@@ -582,14 +590,27 @@ public sealed class KaraokeTextControl : FrameworkElement
                 }
             }
 
-            var visual = new DrawingVisual();
-            using (var context = visual.RenderOpen())
+            var visual = new ContainerVisual();
+            WordGlow? glow = null;
+            if (RevealPart == RevealPart.Glow)
             {
+                glow = new WordGlow(
+                    new GeometryGroup { Children = { baseGeometry, rubyGeometry }, FillRule = FillRule.Nonzero },
+                    (BaseBrush as SolidColorBrush)?.Color ?? Colors.White,
+                    FontSize);
+                visual.Children.Add(glow.Visual);
+            }
+            else
+            {
+                var text = new DrawingVisual();
+                using var context = text.RenderOpen();
                 context.DrawGeometry(BaseBrush, pen, baseGeometry);
                 if (rubyGeometry.Children.Count > 0)
                 {
                     context.DrawGeometry(BaseBrush, rubyPen, rubyGeometry);
                 }
+
+                visual.Children.Add(text);
             }
 
             var bounds = baseGeometry.Bounds;
@@ -597,7 +618,7 @@ public sealed class KaraokeTextControl : FrameworkElement
                 ? new Point(0, 0)
                 : new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
             _pieceVisuals.Add(visual);
-            pieces.Add(new PieceVisual(piece, visual, center, fit));
+            pieces.Add(new PieceVisual(piece, visual, center, fit, glow));
         }
 
         _pieces = [.. pieces];
@@ -759,65 +780,39 @@ public sealed class KaraokeTextControl : FrameworkElement
     /// <summary>One piece of a word-timed line, drawn as its own visual.</summary>
     private sealed class PieceVisual
     {
-        private readonly DrawingVisual _visual;
         private readonly MatrixTransform _transform = new();
         private readonly Point _center;
-        private readonly double _fit;
-        private DropShadowEffect? _glow;
-        private double _rise = double.NaN;
-        private double _scale = double.NaN;
 
-        public PieceVisual(WordPiece piece, DrawingVisual visual, Point center, double fit)
+        public PieceVisual(WordPiece piece, ContainerVisual visual, Point center, double fit, WordGlow? glow)
         {
             Piece = piece;
-            _visual = visual;
+            Fit = fit;
+            Glow = glow;
             _center = center;
-            _fit = fit;
-            _visual.Transform = _transform;
-            Apply(0, 1, 0, Colors.White, 0);
+            visual.Transform = _transform;
+            Move(0, 1);
         }
 
         public WordPiece Piece { get; }
-        public double Rise => _rise;
-        public double Scale => _scale;
-        public bool Glows => _visual.Effect is not null;
+        public double Fit { get; }
+        public WordGlow? Glow { get; }
+        public double Rise { get; private set; } = double.NaN;
+        public double Scale { get; private set; } = double.NaN;
 
-        public void Apply(double rise, double scale, double glowOpacity, Color glowColor, double glowRadius)
+        public void Move(double rise, double scale)
         {
             // Changes too small to see do not cost a frame.
-            if (!(Math.Abs(rise - _rise) < 0.03 && Math.Abs(scale - _scale) < 0.0005))
+            if (Math.Abs(rise - Rise) < 0.03 && Math.Abs(scale - Scale) < 0.0005)
             {
-                var matrix = Matrix.Identity;
-                matrix.ScaleAt(scale, scale, _center.X, _center.Y);
-                matrix.Translate(0, -rise);
-                matrix.Scale(_fit, _fit);
-                _transform.Matrix = matrix;
-                _rise = rise;
-                _scale = scale;
-            }
-
-            if (glowOpacity < 0.01)
-            {
-                if (_visual.Effect is not null)
-                {
-                    _visual.Effect = null;
-                }
-
                 return;
             }
 
-            _glow ??= new DropShadowEffect
-            {
-                ShadowDepth = 0,
-                RenderingBias = RenderingBias.Performance
-            };
-            if (Math.Abs(_glow.Opacity - glowOpacity) >= 0.01 || _visual.Effect is null)
-            {
-                _glow.Color = glowColor;
-                _glow.BlurRadius = glowRadius;
-                _glow.Opacity = glowOpacity;
-                _visual.Effect = _glow;
-            }
+            var matrix = Matrix.Identity;
+            matrix.ScaleAt(scale, scale, _center.X, _center.Y);
+            matrix.Translate(0, -rise);
+            matrix.Scale(Fit, Fit);
+            _transform.Matrix = matrix;
+            (Rise, Scale) = (rise, scale);
         }
     }
 

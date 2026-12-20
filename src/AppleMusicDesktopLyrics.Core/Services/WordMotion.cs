@@ -7,18 +7,24 @@ public sealed record WordPiece(int TextStart, int TextEnd, IReadOnlyList<int> Wo
 
 /// <summary>
 /// Motion of sung words: a word rises a little while it is sung and stays risen
-/// for the rest of the line; it swells (scale and glow) while sung and relaxes
-/// once it ends.
+/// for the rest of the line; it swells while sung and relaxes once it ends. The light
+/// on it comes and goes more slowly, so that on quick words it passes from one to the
+/// next instead of flashing.
 /// </summary>
 public static class WordMotion
 {
     /// <summary>How long a word's swell takes to fade after the word ends.</summary>
     public static readonly TimeSpan Release = TimeSpan.FromSeconds(0.35);
 
+    /// <summary>How long the light on a word takes to fade after the word ends.</summary>
+    public static readonly TimeSpan Afterglow = TimeSpan.FromSeconds(0.75);
+
     // Very short words still rise over this long instead of jumping.
     private const double MinimumRiseSeconds = 0.25;
     private const double MinimumAttackSeconds = 0.06;
     private const double MaximumAttackSeconds = 0.18;
+    private const double MinimumGlowAttackSeconds = 0.2;
+    private const double MaximumGlowAttackSeconds = 0.8;
     // Words of one piece sung this close together swell as one.
     private static readonly TimeSpan JoinedGap = TimeSpan.FromSeconds(0.05);
 
@@ -56,17 +62,34 @@ public static class WordMotion
         return level * (1 - SmoothStep((position - end).TotalSeconds / Release.TotalSeconds));
     }
 
-    /// <summary>Rise and swell of a piece: it rises over the span of its words
-    /// and swells while they are sung, once for words that follow each other
+    /// <returns>0 at rest. The light grows while the word is sung, to a faint 0.35
+    /// (short words) up to 1 (words held for more than a second), then fades.</returns>
+    public static double Glow(TimeSpan start, TimeSpan end, TimeSpan position)
+    {
+        if (position <= start)
+        {
+            return 0;
+        }
+
+        var duration = (end - start).TotalSeconds;
+        var attack = Math.Clamp(duration * 0.75, MinimumGlowAttackSeconds, MaximumGlowAttackSeconds);
+        var amplitude = 0.35 + 0.65 * SmoothStep((duration - 0.25) / 1.0);
+        return amplitude
+            * SmoothStep((position - start).TotalSeconds / attack)
+            * (1 - SmoothStep((position - end).TotalSeconds / Afterglow.TotalSeconds));
+    }
+
+    /// <summary>Rise, swell and light of a piece: it rises over the span of its words
+    /// and swells and glows while they are sung, once for words that follow each other
     /// directly rather than once per word.</summary>
-    public static (double Rise, double Emphasis) Evaluate(
+    public static (double Rise, double Emphasis, double Glow) Evaluate(
         IReadOnlyList<LyricWord> words,
         WordPiece piece,
         TimeSpan position)
     {
         if (piece.WordIndices.Count == 0)
         {
-            return (0, 0);
+            return (0, 0, 0);
         }
 
         // Words are stored in text order, which within a piece is sung order.
@@ -74,7 +97,7 @@ public static class WordMotion
         var start = first.Start;
         var end = first.End;
         var (sungStart, sungEnd) = (first.Start, first.End);
-        var emphasis = 0d;
+        var (emphasis, glow) = (0d, 0d);
         for (var index = 1; index < piece.WordIndices.Count; index++)
         {
             var word = words[piece.WordIndices[index]];
@@ -86,12 +109,19 @@ public static class WordMotion
             }
             else
             {
-                emphasis = Math.Max(emphasis, Emphasis(sungStart, sungEnd, position));
+                Add();
                 (sungStart, sungEnd) = (word.Start, word.End);
             }
         }
 
-        return (Rise(start, end, position), Math.Max(emphasis, Emphasis(sungStart, sungEnd, position)));
+        Add();
+        return (Rise(start, end, position), emphasis, glow);
+
+        void Add()
+        {
+            emphasis = Math.Max(emphasis, Emphasis(sungStart, sungEnd, position));
+            glow = Math.Max(glow, Glow(sungStart, sungEnd, position));
+        }
     }
 
     /// <summary>

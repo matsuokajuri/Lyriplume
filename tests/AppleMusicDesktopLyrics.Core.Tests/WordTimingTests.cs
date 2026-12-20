@@ -131,6 +131,21 @@ public sealed class WordTimingTests
     }
 
     [Fact]
+    public void TheLightGrowsWithALongNoteAndOnlyTouchesQuickWords()
+    {
+        var start = TimeSpan.FromSeconds(10);
+        TimeSpan At(double seconds) => TimeSpan.FromSeconds(seconds);
+
+        Assert.Equal(0, WordMotion.Glow(start, At(11.5), start));
+        Assert.InRange(WordMotion.Glow(start, At(11.5), At(10.3)), 0.2, 0.5);
+        Assert.Equal(1, WordMotion.Glow(start, At(11.5), At(11.4)), 3);
+        Assert.InRange(WordMotion.Glow(start, At(10.2), At(10.2)), 0.3, 0.4);
+        // It takes its time to fade, and is gone when it is said to be.
+        Assert.InRange(WordMotion.Glow(start, At(11.5), At(11.8)), 0.4, 0.8);
+        Assert.Equal(0, WordMotion.Glow(start, At(11.5), At(11.5) + WordMotion.Afterglow));
+    }
+
+    [Fact]
     public void PiecesCoverTheTextAndKeepReadingsWhole()
     {
         var words = _parser.ParseSynced(WordTtml)[0].Words!;
@@ -142,9 +157,9 @@ public sealed class WordTimingTests
         var merged = WordMotion.Pieces(words, 18, [(6, 18)]);
         Assert.Equal(2, merged.Count);
         Assert.Equal([1, 2], merged[1].WordIndices);
-        var (rise, emphasis) = WordMotion.Evaluate(words, merged[1], TimeSpan.FromSeconds(11.9));
+        var (rise, emphasis, glow) = WordMotion.Evaluate(words, merged[1], TimeSpan.FromSeconds(11.9));
         Assert.True(rise is > 0 and < 1);
-        Assert.True(emphasis > 0);
+        Assert.True(emphasis > 0 && glow > 0);
     }
 
     [Theory]
