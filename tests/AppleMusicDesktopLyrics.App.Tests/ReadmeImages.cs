@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using AppleMusicDesktopLyrics.App.Controls;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Tests;
 
@@ -52,7 +53,7 @@ public sealed class ReadmeImages
     });
 
     [Fact]
-    public Task Overlays() => DrawAsync("zh-Hans", async () =>
+    public Task Overlays() => DrawAsync("en", async () =>
     {
         using var overlay = new Overlay(appearance: Appearance);
         overlay.Window.Show();
@@ -61,7 +62,7 @@ public sealed class ReadmeImages
             Line(4, "v1", "gamen ni fuwari ukabu", ("画面", .7), ("に", .3), ("ふわり", .8), ("浮かぶ", .9))));
         overlay.Seek(2.2);
         await Ui.UntilAsync(() => overlay.Viewport.LineCount > 2, "the lyrics are shown");
-        overlay.Window.Find<StackPanel>("ToolbarPanel").Opacity = 1;
+        overlay.Window.Find<Border>("Toolbar").Opacity = 1;
         overlay.Window.Find<Border>("HoverBackground").Opacity = 1;
         await Task.Delay(900);
         Save((FrameworkElement)overlay.Window.Content, "toolbar");
@@ -94,26 +95,47 @@ public sealed class ReadmeImages
     [InlineData("ko")]
     public Task Windows(string language) => DrawAsync(language, async () =>
     {
-        var settings = new SettingsWindow(Appearance with { UiLanguage = language, FontFamily = "Microsoft YaHei UI" });
-        settings.UpdatePlaybackOffset(TimeSpan.Zero);
-        settings.UpdateAppleMusicAuthorization(new("authorization.status.active"), needsAttention: false);
-        await SaveAsync(settings, $"settings-{language}", close: false);
-        Ui.Descendants<ScrollViewer>(settings).First().ScrollToEnd();
-        await SaveAsync(settings, $"settings-end-{language}");
-
         var providers = new[] { "applemusic", "lrclib", "netease" }.Select((name, index) => new FakeProvider(name)
         {
             Search = (track, _) => Task.FromResult<IReadOnlyList<LyricsCandidate>>(
-                [TestData.Candidate(name, $"{index}", track with { Duration = track.Duration + TimeSpan.FromSeconds(index) })])
+                [TestData.Candidate(
+                    name, $"{index}", track with { Duration = track.Duration + TimeSpan.FromSeconds(index) }, Verses)])
         });
         using var fixture = new CoordinatorFixture(providers.ToArray());
         await fixture.Coordinator.LoadTrackAsync(Song);
+        fixture.Coordinator.Playback.CurrentTrack = Song;
+        fixture.Coordinator.Playback.ApplyTimelineSnapshot(
+            TimeSpan.FromSeconds(9), DateTimeOffset.UtcNow, isPlaying: false, force: true, Stopwatch.GetTimestamp(), TimeSpan.Zero);
+
+        var settings = new SettingsWindow(Appearance with { UiLanguage = language });
+        settings.UpdateAppleMusicAccess(AppleMusicAccess.Active);
+        settings.UpdateLyricsVisible(true);
+        settings.UpdateCurrentSong(fixture.Coordinator.CurrentSelection);
+        var pages = settings.Find<Sidebar>("Pages");
+        foreach (var page in new[] { 0, 2, 3, 4, 5, 6, 1 })
+        {
+            pages.SelectedIndex = page;
+            await SaveAsync(settings, page == 1 ? $"settings-{language}" : $"settings-{page}-{language}", close: page == 1);
+        }
+
         var sources = new CandidateWindow(fixture.Coordinator, fixture.Coordinator.CurrentSelection!);
-        Ui.Click(sources.Find<Button>("CustomToggleButton"));
         await SaveAsync(sources, $"sources-{language}");
         await SaveAsync(new AppleMusicAuthorizationWindow(hasStoredToken: false), $"authorization-{language}");
-        await SaveAsync(new TrayMenuWindow(0, 0, -6000, -6000, -4000, -4000), $"tray-{language}");
+        await SaveAsync(new TrayMenuWindow(
+            new TrayMenuPlace(0, 0, -6000, -6000, -4000, -4000), new TrayMenuState(true, false, Song.Title, Song.Artist)), $"tray-{language}");
     });
+
+    private const string Verses = """
+        [00:01.00]今日の歌が
+        [00:04.00]画面にふわり浮かぶ
+        [00:08.00]Every word lights up in time
+        [00:12.00]机の上で重なる声
+        [00:16.00]I sing along with you
+        [00:20.00]窓の外はもう夜で
+        [00:24.00]音だけが部屋に残る
+        [00:28.00]Line after line, it follows
+        [00:32.00]次の行が待っている
+        """;
 
     private static readonly TrackMetadata Song = TestData.Track("浮かぶ歌", "Desktop Lyrics") with { Album = "Demo" };
 
@@ -144,7 +166,7 @@ public sealed class ReadmeImages
         }
     }
 
-    private static void Save(FrameworkElement element, string name, double scale = 2)
+    private static void Save(FrameworkElement element, string name, double scale = 1.5)
     {
         var bitmap = new RenderTargetBitmap(
             (int)(element.ActualWidth * scale), (int)(element.ActualHeight * scale),

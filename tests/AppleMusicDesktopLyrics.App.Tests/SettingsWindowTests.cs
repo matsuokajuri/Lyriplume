@@ -1,8 +1,10 @@
 using System.Windows;
 using System.Windows.Controls;
+using AppleMusicDesktopLyrics.App.Controls;
 using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
+using AppleMusicDesktopLyrics.Core.Tests;
 using Microsoft.Win32;
 
 namespace AppleMusicDesktopLyrics.App.Tests;
@@ -74,18 +76,18 @@ public sealed class SettingsWindowTests
         await Ui.SettleAsync();
 
         // Operate every control until the window looks like the wanted one.
-        foreach (var control in Controls(edited).Where(control => control.Name is not ("HotkeyBox" or "AutostartToggle")))
+        foreach (var control in Controls(edited).Where(control => control.Name is not ("HotkeyBox" or "AutostartToggle" or "LyricsVisibleToggle")))
         {
             switch (control, wanted.FindName(control.Name))
             {
-                case (TextBox box, TextBox source):
-                    box.Text = source.Text;
+                case (ColorWell well, ColorWell source):
+                    well.Choose(source.Value);
                     break;
                 case (Slider slider, Slider source):
                     slider.Value = source.Value;
                     break;
-                case (ComboBox box, ComboBox source):
-                    box.SelectedIndex = source.SelectedIndex;
+                case (System.Windows.Controls.Primitives.Selector list, System.Windows.Controls.Primitives.Selector source):
+                    list.SelectedIndex = source.SelectedIndex;
                     break;
                 case (CheckBox toggle, CheckBox source) when toggle.IsChecked != source.IsChecked:
                     Ui.Click(toggle);
@@ -103,10 +105,56 @@ public sealed class SettingsWindowTests
 
     private static IEnumerable<Control> Controls(DependencyObject parent) =>
         LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>().SelectMany(child =>
-            Controls(child).Concat(
-                child is (TextBox or Slider or ComboBox or CheckBox) and Control { Name.Length: > 0 } control
-                    ? [control]
-                    : []));
+            child is (TextBox or Slider or ComboBox or ListBox or CheckBox or ColorWell) and Control { Name.Length: > 0 } control
+                ? [control]
+                : Controls(child));
+
+    [Fact]
+    public Task TheCurrentSongIsShown() => Ui.RunAsync(() =>
+    {
+        var window = Ui.Offscreen(new SettingsWindow(new LyricsAppearanceSettings()));
+        var panel = window.Find<StackPanel>("SongPanel");
+        Assert.False(panel.IsEnabled);
+
+        var track = TestData.Track();
+        var lyrics = TestData.Candidate("netease", "1", track);
+        window.UpdateCurrentSong(new LyricsSelection(
+            track, "song", [lyrics], lyrics, [], IsRememberedChoice: true, PlaybackOffset: TimeSpan.FromSeconds(0.3)));
+        Assert.True(panel.IsEnabled);
+        Assert.Equal(track.Title, window.Find<TextBlock>("SongTitleText").Text);
+        Assert.Equal("网易云音乐 · 逐行", window.Find<SettingRow>("SongSourceRow").Hint);
+        Assert.Equal("+0.3 秒", window.Find<TextBlock>("OffsetText").Text);
+        Assert.True(window.Find<Button>("RestoreAutomaticButton").IsEnabled);
+
+        window.UpdateCurrentSong(null);
+        Assert.False(panel.IsEnabled);
+        Assert.Equal(UiText.Get("settings.song.none"), window.Find<TextBlock>("SongTitleText").Text);
+        window.Close();
+    });
+
+    [Fact]
+    public Task AnyColorCanBePicked() => Ui.RunAsync(() =>
+    {
+        var well = new ColorWell { Value = "#FF3B82F6" };
+        var changes = 0;
+        well.ValueChanged += (_, _) => changes++;
+        Slider Find(string name) => (Slider)well.FindName(name);
+
+        // Through the picker and back: the same color, and no change of its own.
+        Assert.Equal(217, Find("HueSlider").Value, 0);
+        Assert.Equal(0, changes);
+        Find("HueSlider").Value = 0;
+        Assert.Equal("#FFF63B3B", well.Value);
+        Find("OpacitySlider").Value = 0.5;
+        Assert.Equal("#80F63B3B", well.Value);
+        Assert.Equal(2, changes);
+
+        // Gray has no hue; the picker keeps the one it shows.
+        well.Value = "#FF808080";
+        Find("HueSlider").Value = 120;
+        Assert.Equal("#FF808080", well.Value);
+        Assert.Equal(120, Find("HueSlider").Value);
+    });
 
     [Fact]
     public Task SwitchingWordByWordOffDisablesItsMotion() => Ui.RunAsync(async () =>
@@ -133,9 +181,13 @@ public sealed class SettingsWindowTests
         Ui.Click(window.Find<CheckBox>("AutostartToggle"));
         Assert.False(requested);
 
-        window.UpdateAppleMusicAuthorization(
-            new UiMessage("authorization.status.active"), needsAttention: true);
-        Assert.Equal(UiText.Get("authorization.status.active"), window.Find<TextBlock>("AuthorizationStatusText").Text);
+        var row = window.Find<SettingRow>("AuthorizationRow");
+        window.UpdateAppleMusicAccess(AppleMusicAccess.Active);
+        Assert.Equal(UiText.Get("authorization.status.active"), row.Hint);
+        Assert.False(row.NeedsAttention);
+        window.UpdateAppleMusicAccess(AppleMusicAccess.Expired);
+        Assert.Equal(UiText.Get("authorization.short.expired"), window.Find<SidebarItem>("AccountPage").Detail);
+        Assert.True(row.NeedsAttention);
         window.Close();
     });
 

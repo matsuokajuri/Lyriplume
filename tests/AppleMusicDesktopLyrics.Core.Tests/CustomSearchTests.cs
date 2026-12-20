@@ -161,7 +161,7 @@ public sealed class CustomSearchTests
     public void ListedDurationsAreNotRoundedUpToTheNextMinute(double seconds, string expected)
     {
         var candidate = TestData.Candidate("lrclib", "1", Playing) with { DurationSeconds = seconds };
-        Assert.Contains($" · {expected} · ", candidate.DisplayName);
+        Assert.Equal(expected, candidate.DurationText);
     }
 
     [Fact]

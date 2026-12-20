@@ -18,10 +18,13 @@ public sealed class CandidateWindowTests
             Assert.False(window.Find<Border>("CustomPanel").IsVisible);
             var list = window.Find<ListBox>("CandidateList");
             Assert.Equal(2, list.Items.Count);
-            Assert.Equal("1", Assert.IsType<LyricsCandidate>(list.SelectedItem).ProviderId);
+            var used = Assert.IsType<CandidateRow>(list.SelectedItem);
+            Assert.Equal(("1", true, true), (used.Candidate.ProviderId, used.IsInUse, used.IsBest));
+            Assert.Equal(["第一句", "第二句"],
+                window.Find<ItemsControl>("PreviewLines").Items.Cast<PreviewLine>().Select(line => line.Text));
 
             list.SelectedIndex = 1;
-            await CloseByAsync(window, "使用并记住");
+            await CloseByAsync(window, "使用此歌词");
             Assert.Equal("2", fixture.Coordinator.CurrentSelection!.Selected!.ProviderId);
             Assert.True(fixture.Coordinator.CurrentSelection.IsRememberedChoice);
         });
@@ -68,7 +71,7 @@ public sealed class CandidateWindowTests
             window.Refresh(fixture.Coordinator.CurrentSelection!);
             Assert.Single(list.Items);
 
-            await CloseByAsync(window, "使用并记住");
+            await CloseByAsync(window, "使用此歌词");
             Assert.Equal("found", fixture.Coordinator.CurrentSelection!.Selected!.ProviderId);
             Assert.Equal(Playing.Title, fixture.Coordinator.CurrentSelection.Track.Title);
         });
@@ -95,17 +98,21 @@ public sealed class CandidateWindowTests
         });
 
     [Fact]
-    public Task TheWindowGrowsForTheFormAndShrinksBack() => RunAsync(
+    public Task ThePreviewFollowsTheSong() => RunAsync(
         track => [TestData.Candidate("lrclib", "1", track)],
-        (window, _) =>
+        async (window, fixture) =>
         {
-            var height = window.Height;
-            var toggle = window.Find<Button>("CustomToggleButton");
-            Ui.Click(toggle);
-            Assert.Equal(height + 140, window.Height);
-            Ui.Click(toggle);
-            Assert.Equal(height, window.Height);
-            return Task.CompletedTask;
+            var lines = window.Find<ItemsControl>("PreviewLines").Items.Cast<PreviewLine>().ToArray();
+            Assert.DoesNotContain(lines, line => line.IsCurrent);
+            fixture.Coordinator.Playback.CurrentTrack = Playing;
+            foreach (var (seconds, current) in new[] { (2, 0), (5, 1) })
+            {
+                fixture.Coordinator.Playback.ApplyTimelineSnapshot(
+                    TimeSpan.FromSeconds(seconds), DateTimeOffset.UtcNow, isPlaying: false, force: true,
+                    System.Diagnostics.Stopwatch.GetTimestamp(), TimeSpan.Zero);
+                await Ui.UntilAsync(() => lines[current].IsCurrent, "the line is marked");
+                Assert.Single(lines, line => line.IsCurrent);
+            }
         });
 
     private static Task RunAsync(

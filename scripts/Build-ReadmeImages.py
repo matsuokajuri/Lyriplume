@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "docs" / "images"
@@ -55,10 +55,18 @@ def animation(drawn):
                    duration=durations, loop=0, quality=82, method=4)
 
 
-def window(drawn, name, output, scale, margin=70):
+def rounded(image, radius):
+    """Cuts off the corners, which Windows does on the screen."""
+    mask = Image.new("L", (image.width * 4, image.height * 4))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1), radius * 4, fill=255)
+    mask = mask.resize(image.size, Image.Resampling.LANCZOS)
+    image.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
+    return image
+
+
+def window(drawn, name, output, radius=0, margin=70):
     with Image.open(drawn / f"{name}.png") as image:
-        image = image.convert("RGBA")
-        image = image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS)
+        image = rounded(image.convert("RGBA"), radius) if radius else image.convert("RGBA")
         placed(image, image.width + 2 * margin, image.height + 2 * margin).save(
             OUTPUT / output, quality=90, method=6)
 
@@ -73,10 +81,10 @@ def main():
                 env={**os.environ, "AMDL_IMAGES": folder}, check=True)
         OUTPUT.mkdir(parents=True, exist_ok=True)
         animation(drawn)
-        window(drawn, "toolbar", "overlay.webp", 0.75, margin=40)
+        window(drawn, "toolbar", "overlay.webp", margin=40)
         for language in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
-            window(drawn, f"settings-{language}", f"settings.{language}.webp", 0.65)
-            window(drawn, f"sources-{language}", f"sources.{language}.webp", 0.7)
+            window(drawn, f"settings-{language}", f"settings.{language}.webp", radius=12)
+            window(drawn, f"sources-{language}", f"sources.{language}.webp", radius=12)
 
 
 if __name__ == "__main__":

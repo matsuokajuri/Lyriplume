@@ -282,6 +282,7 @@ public partial class MainWindow : Window
         // change (furigana adds space), so avoid re-styling every line here.
         UpdateOverlayHeight(true);
         _candidateWindow?.Refresh(selection);
+        UpdateSettingsSong();
         PlaybackDiagnostics.Write("lyrics.selection", new
         {
             selection.Track.Title,
@@ -400,8 +401,8 @@ public partial class MainWindow : Window
         FuriganaButton.SetResourceReference(
             System.Windows.Controls.Control.ForegroundProperty,
             _display.HasJapanese && _appearance.FuriganaEnabled
-                ? "AppleAccentBrush"
-                : "AppleOverlayToolbarTextBrush");
+                ? "AppleAccentTextBrush"
+                : "AppleOverlayTextBrush");
     }
 
     private async void PreviousButton_OnClick(object sender, RoutedEventArgs e) =>
@@ -418,6 +419,9 @@ public partial class MainWindow : Window
 
     private async void AdvanceButton_OnClick(object sender, RoutedEventArgs e) =>
         await AdjustPlaybackOffsetAsync(TimeSpan.FromMilliseconds(100));
+
+    private async void OffsetIndicator_OnClick(object sender, RoutedEventArgs e) =>
+        await RunOffsetCommandAsync(_coordinator.ResetPlaybackOffsetAsync);
 
     private Task AdjustPlaybackOffsetAsync(TimeSpan delta) =>
         RunOffsetCommandAsync(() => _coordinator.AdjustPlaybackOffsetAsync(delta));
@@ -443,11 +447,7 @@ public partial class MainWindow : Window
     private void UpdateOffsetIndicators()
     {
         var offset = _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero;
-        OffsetIndicator.SetMessage(
-            System.Windows.Controls.TextBlock.TextProperty, "overlay.offset", offset.TotalSeconds);
-        OffsetIndicator.Visibility = offset == TimeSpan.Zero
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        OffsetIndicator.SetMessage(ContentProperty, "settings.offset.value", offset.TotalSeconds);
         _settingsWindow?.UpdatePlaybackOffset(offset);
     }
 
@@ -459,14 +459,14 @@ public partial class MainWindow : Window
         _trayMenuWindow?.Close();
         var cursor = Forms.Cursor.Position;
         var workArea = Forms.Screen.FromPoint(cursor).WorkingArea;
+        var track = _coordinator.Playback.CurrentTrack;
         _trayMenuWindow = new TrayMenuWindow(
-            cursor.X,
-            cursor.Y,
-            workArea.Left,
-            workArea.Top,
-            workArea.Right,
-            workArea.Bottom);
-        _trayMenuWindow.OpenLyricsRequested += ShowLyricsFromTray;
+            new TrayMenuPlace(
+                cursor.X, cursor.Y, workArea.Left, workArea.Top, workArea.Right, workArea.Bottom),
+            new TrayMenuState(IsVisible, _isLocked, track?.Title, track?.Artist));
+        _trayMenuWindow.VisibilityRequested += ToggleVisibility;
+        _trayMenuWindow.LockRequested += () => SetLocked(!_isLocked);
+        _trayMenuWindow.SourcesRequested += OpenCandidateWindow;
         _trayMenuWindow.SettingsRequested += OpenSettingsWindow;
         _trayMenuWindow.ExitRequested += ExitApplication;
         _trayMenuWindow.Closed += (_, _) => _trayMenuWindow = null;
@@ -674,8 +674,8 @@ public partial class MainWindow : Window
         window.AutostartChangeRequested += SetAutostart;
         window.UpdateAutostart(_autostart.IsEnabled);
         UpdateAuthorizationStatus();
-        window.UpdatePlaybackOffset(
-            _coordinator.CurrentSelection?.PlaybackOffset ?? TimeSpan.Zero);
+        window.UpdateLyricsVisible(IsVisible);
+        UpdateSettingsSong();
         window.UpdateShowLyricsHotkey(
             _appearance.ShowLyricsHotkey,
             _showLyricsHotkeyError);
@@ -683,6 +683,9 @@ public partial class MainWindow : Window
         _services.PrepareWindow(window);
         window.Show();
     }
+
+    private void UpdateSettingsSong() => _settingsWindow?.UpdateCurrentSong(
+        _coordinator.Playback.CurrentTrack is null ? null : _coordinator.CurrentSelection);
 
     private void RebuildDisplayedLyrics()
     {
@@ -722,6 +725,7 @@ public partial class MainWindow : Window
     private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
     {
         _trayIcon.Text = UiText.Get("app.name");
+        UpdateSettingsSong();
         if (_message is not null)
         {
             ShowMessage(_message);
@@ -928,14 +932,11 @@ public partial class MainWindow : Window
 
     private void UpdateAuthorizationStatus()
     {
-        var isRejected = _coordinator.AppleMusic?.IsAuthorizationRejected == true;
-        _settingsWindow?.UpdateAppleMusicAuthorization(
-            new UiMessage(isRejected
-                ? "authorization.status.expired"
-                : _appleMusicTokenStore.HasToken
-                    ? "authorization.status.active"
-                    : "authorization.status.none"),
-            isRejected);
+        _settingsWindow?.UpdateAppleMusicAccess(_coordinator.AppleMusic?.IsAuthorizationRejected == true
+            ? AppleMusicAccess.Expired
+            : _appleMusicTokenStore.HasToken
+                ? AppleMusicAccess.Active
+                : AppleMusicAccess.None);
     }
 
     private void SetAutostart(bool enabled)
@@ -1052,9 +1053,9 @@ public partial class MainWindow : Window
     {
         if (!_isLocked)
         {
-            HoverBackground.Opacity = 1;
-            ToolbarPanel.Opacity = 1;
-            ToolbarPanel.IsHitTestVisible = true;
+            Fade(HoverBackground, 1);
+            Fade(Toolbar, 1);
+            Toolbar.IsHitTestVisible = true;
             LeftResizeThumb.Visibility = Visibility.Visible;
             RightResizeThumb.Visibility = Visibility.Visible;
         }
@@ -1064,12 +1065,18 @@ public partial class MainWindow : Window
 
     private void HideToolbar()
     {
-        HoverBackground.Opacity = 0;
-        ToolbarPanel.Opacity = 0;
-        ToolbarPanel.IsHitTestVisible = false;
+        Fade(HoverBackground, 0);
+        Fade(Toolbar, 0);
+        Toolbar.IsHitTestVisible = false;
         LeftResizeThumb.Visibility = Visibility.Collapsed;
         RightResizeThumb.Visibility = Visibility.Collapsed;
     }
+
+    private static void Fade(UIElement element, double opacity) => element.BeginAnimation(
+        OpacityProperty,
+        new System.Windows.Media.Animation.DoubleAnimation(
+            opacity,
+            SystemParameters.ClientAreaAnimation ? TimeSpan.FromMilliseconds(opacity > 0 ? 160 : 260) : TimeSpan.Zero));
 
     private void OverlayRoot_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -1086,13 +1093,22 @@ public partial class MainWindow : Window
         }
     }
 
-    private void LockButton_OnClick(object sender, RoutedEventArgs e)
+    private void LockButton_OnClick(object sender, RoutedEventArgs e) => SetLocked(true);
+
+    internal void SetLocked(bool locked)
     {
-        _isLocked = true;
-        HideToolbar();
+        _isLocked = locked;
         UnlockButton.Visibility = Visibility.Collapsed;
-        SetClickThrough(true);
-        _lockedHoverTimer.Start();
+        SetClickThrough(locked);
+        if (locked)
+        {
+            HideToolbar();
+            _lockedHoverTimer.Start();
+        }
+        else
+        {
+            _lockedHoverTimer.Stop();
+        }
     }
 
     /// <summary>
@@ -1106,6 +1122,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        _settingsWindow?.UpdateLyricsVisible(IsVisible);
         if (IsVisible)
         {
             _lyricTimer.Start();
@@ -1122,13 +1139,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UnlockButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        _isLocked = false;
-        _lockedHoverTimer.Stop();
-        UnlockButton.Visibility = Visibility.Collapsed;
-        SetClickThrough(false);
-    }
+    private void UnlockButton_OnClick(object sender, RoutedEventArgs e) => SetLocked(false);
 
     private void UpdateLockedHover()
     {
@@ -1214,7 +1225,7 @@ public partial class MainWindow : Window
     private static System.Drawing.Icon LoadApplicationIcon()
     {
         var resource = System.Windows.Application.GetResourceStream(
-            new Uri("pack://application:,,,/AppleMusicDesktopLyrics.App;component/Assets/AppIcon.ico", UriKind.Absolute));
+            new Uri("pack://application:,,,/AppleMusicDesktopLyrics.App;component/Assets/TrayIcon.ico", UriKind.Absolute));
         if (resource is null)
         {
             return (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();

@@ -12,6 +12,11 @@ internal static class AppThemeManager
     private static bool _initialized;
     private static bool? _appliedLightTheme;
 
+    public static bool IsLight => _appliedLightTheme == true;
+
+    /// <summary>Raised on the UI thread after the colors have changed.</summary>
+    public static event Action? Changed;
+
     public static void Initialize(ApplicationThemeMode mode)
     {
         if (!_initialized)
@@ -66,20 +71,21 @@ internal static class AppThemeManager
         if (_appliedLightTheme == useLightTheme)
         {
             // Every resource write invalidates resource lookups across all
-            // windows; skip the 34 writes when the theme did not change.
+            // windows; skip them when the theme did not change.
             return;
         }
 
         _appliedLightTheme = useLightTheme;
-        var colors = useLightTheme ? LightColors : DarkColors;
-        foreach (var (key, value) in colors)
+        foreach (var (key, dark, light) in Palette)
         {
             var brush = new SolidColorBrush(
                 (System.Windows.Media.Color)
-                System.Windows.Media.ColorConverter.ConvertFromString(value));
+                System.Windows.Media.ColorConverter.ConvertFromString(useLightTheme ? light : dark));
             brush.Freeze();
             application.Resources[key] = brush;
         }
+
+        Changed?.Invoke();
     }
 
     private static bool IsSystemLightTheme()
@@ -91,81 +97,38 @@ internal static class AppThemeManager
         return value is not int integer || integer != 0;
     }
 
-    private static readonly IReadOnlyDictionary<string, string> DarkColors =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["AppleBackgroundBrush"] = "#FF202020",
-            ["AppleSurfaceBrush"] = "#FF2D2D2D",
-            ["AppleSurfaceHoverBrush"] = "#FF383838",
-            ["AppleBorderBrush"] = "#FF454545",
-            ["AppleTextBrush"] = "#FFF5F5F7",
-            ["AppleSecondaryTextBrush"] = "#FFA8A8AD",
-            ["AppleCardBorderBrush"] = "#18000000",
-            ["AppleControlBrush"] = "#FF1F1F1F",
-            ["AppleControlHoverBrush"] = "#FF292929",
-            ["ApplePopupBrush"] = "#FF282828",
-            ["AppleSecondaryButtonBrush"] = "#FF3A3A3C",
-            ["AppleSecondaryButtonHoverBrush"] = "#FF4A4A4D",
-            ["ApplePressedBrush"] = "#FF555555",
-            ["AppleControlBorderHoverBrush"] = "#FF606064",
-            ["AppleItemHoverBrush"] = "#FF3A3A3A",
-            ["AppleSelectionBrush"] = "#FF3A3033",
-            ["AppleSelectedTextBrush"] = "#FFFFFFFF",
-            ["AppleSwatchBorderBrush"] = "#66FFFFFF",
-            ["AppleSliderTrackBrush"] = "#FF5A5A5E",
-            ["AppleScrollThumbBrush"] = "#70FFFFFF",
-            ["AppleScrollThumbHoverBrush"] = "#B0FFFFFF",
-            ["AppleToggleTrackBrush"] = "#FF555558",
-            ["AppleToggleBorderBrush"] = "#FF89898E",
-            ["AppleToolTipBrush"] = "#F22B2B2B",
-            ["AppleToolTipBorderBrush"] = "#FF505050",
-            ["AppleWindowBorderBrush"] = "#FF555555",
-            ["AppleMenuBrush"] = "#FA282828",
-            ["AppleScoreBadgeBrush"] = "#FF443238",
-            ["AppleScoreTextBrush"] = "#FFFF8AA1",
-            ["AppleOverlayBackgroundBrush"] = "#E6202020",
-            ["AppleOverlayBorderBrush"] = "#B34D4D4D",
-            ["AppleOverlayToolbarTextBrush"] = "#FFFFFFFF",
-            ["AppleOverlayToolbarHoverBrush"] = "#26FFFFFF",
-            ["AppleOverlayToolbarPressedBrush"] = "#42FFFFFF"
-        };
-
-    private static readonly IReadOnlyDictionary<string, string> LightColors =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["AppleBackgroundBrush"] = "#FFF5F5F7",
-            ["AppleSurfaceBrush"] = "#FFFFFFFF",
-            ["AppleSurfaceHoverBrush"] = "#FFECECEF",
-            ["AppleBorderBrush"] = "#FFD1D1D6",
-            ["AppleTextBrush"] = "#FF1D1D1F",
-            ["AppleSecondaryTextBrush"] = "#FF68686D",
-            ["AppleCardBorderBrush"] = "#14000000",
-            ["AppleControlBrush"] = "#FFFFFFFF",
-            ["AppleControlHoverBrush"] = "#FFF6F6F7",
-            ["ApplePopupBrush"] = "#FFFFFFFF",
-            ["AppleSecondaryButtonBrush"] = "#FFE9E9EB",
-            ["AppleSecondaryButtonHoverBrush"] = "#FFDDDDDF",
-            ["ApplePressedBrush"] = "#FFD0D0D3",
-            ["AppleControlBorderHoverBrush"] = "#FFA8A8AD",
-            ["AppleItemHoverBrush"] = "#FFEFEFF1",
-            ["AppleSelectionBrush"] = "#FFFDE8ED",
-            ["AppleSelectedTextBrush"] = "#FF1D1D1F",
-            ["AppleSwatchBorderBrush"] = "#33000000",
-            ["AppleSliderTrackBrush"] = "#FFC7C7CC",
-            ["AppleScrollThumbBrush"] = "#55000000",
-            ["AppleScrollThumbHoverBrush"] = "#88000000",
-            ["AppleToggleTrackBrush"] = "#FFD1D1D6",
-            ["AppleToggleBorderBrush"] = "#FFB8B8BD",
-            ["AppleToolTipBrush"] = "#F2FFFFFF",
-            ["AppleToolTipBorderBrush"] = "#FFD1D1D6",
-            ["AppleWindowBorderBrush"] = "#FFC8C8CC",
-            ["AppleMenuBrush"] = "#FAF9F9FA",
-            ["AppleScoreBadgeBrush"] = "#FFFDE8ED",
-            ["AppleScoreTextBrush"] = "#FFC51F46",
-            ["AppleOverlayBackgroundBrush"] = "#E6F5F5F7",
-            ["AppleOverlayBorderBrush"] = "#B3C8C8CC",
-            ["AppleOverlayToolbarTextBrush"] = "#FF1D1D1F",
-            ["AppleOverlayToolbarHoverBrush"] = "#16000000",
-            ["AppleOverlayToolbarPressedBrush"] = "#2A000000"
-        };
+    // Name, dark, light. What lies on top of something else is translucent, so that
+    // it fits every surface.
+    internal static readonly (string Key, string Dark, string Light)[] Palette =
+    [
+        ("AppleBackgroundBrush", "#FF1E1E20", "#FFF5F5F7"),
+        ("AppleSidebarBrush", "#FF28282B", "#FFE9E9EC"),
+        ("AppleGroupBrush", "#FF2A2A2D", "#FFFFFFFF"),
+        ("AppleGroupBorderBrush", "#0AFFFFFF", "#0F000000"),
+        ("AppleSeparatorBrush", "#14FFFFFF", "#14000000"),
+        ("AppleTextBrush", "#FFF5F5F7", "#FF1D1D1F"),
+        ("AppleSecondaryTextBrush", "#FF98989F", "#FF6E6E73"),
+        ("AppleAccentBrush", "#FFFA2D48", "#FFFA233B"),
+        ("AppleAccentTextBrush", "#FFFF5A6E", "#FFD70F2E"),
+        ("AppleAccentSoftBrush", "#2EFA2D48", "#1AFA233B"),
+        ("AppleWarningBrush", "#FFFF9F0A", "#FFB84600"),
+        ("AppleSuccessBrush", "#FF30D158", "#FF248A3D"),
+        ("AppleControlBrush", "#FF414145", "#FFEDEDF0"),
+        ("AppleControlBorderBrush", "#0AFFFFFF", "#0D000000"),
+        ("AppleHoverBrush", "#14FFFFFF", "#0D000000"),
+        ("ApplePressedBrush", "#24FFFFFF", "#1F000000"),
+        ("AppleSelectionBrush", "#1FFFFFFF", "#14000000"),
+        ("AppleFieldBrush", "#FF1B1B1D", "#FFFFFFFF"),
+        ("AppleFieldBorderBrush", "#24FFFFFF", "#29000000"),
+        ("AppleTrackBrush", "#FF4A4A4F", "#FFD8D8DC"),
+        ("AppleBadgeBrush", "#1AFFFFFF", "#0F000000"),
+        ("AppleScrollThumbBrush", "#FF8E8E93", "#FF8E8E93"),
+        ("ApplePopupBrush", "#FF2F2F33", "#FFFFFFFF"),
+        ("ApplePopupBorderBrush", "#24FFFFFF", "#1F000000"),
+        ("AppleOverlayBarBrush", "#F02C2C2F", "#F5FFFFFF"),
+        ("AppleOverlayBarBorderBrush", "#29FFFFFF", "#1F000000"),
+        ("AppleOverlayTextBrush", "#FFF5F5F7", "#FF1D1D1F"),
+        ("AppleOverlayHoverBrush", "#24FFFFFF", "#12000000"),
+        ("AppleOverlayPressedBrush", "#3DFFFFFF", "#24000000"),
+    ];
 }

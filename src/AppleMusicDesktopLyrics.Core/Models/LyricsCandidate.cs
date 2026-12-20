@@ -38,10 +38,13 @@ public sealed record LyricsCandidate(
         _ => Provider
     };
 
-    private string DurationText =>
-        $"{(int)Math.Round(DurationSeconds) / 60}:{(int)Math.Round(DurationSeconds) % 60:00}";
+    /// <summary>How closely the lyrics can follow the song.</summary>
+    public string TimingDisplayName => UiText.Get(!IsSynced
+        ? "source.timing.none"
+        : SyncedLyrics!.Contains("itunes:timing=\"Word\"", StringComparison.Ordinal)
+            ? "source.timing.word"
+            : "source.timing.line");
 
-    public string DisplayName =>
-        $"[{ProviderDisplayName}] {TrackName} — {ArtistName} · {DurationText}" +
-        $" · {UiText.Get(IsSynced ? "source.synced" : "source.unsynced")}";
+    public string DurationText =>
+        $"{(int)Math.Round(DurationSeconds) / 60}:{(int)Math.Round(DurationSeconds) % 60:00}";
 }

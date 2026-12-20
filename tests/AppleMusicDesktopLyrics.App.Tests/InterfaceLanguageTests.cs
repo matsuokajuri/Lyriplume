@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using AppleMusicDesktopLyrics.App.Controls;
 using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Tests;
@@ -26,7 +27,7 @@ public sealed class InterfaceLanguageTests
         var settings = new SettingsWindow(new LyricsAppearanceSettings());
         var sources = new CandidateWindow(fixture.Coordinator, fixture.Coordinator.CurrentSelection!);
         foreach (var window in new Window[]
-            { settings, sources, new AppleMusicAuthorizationWindow(true), new TrayMenuWindow(0, 0, -6000, -6000, -4000, -4000) })
+            { settings, sources, new AppleMusicAuthorizationWindow(true), new TrayMenuWindow(new TrayMenuPlace(0, 0, -6000, -6000, -4000, -4000), new TrayMenuState(true, false, "Title", "Artist")) })
         {
             // Also at the smallest size the window can have.
             foreach (var size in new[] { new Size(window.Width, window.Height), new Size(window.MinWidth, window.MinHeight) })
@@ -39,7 +40,16 @@ public sealed class InterfaceLanguageTests
 
                 await Ui.SettleAsync();
                 AssertNothingIsCutOff(window);
-                if (window == sources)
+                if (window == settings)
+                {
+                    var pages = settings.Find<Sidebar>("Pages");
+                    for (pages.SelectedIndex = 0; pages.SelectedIndex < pages.Items.Count - 1; pages.SelectedIndex++)
+                    {
+                        await Ui.SettleAsync();
+                        AssertNothingIsCutOff(window);
+                    }
+                }
+                else if (window == sources)
                 {
                     var toggle = sources.Find<Button>("CustomToggleButton");
                     Ui.Click(toggle);
@@ -69,7 +79,8 @@ public sealed class InterfaceLanguageTests
 
         InterfaceLanguage.Apply("en");
         await Ui.SettleAsync();
-        Assert.Contains(Texts(window), text => text.Contains("NetEase Cloud Music") && text.EndsWith("Synced"));
+        Assert.Contains(Texts(window), text => text == "By line");
+        Assert.Contains("NetEase Cloud Music", Texts(window));
         Assert.DoesNotContain(Texts(window), text => text.Contains("网易云音乐") || text.Contains("匹配"));
         Assert.NotNull(window.Find<ListBox>("CandidateList").SelectedItem);
         window.Close();

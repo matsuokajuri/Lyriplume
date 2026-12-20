@@ -26,7 +26,7 @@ Floating lyrics for Apple Music on Windows: word by word, with furigana and duet
 - **Duets**: when two people sing different words at once, both lines are highlighted.
 - **Interludes**: three dots that light up one after another, as in Apple Music.
 - **Several sources**: Apple Music, LRCLIB, QQ Music, Kugou, NetEase Cloud Music and Musixmatch. The best match is chosen automatically; you can pick another or search with your own title, and your choice is remembered for each song.
-- **Your look**: size, colors, outline, shadow and opacity, with a separate font for each lyrics language, and conversion between Simplified and Traditional Chinese.
+- **Your look**: size, colors, outline, shadow and opacity, with a live preview; a separate font for each lyrics language, and conversion between Simplified and Traditional Chinese.
 - **Out of the way**: lock the lyrics so that clicks pass through, start with Windows and wait for music in the background, or bring the lyrics back with a shortcut.
 - **Five interface languages**: English, 简体中文, 繁體中文, 日本語, 한국어.
 
@@ -42,13 +42,13 @@ The installer is not signed, so Windows may say that it “protected your PC”.
 
 <img src="docs/images/overlay.webp" alt="The buttons that appear when the pointer is over the lyrics" width="620">
 
-Move the pointer over the lyrics for the buttons. From left to right: previous, play/pause, next, lyrics 0.1 s later and earlier, furigana, choose lyrics source, settings, lock, hide.
+Move the pointer over the lyrics for the buttons. From left to right: previous, play/pause, next, lyrics 0.1 s later and earlier, furigana, choose lyrics, settings, lock, hide.
 
 - Drag the lyrics to move them, or their left and right edges to change the width.
 - While locked, clicks go through the lyrics. Point at them and click the lock in the middle to unlock.
 - When hidden, double-click the tray icon or press `Ctrl + Alt + D` to show them again. If that types a character on your keyboard, another key is used by default; see or change it in Settings.
 
-| Settings | Choosing lyrics |
+| Settings | Choose Lyrics |
 | --- | --- |
 | <img src="docs/images/settings.en.webp" alt="The settings window"> | <img src="docs/images/sources.en.webp" alt="The window for choosing a lyrics source"> |
 
@@ -56,7 +56,7 @@ Move the pointer over the lyrics for the buttons. From left to right: previous, 
 
 The app works without this, using the other sources. Word-by-word effects and furigana as sung need access with your own Apple Music subscription:
 
-1. Open Settings → Apple Music lyrics access → Manage access.
+1. Open Settings → Apple Music → Manage Access.
 2. Follow the steps there to copy `media-user-token` from a browser signed in to `music.apple.com`.
 
 You get a notification when it expires; just do it again. `media-user-token` works like a password: do not give it to anyone or paste it into an issue.
@@ -67,10 +67,10 @@ You get a notification when it expires; just do it again. `media-user-token` wor
 Only songs that Apple Music has timed by word do, about half of those sampled. Others are highlighted line by line.
 
 **The lyrics are early or late.**
-For a few songs the lyrics themselves are off. Adjust them with `-0.1s` and `+0.1s`; this is remembered for the song.
+For a few songs the lyrics themselves are off. Adjust them with the − and + buttons; this is remembered for the song.
 
 **The lyrics are wrong or missing.**
-Pick another version under “Choose lyrics source”, or try “Custom search” with another title or artist.
+Pick another version under “Choose Lyrics”, or try “Custom Search” there with another title or artist.
 
 **Does it work with iTunes, Spotify or Apple Music on the web?**
 No, only with the Apple Music app from the Microsoft Store.

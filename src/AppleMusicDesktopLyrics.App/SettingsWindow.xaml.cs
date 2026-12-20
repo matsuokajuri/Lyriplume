@@ -1,73 +1,54 @@
 using System.ComponentModel;
-using System.Globalization;
+using System.Diagnostics;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
+using AppleMusicDesktopLyrics.App.Controls;
 using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
-using Brush = System.Windows.Media.Brush;
 using Button = System.Windows.Controls.Button;
 using ComboBox = System.Windows.Controls.ComboBox;
-using Color = System.Windows.Media.Color;
-using ColorConverter = System.Windows.Media.ColorConverter;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
-using TextBox = System.Windows.Controls.TextBox;
-using Brushes = System.Windows.Media.Brushes;
 
 namespace AppleMusicDesktopLyrics.App;
 
+/// <summary>Whether lyrics can be had from Apple Music.</summary>
+public enum AppleMusicAccess
+{
+    None,
+    Active,
+    Expired
+}
+
 public partial class SettingsWindow : Window
 {
-    private static readonly string[] PaletteColors =
-    [
-        "#FFFFFFFF", "#FFD4D4D8", "#FFA1A1AA", "#FF71717A",
-        "#FF3F3F46", "#FF27272A", "#FF18181B", "#FF09090B",
-        "#FFFF6F8E", "#FFFA2D55", "#FFEF4444", "#FFF97316",
-        "#FFF59E0B", "#FFEAB308", "#FF84CC16", "#FF22C55E",
-        "#FF10B981", "#FF14B8A6", "#FF06B6D4", "#FF0EA5E9",
-        "#FF3B82F6", "#FF6366F1", "#FF8B5CF6", "#FFA855F7",
-        "#FFD946EF", "#FFEC4899", "#FFF8FAFC", "#FF7DD3FC",
-        "#FFC4B5FD", "#FFF0ABFC", "#FFFDA4AF", "#FFD64B1C2A"
-    ];
-
     private bool _isLoading = true;
     private bool _isCapturingHotkey;
     private LyricsAppearanceSettings _settings;
-    private TextBox? _activeColorBox;
 
     public SettingsWindow(LyricsAppearanceSettings settings)
     {
         _settings = settings.Normalize();
         InitializeComponent();
-        _ = new WindowTransition(this, AnimatedRoot);
-        BuildColorPalette();
+        WindowFrame.Apply(this, captionHeight: 44);
+        // Small screens, or a large scale.
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height - 24);
 
-        var fontFamilies = Fonts.SystemFontFamilies
-            .Select(font => font.Source)
-            .Distinct(StringComparer.CurrentCultureIgnoreCase)
-            .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
-        FontFamilyBox.ItemsSource = fontFamilies;
-        SimplifiedChineseFontBox.ItemsSource = fontFamilies;
-        TraditionalChineseFontBox.ItemsSource = fontFamilies;
-        JapaneseFontBox.ItemsSource = fontFamilies;
-        EnglishFontBox.ItemsSource = fontFamilies;
-        KoreanFontBox.ItemsSource = fontFamilies;
         SetOptions(ChineseConversionBox,
             new(ChineseLyricsConversionMode.Unchanged, "settings.conversion.unchanged"),
             new(ChineseLyricsConversionMode.Simplified, "settings.conversion.simplified"),
             new(ChineseLyricsConversionMode.Traditional, "settings.conversion.traditional"));
-        SetOptions(ThemeModeBox,
-            new(ApplicationThemeMode.System, "settings.followWindows"),
-            new(ApplicationThemeMode.Light, "settings.theme.light"),
-            new(ApplicationThemeMode.Dark, "settings.theme.dark"));
         // Languages are named in themselves, whatever the one in use.
         SetOptions(UiLanguageBox,
             [new(UiText.FollowWindows, "settings.followWindows"),
                 .. UiText.Languages.Select(tag => new Option(tag, null, UiText.NameOf(tag)))]);
+        var version = Assembly.GetExecutingAssembly()
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0];
+        VersionText.SetMessage(TextBlock.TextProperty, "about.version", version ?? string.Empty);
         PropertyChangedEventManager.AddHandler(UiText.Current, OnLanguageChanged, nameof(UiText.Language));
         LoadSettingsIntoControls();
+        UpdateCurrentSong(null);
         _isLoading = false;
         Closed += (_, _) =>
         {
@@ -95,8 +76,42 @@ public partial class SettingsWindow : Window
     public event Action? HotkeyCaptureCancelled;
     public event Action<string>? ShowLyricsHotkeyChangeRequested;
 
-    public void UpdatePlaybackOffset(TimeSpan offset) =>
+    private ComboBox[] FontBoxes =>
+    [
+        FontFamilyBox, SimplifiedChineseFontBox, TraditionalChineseFontBox, JapaneseFontBox, EnglishFontBox, KoreanFontBox
+    ];
+
+    /// <summary>Shows the song whose lyrics are on the desktop, or that there is
+    /// none.</summary>
+    public void UpdateCurrentSong(LyricsSelection? selection)
+    {
+        SongPanel.IsEnabled = selection is not null;
+        SongPanel.Opacity = selection is null ? 0.4 : 1;
+        if (selection is null)
+        {
+            SongTitleText.SetMessage(TextBlock.TextProperty, "settings.song.none");
+            SongDetailText.SetMessage(TextBlock.TextProperty, "settings.song.none.hint");
+        }
+        else
+        {
+            SongTitleText.Text = selection.Track.Title;
+            SongDetailText.Text = selection.Track.Album is { Length: > 0 } album
+                ? $"{selection.Track.Artist} — {album}"
+                : selection.Track.Artist;
+        }
+
+        SongSourceRow.Hint = selection?.Selected is { } lyrics
+            ? $"{lyrics.ProviderDisplayName} · {lyrics.TimingDisplayName}"
+            : UiText.Get("settings.song.noLyrics");
+        RestoreAutomaticButton.IsEnabled = selection?.IsRememberedChoice == true;
+        UpdatePlaybackOffset(selection?.PlaybackOffset ?? TimeSpan.Zero);
+    }
+
+    public void UpdatePlaybackOffset(TimeSpan offset)
+    {
         OffsetText.SetMessage(TextBlock.TextProperty, "settings.offset.value", offset.TotalSeconds);
+        ResetOffsetButton.Visibility = offset == TimeSpan.Zero ? Visibility.Hidden : Visibility.Visible;
+    }
 
     public void UpdateFuriganaEnabled(bool enabled)
     {
@@ -104,16 +119,28 @@ public partial class SettingsWindow : Window
         _isLoading = true;
         FuriganaToggle.IsChecked = enabled;
         _isLoading = false;
+        ShowPreviews();
     }
 
     public void UpdateAutostart(bool enabled) => AutostartToggle.IsChecked = enabled;
 
-    public void UpdateAppleMusicAuthorization(UiMessage status, bool needsAttention)
+    public void UpdateLyricsVisible(bool visible) => LyricsVisibleToggle.IsChecked = visible;
+
+    public void UpdateAppleMusicAccess(AppleMusicAccess access)
     {
-        AuthorizationStatusText.SetMessage(TextBlock.TextProperty, status);
-        AuthorizationStatusText.SetResourceReference(
-            TextBlock.ForegroundProperty,
-            needsAttention ? "AppleAccentBrush" : "AppleSecondaryTextBrush");
+        AccountPage.SetMessage(SidebarItem.DetailProperty, access switch
+        {
+            AppleMusicAccess.Active => "authorization.short.active",
+            AppleMusicAccess.Expired => "authorization.short.expired",
+            _ => "authorization.short.none"
+        });
+        AuthorizationRow.SetMessage(SettingRow.HintProperty, access switch
+        {
+            AppleMusicAccess.Active => "authorization.status.active",
+            AppleMusicAccess.Expired => "authorization.status.expired",
+            _ => "authorization.status.none"
+        });
+        AuthorizationRow.NeedsAttention = AccountPage.NeedsAttention = access == AppleMusicAccess.Expired;
     }
 
     public void UpdateShowLyricsHotkey(string value, UiMessage? error = null)
@@ -129,39 +156,58 @@ public partial class SettingsWindow : Window
 
     private void ShowHotkeyStatus(UiMessage status, bool needsAttention = false)
     {
-        HotkeyStatusText.SetMessage(TextBlock.TextProperty, status);
-        HotkeyStatusText.SetResourceReference(
-            TextBlock.ForegroundProperty,
-            needsAttention ? "AppleAccentBrush" : "AppleSecondaryTextBrush");
+        HotkeyRow.SetMessage(SettingRow.HintProperty, status);
+        HotkeyRow.NeedsAttention = needsAttention;
     }
 
     private void LoadSettingsIntoControls()
     {
-        CurrentFontBox.Text = _settings.CurrentFontSize.ToString("0", CultureInfo.InvariantCulture);
-        NextFontBox.Text = _settings.NextFontSize.ToString("0", CultureInfo.InvariantCulture);
+        CurrentFontSlider.Value = _settings.CurrentFontSize;
+        NextFontSlider.Value = _settings.NextFontSize;
         CurrentOpacitySlider.Value = _settings.CurrentOpacity;
         NextOpacitySlider.Value = _settings.NextOpacity;
-        CurrentColorBox.Text = _settings.CurrentColor;
-        NextColorBox.Text = _settings.NextColor;
-        StrokeColorBox.Text = _settings.StrokeColor;
-        SelectFont(FontFamilyBox, _settings.FontFamily);
-        SelectFont(SimplifiedChineseFontBox, _settings.SimplifiedChineseFontFamily);
-        SelectFont(TraditionalChineseFontBox, _settings.TraditionalChineseFontFamily);
-        SelectFont(JapaneseFontBox, _settings.JapaneseFontFamily);
-        SelectFont(EnglishFontBox, _settings.EnglishFontFamily);
-        SelectFont(KoreanFontBox, _settings.KoreanFontFamily);
+        CurrentColorWell.Value = _settings.CurrentColor;
+        NextColorWell.Value = _settings.NextColor;
+        StrokeColorWell.Value = _settings.StrokeColor;
+        LoadFonts();
         ChineseConversionBox.SelectedValue = _settings.ChineseConversionMode;
         FuriganaToggle.IsChecked = _settings.FuriganaEnabled;
         WordByWordToggle.IsChecked = _settings.WordByWordEnabled;
         WordMotionToggle.IsChecked = _settings.WordMotionEnabled;
-
         StrokeToggle.IsChecked = _settings.StrokeEnabled;
-        StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
+        StrokeThicknessSlider.Value = _settings.StrokeThickness;
         ShadowToggle.IsChecked = _settings.ShadowEnabled;
         ThemeModeBox.SelectedValue = _settings.ThemeMode;
         UiLanguageBox.SelectedValue = _settings.UiLanguage;
         UpdateShowLyricsHotkey(_settings.ShowLyricsHotkey);
-        UpdateColorPreviews();
+        ShowPreviews();
+    }
+
+    private void LoadFonts()
+    {
+        var installed = FontChoice.GetInstalled();
+        var chosen = new[]
+        {
+            _settings.FontFamily, _settings.SimplifiedChineseFontFamily, _settings.TraditionalChineseFontFamily,
+            _settings.JapaneseFontFamily, _settings.EnglishFontFamily, _settings.KoreanFontFamily
+        };
+        foreach (var (box, font) in FontBoxes.Zip(chosen))
+        {
+            // One that has been removed from the computer stays as it was chosen.
+            box.ItemsSource = installed.Any(choice => IsSame(choice, font))
+                ? installed
+                : [new FontChoice(font, font), .. installed];
+            box.SelectedItem = box.Items.Cast<FontChoice>().First(choice => IsSame(choice, font));
+        }
+
+        static bool IsSame(FontChoice choice, string font) =>
+            string.Equals(choice.Source, font, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ShowPreviews()
+    {
+        AppearancePreview.Show(_settings);
+        DisplayPreview.Show(_settings);
     }
 
     private void HotkeyBox_OnGotKeyboardFocus(
@@ -209,23 +255,16 @@ public partial class SettingsWindow : Window
         }
 
         _isCapturingHotkey = false;
-        _settings = (_settings with
-        {
-            ShowLyricsHotkey = gesture.CanonicalText
-        }).Normalize();
-        HotkeyBox.Text = gesture.DisplayText;
-        ShowHotkeyStatus(new UiMessage("hotkey.enabling"));
-        ShowLyricsHotkeyChangeRequested?.Invoke(_settings.ShowLyricsHotkey);
+        ChangeHotkey(gesture);
         Keyboard.ClearFocus();
     }
 
-    private void ResetHotkeyButton_OnClick(object sender, RoutedEventArgs e)
+    private void ResetHotkeyButton_OnClick(object sender, RoutedEventArgs e) =>
+        ChangeHotkey(GlobalHotkeyGesture.Default);
+
+    private void ChangeHotkey(GlobalHotkeyGesture gesture)
     {
-        var gesture = GlobalHotkeyGesture.Default;
-        _settings = (_settings with
-        {
-            ShowLyricsHotkey = gesture.CanonicalText
-        }).Normalize();
+        _settings = (_settings with { ShowLyricsHotkey = gesture.CanonicalText }).Normalize();
         HotkeyBox.Text = gesture.DisplayText;
         ShowLyricsHotkeyChangeRequested?.Invoke(_settings.ShowLyricsHotkey);
     }
@@ -238,62 +277,7 @@ public partial class SettingsWindow : Window
     }
 
     private void AppearanceControl_OnChanged(object sender, RoutedEventArgs e) => PublishSettings();
-    private void ColorBox_OnLostFocus(object sender, RoutedEventArgs e) => PublishSettings();
-    private void NumericTextBox_OnLostFocus(object sender, RoutedEventArgs e) => PublishSettings();
-
-    private void ColorBox_OnKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            PublishSettings();
-            Keyboard.ClearFocus();
-        }
-    }
-
-    private void NumericTextBox_OnKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            PublishSettings();
-            Keyboard.ClearFocus();
-        }
-    }
-
-    private void NumericTextBox_OnPreviewTextInput(object sender, TextCompositionEventArgs e) =>
-        e.Handled = e.Text.Any(character => !char.IsDigit(character) && character is not '.' and not ',');
-
-    private void CurrentFontDecrease_OnClick(object sender, RoutedEventArgs e) =>
-        AdjustNumeric(CurrentFontBox, -1, 18, 64, "0", _settings.CurrentFontSize);
-
-    private void CurrentFontIncrease_OnClick(object sender, RoutedEventArgs e) =>
-        AdjustNumeric(CurrentFontBox, 1, 18, 64, "0", _settings.CurrentFontSize);
-
-    private void NextFontDecrease_OnClick(object sender, RoutedEventArgs e) =>
-        AdjustNumeric(NextFontBox, -1, 10, 42, "0", _settings.NextFontSize);
-
-    private void NextFontIncrease_OnClick(object sender, RoutedEventArgs e) =>
-        AdjustNumeric(NextFontBox, 1, 10, 42, "0", _settings.NextFontSize);
-
-    private void StrokeThicknessDecrease_OnClick(object sender, RoutedEventArgs e) =>
-        AdjustNumeric(StrokeThicknessBox, -0.25, 0.25, 5, "0.00", _settings.StrokeThickness);
-
-    private void StrokeThicknessIncrease_OnClick(object sender, RoutedEventArgs e) =>
-        AdjustNumeric(StrokeThicknessBox, 0.25, 0.25, 5, "0.00", _settings.StrokeThickness);
-
-    private void AdjustNumeric(
-        TextBox textBox,
-        double delta,
-        double minimum,
-        double maximum,
-        string format,
-        double fallback)
-    {
-        var value = Math.Clamp(ReadNumber(textBox, fallback) + delta, minimum, maximum);
-        textBox.Text = value.ToString(format, CultureInfo.InvariantCulture);
-        PublishSettings();
-        textBox.Focus();
-        textBox.SelectAll();
-    }
+    private void ColorWell_OnValueChanged(object? sender, EventArgs e) => PublishSettings();
 
     private void PublishSettings()
     {
@@ -304,146 +288,41 @@ public partial class SettingsWindow : Window
 
         _settings = (_settings with
         {
-            CurrentFontSize = ReadNumber(CurrentFontBox, _settings.CurrentFontSize),
-            NextFontSize = ReadNumber(NextFontBox, _settings.NextFontSize),
-            CurrentColor = CurrentColorBox.Text,
-            NextColor = NextColorBox.Text,
+            CurrentFontSize = CurrentFontSlider.Value,
+            NextFontSize = NextFontSlider.Value,
+            CurrentColor = CurrentColorWell.Value,
+            NextColor = NextColorWell.Value,
             CurrentOpacity = CurrentOpacitySlider.Value,
             NextOpacity = NextOpacitySlider.Value,
-            FontFamily = FontFamilyBox.SelectedItem as string ?? FontFamilyBox.Text,
-            SimplifiedChineseFontFamily = ReadFont(
-                SimplifiedChineseFontBox,
-                _settings.SimplifiedChineseFontFamily),
-            TraditionalChineseFontFamily = ReadFont(
-                TraditionalChineseFontBox,
-                _settings.TraditionalChineseFontFamily),
+            FontFamily = ReadFont(FontFamilyBox, _settings.FontFamily),
+            SimplifiedChineseFontFamily = ReadFont(SimplifiedChineseFontBox, _settings.SimplifiedChineseFontFamily),
+            TraditionalChineseFontFamily = ReadFont(TraditionalChineseFontBox, _settings.TraditionalChineseFontFamily),
             JapaneseFontFamily = ReadFont(JapaneseFontBox, _settings.JapaneseFontFamily),
             EnglishFontFamily = ReadFont(EnglishFontBox, _settings.EnglishFontFamily),
             KoreanFontFamily = ReadFont(KoreanFontBox, _settings.KoreanFontFamily),
-            ChineseConversionMode = ChineseConversionBox.SelectedValue
-                is ChineseLyricsConversionMode conversionMode
-                    ? conversionMode
-                    : _settings.ChineseConversionMode,
+            ChineseConversionMode = ChineseConversionBox.SelectedValue is ChineseLyricsConversionMode conversionMode
+                ? conversionMode
+                : _settings.ChineseConversionMode,
             FuriganaEnabled = FuriganaToggle.IsChecked == true,
             WordByWordEnabled = WordByWordToggle.IsChecked == true,
             WordMotionEnabled = WordMotionToggle.IsChecked == true,
             StrokeEnabled = StrokeToggle.IsChecked == true,
-            StrokeThickness = ReadNumber(StrokeThicknessBox, _settings.StrokeThickness),
-            StrokeColor = StrokeColorBox.Text,
+            StrokeThickness = StrokeThicknessSlider.Value,
+            StrokeColor = StrokeColorWell.Value,
             ShadowEnabled = ShadowToggle.IsChecked == true,
             ThemeMode = ThemeModeBox.SelectedValue is ApplicationThemeMode themeMode
                 ? themeMode
                 : _settings.ThemeMode,
             UiLanguage = UiLanguageBox.SelectedValue as string ?? _settings.UiLanguage
         }).Normalize();
-
-        _isLoading = true;
-        CurrentFontBox.Text = _settings.CurrentFontSize.ToString("0", CultureInfo.InvariantCulture);
-        NextFontBox.Text = _settings.NextFontSize.ToString("0", CultureInfo.InvariantCulture);
-        StrokeThicknessBox.Text = _settings.StrokeThickness.ToString("0.00", CultureInfo.InvariantCulture);
-        CurrentColorBox.Text = _settings.CurrentColor;
-        NextColorBox.Text = _settings.NextColor;
-        StrokeColorBox.Text = _settings.StrokeColor;
-        UpdateColorPreviews();
-        _isLoading = false;
+        ShowPreviews();
         SettingsChanged?.Invoke(_settings);
     }
 
-    private static void SelectFont(ComboBox comboBox, string fontFamily)
-    {
-        comboBox.SelectedItem = fontFamily;
-        if (comboBox.SelectedItem is null)
-        {
-            comboBox.Text = fontFamily;
-        }
-    }
-
     private static string ReadFont(ComboBox comboBox, string fallback) =>
-        comboBox.SelectedItem as string
-        ?? (string.IsNullOrWhiteSpace(comboBox.Text) ? fallback : comboBox.Text);
+        (comboBox.SelectedItem as FontChoice)?.Source ?? fallback;
 
-    private static double ReadNumber(TextBox textBox, double fallback)
-    {
-        var value = textBox.Text.Trim().Replace(',', '.');
-        return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result)
-            ? result
-            : fallback;
-    }
-
-    private void BuildColorPalette()
-    {
-        foreach (var color in PaletteColors)
-        {
-            var button = new Button
-            {
-                Width = 28,
-                Height = 28,
-                Margin = new Thickness(2.5),
-                Background = ParseBrush(color),
-                Tag = color,
-                ToolTip = color,
-                Style = (Style)FindResource("WinUIColorSwatchButtonStyle")
-            };
-            button.Click += PaletteColor_OnClick;
-            ColorPaletteGrid.Children.Add(button);
-        }
-    }
-
-    private void CurrentColorPreview_OnClick(object sender, RoutedEventArgs e) =>
-        OpenColorPicker(CurrentColorBox, CurrentColorPreview);
-
-    private void NextColorPreview_OnClick(object sender, RoutedEventArgs e) =>
-        OpenColorPicker(NextColorBox, NextColorPreview);
-
-    private void StrokeColorPreview_OnClick(object sender, RoutedEventArgs e) =>
-        OpenColorPicker(StrokeColorBox, StrokeColorPreview);
-
-    private void OpenColorPicker(TextBox target, Button placementTarget)
-    {
-        _activeColorBox = target;
-        ColorPickerPopup.PlacementTarget = placementTarget;
-        ColorPickerPopup.IsOpen = true;
-    }
-
-    private void PaletteColor_OnClick(object sender, RoutedEventArgs e)
-    {
-        if (_activeColorBox is null || sender is not Button { Tag: string color })
-        {
-            return;
-        }
-
-        _activeColorBox.Text = color;
-        ColorPickerPopup.IsOpen = false;
-        PublishSettings();
-    }
-
-    private void UpdateColorPreviews()
-    {
-        CurrentColorPreview.Background = ParseBrush(_settings.CurrentColor);
-        NextColorPreview.Background = ParseBrush(_settings.NextColor);
-        StrokeColorPreview.Background = ParseBrush(_settings.StrokeColor);
-    }
-
-    private static Brush ParseBrush(string value)
-    {
-        try
-        {
-            return new SolidColorBrush((Color)ColorConverter.ConvertFromString(value));
-        }
-        catch (FormatException)
-        {
-            return Brushes.Transparent;
-        }
-    }
-
-    private void TitleBar_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ButtonState == MouseButtonState.Pressed)
-        {
-            DragMove();
-        }
-    }
-
+    private void MinimizeButton_OnClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) => Close();
     private void DelayLargeButton_OnClick(object sender, RoutedEventArgs e) =>
         OffsetAdjustmentRequested?.Invoke(TimeSpan.FromMilliseconds(-500));
@@ -470,6 +349,9 @@ public partial class SettingsWindow : Window
     private void AuthorizationButton_OnClick(object sender, RoutedEventArgs e) =>
         AuthorizationRequested?.Invoke();
 
+    private void Link_OnClick(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo((string)((Button)sender).Tag) { UseShellExecute = true });
+
     private static void SetOptions(ComboBox comboBox, params Option[] options)
     {
         comboBox.ItemsSource = options;
@@ -479,11 +361,16 @@ public partial class SettingsWindow : Window
 
     private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
     {
-        foreach (var option in new[] { ChineseConversionBox, ThemeModeBox, UiLanguageBox }
+        foreach (var option in new[] { ChineseConversionBox, UiLanguageBox }
             .SelectMany(comboBox => comboBox.ItemsSource.Cast<Option>()))
         {
             option.Refresh();
         }
+
+        var wasLoading = _isLoading;
+        _isLoading = true;
+        LoadFonts();
+        _isLoading = wasLoading;
     }
 
     /// <summary>A choice of a list, with a text of the interface or a fixed name.</summary>

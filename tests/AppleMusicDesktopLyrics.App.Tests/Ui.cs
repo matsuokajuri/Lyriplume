@@ -157,6 +157,7 @@ internal static class Ui
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         AppThemeManager.SetMode(ApplicationThemeMode.Dark);
         InterfaceLanguage.Apply("zh-Hans");
+        WindowFrame.UsesBackdrop = false;
     }
 }
 

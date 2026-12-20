@@ -36,6 +36,9 @@ internal static class InterfaceLanguage
         var resources = System.Windows.Application.Current.Resources;
         resources["AppleFontFamily"] = new FontFamily("Segoe UI Variable Text, Segoe UI, " + font);
         resources["AppleTitleFontFamily"] = new FontFamily("Segoe UI Variable Display, Segoe UI, " + font);
+        // The Chinese fonts have nothing between regular and bold, which is too heavy
+        // for small headings.
+        resources["AppleHeaderWeight"] = language.StartsWith("zh") ? FontWeights.Normal : FontWeights.SemiBold;
         resources["AppleLanguage"] = XmlLanguage.GetLanguage(language);
     }
 

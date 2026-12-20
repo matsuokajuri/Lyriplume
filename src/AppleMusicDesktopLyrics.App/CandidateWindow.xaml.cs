@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using AppleMusicDesktopLyrics.Core.Localization;
 using AppleMusicDesktopLyrics.Core.Models;
 using AppleMusicDesktopLyrics.Core.Services;
@@ -10,8 +12,6 @@ namespace AppleMusicDesktopLyrics.App;
 
 public partial class CandidateWindow : Window
 {
-    private const double ClosedMinHeight = 420;
-    private const double CustomFormHeight = 140;
     private readonly LyricsCoordinator _coordinator;
     private string _fingerprint = string.Empty;
     private TrackMetadata _track;
@@ -20,14 +20,28 @@ public partial class CandidateWindow : Window
     private bool _showsCustomResults;
     // Result of the last re-match, shown with the hint until the track changes.
     private UiMessage? _rematchNote;
+    // Follows the song in the lyrics being looked at.
+    private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private PreviewLine[] _previewLines = [];
+
+    // ScrollViewer cannot be animated itself.
+    private static readonly DependencyProperty PreviewOffsetProperty = DependencyProperty.Register(
+        "PreviewOffset", typeof(double), typeof(CandidateWindow), new PropertyMetadata(0.0, (window, change) =>
+            ((CandidateWindow)window).PreviewScroll.ScrollToVerticalOffset((double)change.NewValue)));
 
     public CandidateWindow(LyricsCoordinator coordinator, LyricsSelection selection)
     {
         _coordinator = coordinator;
         _track = selection.Track;
         InitializeComponent();
-        _ = new WindowTransition(this, AnimatedRoot);
-        Closed += (_, _) => CancelCustomSearch();
+        WindowFrame.Apply(this, captionHeight: 48);
+        Closed += (_, _) =>
+        {
+            _previewTimer.Stop();
+            CancelCustomSearch();
+        };
+        _previewTimer.Tick += (_, _) => FollowSong();
+        _previewTimer.Start();
         PropertyChangedEventManager.AddHandler(UiText.Current, OnLanguageChanged, nameof(UiText.Language));
         UpdateCustomForm();
         Refresh(selection);
@@ -70,12 +84,8 @@ public partial class CandidateWindow : Window
 
     private void ShowSelection(LyricsSelection selection)
     {
-        CandidateList.ItemsSource = selection.Candidates;
-        CandidateList.SelectedItem = selection.Selected is null
-            ? null
-            : selection.Candidates.FirstOrDefault(candidate =>
-                candidate.Provider == selection.Selected.Provider
-                && candidate.ProviderId == selection.Selected.ProviderId);
+        ListVersions(selection.Candidates, selection.Selected, marksBest: true);
+        AutomaticButton.IsEnabled = selection.IsRememberedChoice;
         var hint = new UiMessage(selection switch
         {
             { Selected: null } => "candidates.hint.none",
@@ -84,6 +94,88 @@ public partial class CandidateWindow : Window
         });
         HintText.SetMessage(TextBlock.TextProperty, 
             _rematchNote is null ? hint : new UiMessage("common.sentences", _rematchNote, hint));
+    }
+
+    private void ListVersions(
+        IReadOnlyList<LyricsCandidate> candidates, LyricsCandidate? inUse, bool marksBest)
+    {
+        var rows = candidates
+            .Select((candidate, index) => new CandidateRow(
+                candidate,
+                candidate.Provider == inUse?.Provider && candidate.ProviderId == inUse.ProviderId,
+                marksBest && index == 0 && candidate.IsSynced))
+            .ToArray();
+        CandidateList.ItemsSource = rows;
+        CandidateList.SelectedItem = rows.FirstOrDefault(row => row.IsInUse);
+        if (rows.Length == 0)
+        {
+            ShowPreview(null);
+        }
+    }
+
+    private void CandidateList_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        ShowPreview((CandidateList.SelectedItem as CandidateRow)?.Candidate);
+
+    private void ShowPreview(LyricsCandidate? candidate)
+    {
+        UseButton.IsEnabled = candidate is not null;
+        _previewLines = candidate is null
+            ? []
+            : _coordinator.Parser.Parse(candidate)
+                .Where(line => !string.IsNullOrWhiteSpace(line.Text))
+                .Select(line => new PreviewLine(line.Text, candidate.IsSynced ? line.Start : TimeSpan.MaxValue))
+                .ToArray();
+        PreviewLines.ItemsSource = _previewLines;
+        PreviewEmptyText.Visibility = _previewLines.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ScrollPreviewTo(0, animate: false);
+        FollowSong(animate: false);
+    }
+
+    private void FollowSong(bool animate = true)
+    {
+        var position = _coordinator.Playback.CurrentTrack is null
+            ? TimeSpan.MinValue
+            : _coordinator.Playback.GetCurrentPosition();
+        var current = _previewLines.LastOrDefault(line => line.Start <= position);
+        if (current is null or { IsCurrent: true })
+        {
+            return;
+        }
+
+        foreach (var line in _previewLines)
+        {
+            line.IsCurrent = line == current;
+        }
+
+        // Not while it is being read or scrolled.
+        if (PreviewScroll.IsMouseOver)
+        {
+            return;
+        }
+
+        PreviewLines.UpdateLayout();
+        if (PreviewLines.ItemContainerGenerator.ContainerFromItem(current) is FrameworkElement shown)
+        {
+            var place = shown.TranslatePoint(new System.Windows.Point(0, shown.ActualHeight / 2), PreviewLines).Y;
+            ScrollPreviewTo(place - PreviewScroll.ViewportHeight * 0.4, animate);
+        }
+    }
+
+    private void ScrollPreviewTo(double offset, bool animate)
+    {
+        var target = Math.Clamp(offset, 0, Math.Max(0, PreviewScroll.ScrollableHeight));
+        BeginAnimation(PreviewOffsetProperty, null);
+        SetValue(PreviewOffsetProperty, PreviewScroll.VerticalOffset);
+        if (!animate || !SystemParameters.ClientAreaAnimation)
+        {
+            PreviewScroll.ScrollToVerticalOffset(target);
+            return;
+        }
+
+        BeginAnimation(PreviewOffsetProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(450))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut }
+        });
     }
 
     private async void RematchButton_OnClick(object sender, RoutedEventArgs e)
@@ -150,11 +242,6 @@ public partial class CandidateWindow : Window
             return;
         }
 
-        // Grow by the height of the form, so that the list keeps its room.
-        // Setting MinHeight can already change Height.
-        var height = Height + (open ? CustomFormHeight : -CustomFormHeight);
-        MinHeight = ClosedMinHeight + (open ? CustomFormHeight : 0);
-        ResizeWithinScreen(height);
         CustomPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         CustomToggleButton.SetMessage(ContentProperty,
             open ? "candidates.customClose" : "common.customSearch");
@@ -163,28 +250,6 @@ public partial class CandidateWindow : Window
             Dispatcher.BeginInvoke(() => CustomTitleBox.Focus(),
                 System.Windows.Threading.DispatcherPriority.Input);
         }
-    }
-
-    private void ResizeWithinScreen(double height)
-    {
-        if (!IsLoaded)
-        {
-            Height = height;
-            return;
-        }
-
-        if (WindowState != WindowState.Normal)
-        {
-            return;
-        }
-
-        var area = System.Windows.Forms.Screen.FromHandle(
-            new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea;
-        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleY;
-        var top = area.Top / scale;
-        var bottom = area.Bottom / scale;
-        Height = Math.Max(MinHeight, Math.Min(height, bottom - top));
-        Top = Math.Max(top, Math.Min(Top, bottom - Height));
     }
 
     /// <summary>Leaves the custom search and lists the track's own versions.</summary>
@@ -291,9 +356,9 @@ public partial class CandidateWindow : Window
         if (result is { Candidates.Count: > 0 })
         {
             _showsCustomResults = true;
-            CandidateList.ItemsSource = result.Candidates;
+            ListVersions(result.Candidates, inUse: null, marksBest: false);
             CandidateList.SelectedIndex = 0;
-            CandidateList.ScrollIntoView(result.Candidates[0]);
+            CandidateList.ScrollIntoView(CandidateList.SelectedItem);
             HintText.SetMessage(TextBlock.TextProperty, 
                 result.IsComplete ? "candidates.custom.found" : "candidates.custom.foundPartial",
                 result.Candidates.Count);
@@ -314,7 +379,7 @@ public partial class CandidateWindow : Window
 
     private async Task UseSelectedAsync()
     {
-        if (CandidateList.SelectedItem is not LyricsCandidate candidate)
+        if (CandidateList.SelectedItem is not CandidateRow { Candidate: var candidate })
         {
             return;
         }
@@ -342,14 +407,6 @@ public partial class CandidateWindow : Window
         }
 
         Close();
-    }
-
-    private void TitleBar_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ButtonState == MouseButtonState.Pressed)
-        {
-            DragMove();
-        }
     }
 
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) => Close();

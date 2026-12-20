@@ -21,7 +21,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\AppIcon.ico" />
+    <Resource Include="Assets\AppTile.png" />
+    <Resource Include="Assets\TrayIcon.ico" />
   </ItemGroup>
 
   <ItemGroup>

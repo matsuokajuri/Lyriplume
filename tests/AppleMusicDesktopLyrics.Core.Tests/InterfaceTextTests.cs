@@ -54,7 +54,7 @@ public sealed partial class InterfaceTextTests
             var note = new UiMessage("candidates.rematch.complete", 3);
             var both = new UiMessage("common.sentences", note, new UiMessage("candidates.form.ready"));
             Assert.Equal("Every source was searched again. Versions found: 3. Empty fields are ignored.", both.ToString());
-            Assert.Equal("Offset +0.3s", new UiMessage("overlay.offset", 0.3).ToString());
+            Assert.Equal("+0.3 s", new UiMessage("settings.offset.value", 0.3).ToString());
 
             UiText.Current.Use("zh-Hans");
             UiText.Current.Use("zh-Hans");

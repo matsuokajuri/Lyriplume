@@ -3,37 +3,47 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:AppleMusicDesktopLyrics.App"
         Title="{local:Text tray.title}"
-        Width="174" Height="108"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
-        WindowStartupLocation="Manual" Deactivated="Window_OnDeactivated"
+        Background="Transparent" AllowsTransparency="True"
+        Deactivated="Window_OnDeactivated" KeyDown="Window_OnKeyDown"
         FontFamily="{DynamicResource AppleFontFamily}"
-        Language="{DynamicResource AppleLanguage}">
+        Language="{DynamicResource AppleLanguage}"
+        ResizeMode="NoResize" ShowInTaskbar="False" SizeToContent="WidthAndHeight" Topmost="True"
+        UseLayoutRounding="True" WindowStartupLocation="Manual" WindowStyle="None">
     <Window.Resources>
-        <Style x:Key="TrayMenuButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="30" />
-            <Setter Property="Margin" Value="3,1" />
-            <Setter Property="Padding" Value="9,0" />
+        <Style x:Key="MenuItem" TargetType="Button">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="FontSize" Value="13" />
             <Setter Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ItemBackground" Background="{TemplateBinding Background}"
-                                CornerRadius="5">
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="Center" />
+                        <Border x:Name="Row" Background="Transparent" CornerRadius="5">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource IconText}" Foreground="{TemplateBinding Foreground}"
+                                           Text="{TemplateBinding Tag}" />
+                                <TextBlock Grid.Column="1" Margin="0,0,18,0" VerticalAlignment="Center"
+                                           Text="{TemplateBinding Content}" />
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ItemBackground" Property="Background" Value="{DynamicResource AppleItemHoverBrush}" />
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource AppleAccentBrush}" />
+                                <Setter Property="Foreground" Value="White" />
+                            </MultiTrigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource AppleAccentBrush}" />
+                                <Setter Property="Foreground" Value="White" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="ItemBackground" Property="Background" Value="{DynamicResource ApplePressedBrush}" />
+                                <Setter TargetName="Row" Property="Opacity" Value="0.8" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -41,36 +51,25 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <Border Margin="4" Background="{DynamicResource AppleMenuBrush}" BorderBrush="{DynamicResource AppleToolTipBorderBrush}"
-            BorderThickness="1" CornerRadius="8">
-        <Border.Effect>
-            <DropShadowEffect Color="Black" BlurRadius="12" ShadowDepth="4" Opacity="0.42" />
-        </Border.Effect>
-        <StackPanel Margin="1">
-            <Button Style="{StaticResource TrayMenuButtonStyle}" Click="OpenLyricsButton_OnClick">
-                <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AppleTextBrush}"
-                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Text="&#xE8A7;" />
-                    <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Text="{local:Text tray.open}" />
-                </Grid>
-            </Button>
-            <Button Style="{StaticResource TrayMenuButtonStyle}" Click="SettingsButton_OnClick">
-                <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AppleTextBrush}"
-                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Text="&#xE713;" />
-                    <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Text="{local:Text common.settings}" />
-                </Grid>
-            </Button>
-            <Button Style="{StaticResource TrayMenuButtonStyle}" Click="ExitButton_OnClick">
-                <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource AppleTextBrush}"
-                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Text="&#xE7E8;" />
-                    <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Text="{local:Text tray.exit}" />
-                </Grid>
-            </Button>
+
+    <Border MinWidth="236" MaxWidth="330" Style="{StaticResource PopupSurface}">
+        <StackPanel KeyboardNavigation.DirectionalNavigation="Cycle">
+            <StackPanel x:Name="SongPanel" Margin="10,5,10,0">
+                <TextBlock x:Name="SongTitleText" Style="{StaticResource HeaderText}" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="SongArtistText" Margin="0,1,0,0" Style="{StaticResource CaptionText}"
+                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                <Border Height="1" Margin="0,8,0,5" Background="{DynamicResource AppleSeparatorBrush}" />
+            </StackPanel>
+            <Button x:Name="VisibilityButton" Style="{StaticResource MenuItem}" Click="VisibilityButton_OnClick" />
+            <Button x:Name="LockButton" Style="{StaticResource MenuItem}" Click="LockButton_OnClick" />
+            <Border Height="1" Margin="10,5" Background="{DynamicResource AppleSeparatorBrush}" />
+            <Button x:Name="SourcesButton" Style="{StaticResource MenuItem}" Tag="&#xE8FD;" Click="SourcesButton_OnClick"
+                    Content="{local:Text common.chooseSource}" />
+            <Button Style="{StaticResource MenuItem}" Tag="&#xE713;" Click="SettingsButton_OnClick"
+                    Content="{local:Text common.settings}" />
+            <Border Height="1" Margin="10,5" Background="{DynamicResource AppleSeparatorBrush}" />
+            <Button Style="{StaticResource MenuItem}" Tag="&#xE7E8;" Click="ExitButton_OnClick"
+                    Content="{local:Text tray.exit}" />
         </StackPanel>
     </Border>
 </Window>
