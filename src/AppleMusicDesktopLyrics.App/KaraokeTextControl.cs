@@ -35,7 +35,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     // A line without word timing gets no smaller than this to fit.
     private const double MinimumFit = 0.5;
     // Word motion: how far a sung word rises (relative to the font size) and how
-    // much it swells while sung.
+    // much it swells while sung. With the swell it goes slightly out of focus.
     private const double RiseRatio = 0.07;
     private const double SwellScale = 0.06;
     private readonly VisualCollection _pieceVisuals;
@@ -265,8 +265,9 @@ public sealed class KaraokeTextControl : FrameworkElement
     }
 
     /// <summary>How the separately moving pieces of the line are shown.</summary>
-    internal IReadOnlyList<(WordPiece Piece, double Rise, double Scale, double Glow)> PieceStates =>
-        _pieces?.Select(piece => (piece.Piece, piece.Rise, piece.Scale, piece.Glow?.Level ?? 0)).ToArray() ?? [];
+    internal IReadOnlyList<(WordPiece Piece, double Rise, double Scale, double Softness, double Glow)> PieceStates =>
+        _pieces?.Select(piece => (
+            piece.Piece, piece.Rise, piece.Scale, piece.Text?.Softness ?? 0, piece.Glow?.Level ?? 0)).ToArray() ?? [];
 
     /// <summary>Where the sung part ends, or null when the line is not being
     /// revealed.</summary>
@@ -375,6 +376,7 @@ public sealed class KaraokeTextControl : FrameworkElement
                 ? WordMotion.Evaluate(_words, piece.Piece, _revealPosition)
                 : (0, 0, 0);
             piece.Move(rise * riseDistance, 1 + SwellScale * emphasis);
+            piece.Text?.Soften(emphasis);
             piece.Glow?.Show(glow, edge / piece.Fit, RevealFeather / piece.Fit);
         }
     }
@@ -592,6 +594,7 @@ public sealed class KaraokeTextControl : FrameworkElement
 
             var visual = new ContainerVisual();
             WordGlow? glow = null;
+            WordText? wordText = null;
             if (RevealPart == RevealPart.Glow)
             {
                 glow = new WordGlow(
@@ -602,6 +605,12 @@ public sealed class KaraokeTextControl : FrameworkElement
             }
             else
             {
+                wordText = new WordText(Draw, FontSize, pixelsPerDip);
+                visual.Children.Add(wordText.Visual);
+            }
+
+            DrawingVisual Draw()
+            {
                 var text = new DrawingVisual();
                 using var context = text.RenderOpen();
                 context.DrawGeometry(BaseBrush, pen, baseGeometry);
@@ -610,7 +619,7 @@ public sealed class KaraokeTextControl : FrameworkElement
                     context.DrawGeometry(BaseBrush, rubyPen, rubyGeometry);
                 }
 
-                visual.Children.Add(text);
+                return text;
             }
 
             var bounds = baseGeometry.Bounds;
@@ -618,7 +627,7 @@ public sealed class KaraokeTextControl : FrameworkElement
                 ? new Point(0, 0)
                 : new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
             _pieceVisuals.Add(visual);
-            pieces.Add(new PieceVisual(piece, visual, center, fit, glow));
+            pieces.Add(new PieceVisual(piece, visual, center, fit, wordText, glow));
         }
 
         _pieces = [.. pieces];
@@ -783,10 +792,12 @@ public sealed class KaraokeTextControl : FrameworkElement
         private readonly MatrixTransform _transform = new();
         private readonly Point _center;
 
-        public PieceVisual(WordPiece piece, ContainerVisual visual, Point center, double fit, WordGlow? glow)
+        public PieceVisual(
+            WordPiece piece, ContainerVisual visual, Point center, double fit, WordText? text, WordGlow? glow)
         {
             Piece = piece;
             Fit = fit;
+            Text = text;
             Glow = glow;
             _center = center;
             visual.Transform = _transform;
@@ -795,6 +806,7 @@ public sealed class KaraokeTextControl : FrameworkElement
 
         public WordPiece Piece { get; }
         public double Fit { get; }
+        public WordText? Text { get; }
         public WordGlow? Glow { get; }
         public double Rise { get; private set; } = double.NaN;
         public double Scale { get; private set; } = double.NaN;

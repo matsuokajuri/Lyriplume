@@ -65,6 +65,47 @@ public sealed class KaraokeTextControlTests
     });
 
     [Fact]
+    public Task TheWordBeingSungIsSlightlyOutOfFocus() => Ui.RunAsync(async () =>
+    {
+        // Both show the same at rest and swell alike; only the second word is sung.
+        var control = Control("la shine", Word(10, 10.2, 0, 2), Word(11, 13, 3, 5));
+        var host = Host(control);
+        var window = await Ui.ShowAsync(host, 720, 60);
+        double[] Softness(double at)
+        {
+            control.SetReveal(TimeSpan.FromSeconds(at));
+            window.UpdateLayout();
+            return control.PieceStates.Select(piece => piece.Softness).ToArray();
+        }
+
+        // Pixels that are neither background nor text: the edges.
+        (int Text, int Edges) Count()
+        {
+            var pixels = Ui.Capture(host);
+            return (pixels.Count((x, y) => pixels.Brightness(x, y) > 240),
+                pixels.Count((x, y) => pixels.Brightness(x, y) is > 12 and < 200));
+        }
+
+        Assert.Equal([0d, 0d], Softness(9));
+        Assert.Equal([0d, 1d], Softness(12.9));
+        var sung = Count();
+        Assert.Equal([0d, 0d], Softness(14));
+        var sharp = Count();
+        Assert.True(sung.Edges > sharp.Edges * 1.15, $"{sung.Edges} soft pixels, {sharp.Edges} without.");
+        // Only a little, and the text is as bright as before.
+        Assert.True(sung.Edges < sharp.Edges * 3, $"{sung.Edges} soft pixels, {sharp.Edges} without.");
+        Assert.True(sung.Text > sharp.Text * 0.9, $"{sung.Text} bright pixels, {sharp.Text} without.");
+
+        // It comes and goes without a step.
+        var all = Enumerable.Range(0, 90).Select(step => Softness(11 + step * 0.03)[1]).ToArray();
+        Assert.All(all.Zip(all.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, -0.2, 0.3));
+
+        control.WordMotionEnabled = false;
+        Assert.Equal([0d, 0d], Softness(12));
+        window.Close();
+    });
+
+    [Fact]
     public Task TheLightFollowsTheSungPartAndFadesSlowly() => Ui.RunAsync(async () =>
     {
         // A quick word, then one held for two seconds.
