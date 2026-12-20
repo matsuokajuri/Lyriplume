@@ -22,9 +22,9 @@ internal sealed class WordGlow
     // The far light comes from slightly thicker letters; thin ones would blur to nothing.
     private const double FarThickness = 0.14;
     // The letters keep their color, so that they still differ from those not sung yet.
-    private const double CoreOpacity = 0.12;
-    private const double NearOpacity = 0.42;
-    private const double FarOpacity = 0.55;
+    private const double CoreOpacity = 0.08;
+    private const double NearOpacity = 0.22;
+    private const double FarOpacity = 0.26;
 
     private readonly ContainerVisual _visual = new() { Opacity = 0 };
     private readonly Geometry _letters;
