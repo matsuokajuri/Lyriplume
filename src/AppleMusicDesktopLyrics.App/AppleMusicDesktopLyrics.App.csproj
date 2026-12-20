@@ -22,4 +22,8 @@
     <Resource Include="Assets\AppIcon.ico" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="AppleMusicDesktopLyrics.App.Tests" />
+  </ItemGroup>
+
 </Project>

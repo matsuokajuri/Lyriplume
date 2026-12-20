@@ -20,26 +20,22 @@ public partial class MainWindow : Window
     private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
 
-    private readonly LyricsCoordinator _coordinator = new(
-        new AppleMusicPlaybackSource(new AppleMusicProgressPositionObserver(),
-            new AppleMusicAudioActivityObserver()));
-    private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore = new();
-    private readonly LyricsAppearanceSettingsStore _appearanceStore = new();
-    private readonly OverlayPlacementStore _placementStore = new();
-    private readonly AutostartRegistration _autostart = new();
-    private readonly LyricsLanguageService _lyricsLanguageService = new();
-    private readonly JapaneseFuriganaService _furiganaService = new();
+    private readonly OverlayServices _services;
+    private readonly LyricsCoordinator _coordinator;
+    private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore;
+    private readonly LyricsAppearanceSettingsStore _appearanceStore;
+    private readonly OverlayPlacementStore _placementStore;
+    private readonly AutostartRegistration _autostart;
+    private readonly LyricsDisplayBuilder _displayBuilder = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly DispatcherTimer _lockedHoverTimer;
     private readonly System.Drawing.Icon _appIcon;
     private readonly Forms.NotifyIcon _trayIcon;
-    private readonly List<LyricsDisplayEntry> _displayEntries = [];
     private CandidateWindow? _candidateWindow;
     private SettingsWindow? _settingsWindow;
     private TrayMenuWindow? _trayMenuWindow;
     private LyricsAppearanceSettings _appearance = new();
-    // What the two lyric rows show over time (see LyricsStaging).
-    private IReadOnlyList<LyricsStage> _stages = [];
+    private LyricsDisplay _display = LyricsDisplay.Empty;
     private int _displayedStage = int.MinValue;
     private bool _isLocked;
     private bool _clickThroughEnabled;
@@ -51,7 +47,6 @@ public partial class MainWindow : Window
     private HwndSource? _windowSource;
     private GlobalHotkeyGesture? _registeredShowLyricsHotkey;
     private string? _showLyricsHotkeyError;
-    private bool _hasJapaneseLyrics;
     private DispatcherTimer? _transientMessageTimer;
     private DispatcherTimer? _saveAppearanceTimer;
     private bool? _shownPlayingState;
@@ -61,7 +56,18 @@ public partial class MainWindow : Window
     private bool _waitsForMusic;
 
     public MainWindow(bool startInBackground = false)
+        : this(startInBackground, OverlayServices.CreateDefault())
     {
+    }
+
+    internal MainWindow(bool startInBackground, OverlayServices services)
+    {
+        _services = services;
+        _coordinator = services.Coordinator;
+        _appleMusicTokenStore = services.TokenStore;
+        _appearanceStore = services.AppearanceStore;
+        _placementStore = services.PlacementStore;
+        _autostart = services.Autostart;
         _waitsForMusic = startInBackground;
         PlaybackDiagnostics.StartFromEnvironment();
         PlaybackDiagnostics.Write("app.start", new { frontend = "wpf" });
@@ -95,7 +101,7 @@ public partial class MainWindow : Window
         {
             Text = "Apple Music 桌面歌词",
             Icon = _appIcon,
-            Visible = true
+            Visible = services.UsesSystemUi
         };
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ToggleVisibility);
         _trayIcon.MouseUp += (_, args) =>
@@ -141,7 +147,7 @@ public partial class MainWindow : Window
         {
             // Kuromoji loads its dictionaries on first use, which would otherwise
             // stall the UI thread when the first Japanese song is shown.
-            _ = Task.Run(() => _furiganaService.CreateSegments("日本語の歌詞"));
+            _ = Task.Run(_displayBuilder.WarmUp);
         }
 
         LyricsViewport.ShowMessage("正在连接 Apple Music…");
@@ -154,7 +160,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await _coordinator.InitializeAsync();
+            await _services.ConnectAsync();
             if (_coordinator.CurrentSelection is null)
             {
                 LyricsViewport.ShowMessage("请先在 Apple Music 中播放一首歌");
@@ -248,8 +254,7 @@ public partial class MainWindow : Window
         _transientMessageTimer = null;
         _displayedStage = int.MinValue;
         _lastLyricsPosition = null;
-        _displayEntries.Clear();
-        _hasJapaneseLyrics = false;
+        _display = LyricsDisplay.Empty;
         Title = $"{selection.Track.Title} — {selection.Track.Artist}" +
             (selection.Selected is null
                 ? string.Empty
@@ -263,14 +268,14 @@ public partial class MainWindow : Window
         }
         else
         {
-            BuildDisplayEntries(selection);
-            if (_displayEntries.Count == 0)
+            _display = _displayBuilder.Build(selection.Lines, selection.Track.Duration, _appearance);
+            if (_display.Entries.Count == 0)
             {
                 LyricsViewport.ShowMessage("这个歌词版本没有可显示的内容，可在“切换歌词”中换一个");
             }
             else
             {
-                ShowDisplayEntries();
+                LyricsViewport.SetLines(_display.Entries.Select(entry => entry.ToDisplayLine()));
                 UpdateCurrentLine();
             }
         }
@@ -303,7 +308,7 @@ public partial class MainWindow : Window
         }
 
         var selection = _coordinator.CurrentSelection;
-        if (selection is null || selection.Lines.Count == 0 || _displayEntries.Count == 0)
+        if (selection is null || selection.Lines.Count == 0 || _display.Entries.Count == 0)
         {
             return;
         }
@@ -314,8 +319,8 @@ public partial class MainWindow : Window
         var previousLyricsPosition = _lastLyricsPosition;
         _lastLyricsPosition = lyricsPosition;
         var position = lyricsPosition;
-        var stageIndex = LyricsStaging.Find(_stages, position);
-        var stage = _stages[stageIndex];
+        var stageIndex = LyricsStaging.Find(_display.Stages, position);
+        var stage = _display.Stages[stageIndex];
         var now = Stopwatch.GetTimestamp();
         if (PlaybackDiagnostics.Enabled
             && (_lastDiagnosticsSampleTimestamp == 0
@@ -331,7 +336,7 @@ public partial class MainWindow : Window
                 resolvedIndex = stage.Top,
                 resolvedStage = stageIndex,
                 displayedStage = _displayedStage,
-                resolvedLineStartMilliseconds = _displayEntries[stage.Top].Start.TotalMilliseconds
+                resolvedLineStartMilliseconds = _display.Entries[stage.Top].Start.TotalMilliseconds
             });
         }
 
@@ -358,7 +363,7 @@ public partial class MainWindow : Window
             lowerIsSung = stage.BottomIsSung,
             lyricsPositionMilliseconds = lyricsPosition.TotalMilliseconds,
             animationPositionMilliseconds = position.TotalMilliseconds,
-            lineStartMilliseconds = _displayEntries[stage.Top].Start.TotalMilliseconds,
+            lineStartMilliseconds = _display.Entries[stage.Top].Start.TotalMilliseconds,
             positionDeltaMilliseconds = positionDelta.TotalMilliseconds,
             isTimelineDiscontinuity,
             animate = shouldAnimate
@@ -368,123 +373,11 @@ public partial class MainWindow : Window
         LyricsViewport.UpdatePlayback(lyricsPosition, isPlaying);
     }
 
-    private void ShowDisplayEntries() =>
-        LyricsViewport.SetLines(_displayEntries.Select(entry =>
-            new LyricsDisplayLine(
-                entry.Text,
-                entry.Language,
-                entry.FuriganaSegments,
-                entry.Words)
-            {
-                Interlude = entry is { IsInterlude: true, End: { } end }
-                    ? (entry.Start, end)
-                    : null
-            }));
-
-    private void BuildDisplayEntries(LyricsSelection selection)
-    {
-        if (selection.Lines.Count == 0)
-        {
-            return;
-        }
-
-        var languageProfile = _lyricsLanguageService.Analyze(selection.Lines);
-        _hasJapaneseLyrics = languageProfile.OverallLanguage == LyricsLanguage.Japanese
-            || languageProfile.LineLanguages.Contains(LyricsLanguage.Japanese);
-        var interludeLanguage = LyricsLanguageService.ResolveDisplayLanguage(
-            languageProfile.OverallLanguage,
-            _appearance.ChineseConversionMode);
-        var firstStart = selection.Lines[0].Start;
-        if (firstStart > TimeSpan.Zero)
-        {
-            _displayEntries.Add(new LyricsDisplayEntry(
-                TimeSpan.Zero,
-                firstStart >= InterludeMotion.MinimumDuration ? string.Empty : "♪",
-                interludeLanguage,
-                End: firstStart,
-                IsInterlude: firstStart >= InterludeMotion.MinimumDuration));
-        }
-
-        var sungUntil = TimeSpan.Zero;
-        for (var index = 0; index < selection.Lines.Count; index++)
-        {
-            var line = selection.Lines[index];
-            var detectedLanguage = languageProfile.LineLanguages[index];
-            var displayLanguage = LyricsLanguageService.ResolveDisplayLanguage(
-                detectedLanguage,
-                _appearance.ChineseConversionMode);
-            var displayText = _lyricsLanguageService.ConvertForDisplay(
-                line.Text,
-                detectedLanguage,
-                _appearance.ChineseConversionMode);
-            IReadOnlyList<FuriganaSegment>? furiganaSegments = null;
-            if (_appearance.FuriganaEnabled
-                && displayLanguage == LyricsLanguage.Japanese)
-            {
-                var generated = _furiganaService.CreateSegments(
-                    displayText,
-                    displayText.Length == line.Text.Length ? line.Readings : null);
-                if (generated.Any(segment => segment.HasReading))
-                {
-                    furiganaSegments = generated;
-                }
-            }
-
-            // Word ranges index the source text. Display conversion that changes
-            // the length (some phrase conversions) falls back to whole-line
-            // highlighting for that line.
-            var words = _appearance.WordByWordEnabled
-                && line.Words is { Count: > 0 }
-                && displayText.Length == line.Text.Length
-                    ? LyricWordSplitter.Split(line.Text, line.Words)
-                    : null;
-            _displayEntries.Add(new LyricsDisplayEntry(
-                line.Start,
-                displayText,
-                displayLanguage,
-                furiganaSegments,
-                words,
-                line.End,
-                line.Singer));
-
-            var nextStart = index + 1 < selection.Lines.Count
-                ? selection.Lines[index + 1].Start
-                : selection.Track.Duration;
-            // Another voice can still be singing an earlier line.
-            var lineEnd = line.End ?? nextStart;
-            sungUntil = lineEnd > sungUntil ? lineEnd : sungUntil;
-            if (nextStart - sungUntil >= InterludeMotion.MinimumDuration)
-            {
-                _displayEntries.Add(new LyricsDisplayEntry(
-                    sungUntil,
-                    string.Empty,
-                    interludeLanguage,
-                    End: nextStart,
-                    IsInterlude: true));
-            }
-        }
-
-        _stages = LyricsStaging.Build(_displayEntries
-            .Select(entry => new StagedLine(entry.Start, entry.End, entry.Singer))
-            .ToArray());
-        if (PlaybackDiagnostics.Enabled)
-        {
-            PlaybackDiagnostics.Write("lyrics.language", new
-            {
-                overallLanguage = languageProfile.OverallLanguage.ToString(),
-                conversionMode = _appearance.ChineseConversionMode.ToString(),
-                lineLanguages = languageProfile.LineLanguages
-                    .GroupBy(language => language)
-                    .ToDictionary(group => group.Key.ToString(), group => group.Count())
-            });
-        }
-    }
-
     private void ChooseButton_OnClick(object sender, RoutedEventArgs e) => OpenCandidateWindow();
 
     private void FuriganaButton_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!_hasJapaneseLyrics)
+        if (!_display.HasJapanese)
         {
             return;
         }
@@ -502,15 +395,15 @@ public partial class MainWindow : Window
 
     private void UpdateFuriganaButtonState()
     {
-        FuriganaButton.IsEnabled = _hasJapaneseLyrics;
-        FuriganaButton.ToolTip = !_hasJapaneseLyrics
+        FuriganaButton.IsEnabled = _display.HasJapanese;
+        FuriganaButton.ToolTip = !_display.HasJapanese
             ? "仅在日语歌词中可用"
             : _appearance.FuriganaEnabled
                 ? "隐藏振假名"
                 : "显示振假名";
         FuriganaButton.SetResourceReference(
             System.Windows.Controls.Control.ForegroundProperty,
-            _hasJapaneseLyrics && _appearance.FuriganaEnabled
+            _display.HasJapanese && _appearance.FuriganaEnabled
                 ? "AppleAccentBrush"
                 : "AppleOverlayToolbarTextBrush");
     }
@@ -591,6 +484,11 @@ public partial class MainWindow : Window
         var handle = new WindowInteropHelper(this).Handle;
         _windowSource = HwndSource.FromHwnd(handle);
         _windowSource?.AddHook(WindowMessageHook);
+        if (!_services.UsesSystemUi)
+        {
+            return;
+        }
+
         _showLyricsHotkeyError = TryRegisterShowLyricsHotkey(
             _appearance.ShowLyricsHotkey,
             out var error)
@@ -793,9 +691,8 @@ public partial class MainWindow : Window
         }
 
         _displayedStage = int.MinValue;
-        _displayEntries.Clear();
-        BuildDisplayEntries(selection);
-        ShowDisplayEntries();
+        _display = _displayBuilder.Build(selection.Lines, selection.Track.Duration, _appearance);
+        LyricsViewport.SetLines(_display.Entries.Select(entry => entry.ToDisplayLine()));
         UpdateCurrentLine();
     }
 
@@ -1024,19 +921,9 @@ public partial class MainWindow : Window
     /// screen.</summary>
     private void RestorePosition()
     {
-        // The process is system DPI aware, so one factor converts every screen.
-        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var workArea = SystemParameters.WorkArea;
+        var screens = _services.GetScreens(this);
         (Left, Top) = OverlayPlacement.Resolve(
-            _placement,
-            ActualWidth,
-            ActualHeight,
-            Forms.Screen.AllScreens.Select(screen => new ScreenArea(
-                screen.Bounds.Left / scale,
-                screen.Bounds.Top / scale,
-                screen.Bounds.Right / scale,
-                screen.Bounds.Bottom / scale)),
-            new ScreenArea(workArea.Left, workArea.Top, workArea.Right, workArea.Bottom));
+            _placement, ActualWidth, ActualHeight, screens.Screens, screens.PrimaryWorkArea);
     }
 
     private void SavePosition()
@@ -1278,7 +1165,7 @@ public partial class MainWindow : Window
     private static System.Drawing.Icon LoadApplicationIcon()
     {
         var resource = System.Windows.Application.GetResourceStream(
-            new Uri("pack://application:,,,/Assets/AppIcon.ico", UriKind.Absolute));
+            new Uri("pack://application:,,,/AppleMusicDesktopLyrics.App;component/Assets/AppIcon.ico", UriKind.Absolute));
         if (resource is null)
         {
             return (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
@@ -1309,7 +1196,7 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e) => DisposeResources();
 
-    private void DisposeResources()
+    internal void DisposeResources()
     {
         if (_disposed)
         {
@@ -1355,14 +1242,4 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-    private sealed record LyricsDisplayEntry(
-        TimeSpan Start,
-        string Text,
-        LyricsLanguage Language,
-        IReadOnlyList<FuriganaSegment>? FuriganaSegments = null,
-        IReadOnlyList<LyricWord>? Words = null,
-        TimeSpan? End = null,
-        string? Singer = null,
-        bool IsInterlude = false);
 }

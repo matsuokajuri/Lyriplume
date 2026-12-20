@@ -78,8 +78,11 @@ internal sealed class InterludeDotsControl : FrameworkElement
     public void Show(TimeSpan position) =>
         Apply(InterludeMotion.Evaluate(_start, _end, position));
 
+    internal InterludeState Shown { get; private set; } = new(1, 1, 0, 0, 0);
+
     private void Apply(InterludeState state)
     {
+        Shown = state;
         _scale.ScaleX = state.Scale;
         _scale.ScaleY = state.Scale;
         _group.Opacity = state.Opacity;

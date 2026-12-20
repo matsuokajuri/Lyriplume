@@ -1,0 +1,174 @@
+using System.Globalization;
+using System.Windows.Controls;
+using System.Windows.Media;
+using AppleMusicDesktopLyrics.Core.Models;
+
+namespace AppleMusicDesktopLyrics.App.Tests;
+
+/// <summary>How a single line of lyrics is drawn.</summary>
+public sealed class KaraokeTextControlTests
+{
+    private static readonly LyricWord[] English =
+    [
+        Word(10, 10.4, 0, 5), Word(10.4, 11, 6, 6), Word(11.2, 12.5, 13, 5)
+    ];
+
+    [Theory]
+    [InlineData("Hello bright world", "0-5 6-6 13-5")]
+    [InlineData("夜空に光る", "0-1 1-1 2-1 3-2")]
+    public Task WordsDrawnSeparatelyLineUpWithTheWholeLine(string text, string ranges) => Ui.RunAsync(async () =>
+    {
+        var words = ranges.Split(' ').Select(range => range.Split('-').Select(int.Parse).ToArray())
+            .Select((range, index) => Word(index, index + 1, range[0], range[1])).ToArray();
+        var whole = await DrawAsync(Control(text));
+        var separate = await DrawAsync(Control(text, words));
+
+        var ink = whole.Count((x, y) => whole.Brightness(x, y) > 120);
+        var different = whole.Count((x, y) => Math.Abs(whole.Brightness(x, y) - separate.Brightness(x, y)) > 60);
+        Assert.True(ink > 500, $"Only {ink} text pixels.");
+        Assert.True(different <= ink / 50, $"{different} of {ink} text pixels differ.");
+    });
+
+    [Fact]
+    public Task SungWordsRiseOneAfterAnotherAndStayRisen() => Ui.RunAsync(async () =>
+    {
+        var control = Control("Hello bright world", English);
+        control.GlowEnabled = true;
+        var window = await Ui.ShowAsync(control, 720, 60);
+
+        control.SetReveal(TimeSpan.FromSeconds(9.9));
+        Assert.All(control.PieceStates, piece => Assert.Equal((0d, 1d, false), (piece.Rise, piece.Scale, piece.Glows)));
+        Assert.True(control.RevealEdge < 0, "Nothing is sung yet.");
+
+        control.SetReveal(TimeSpan.FromSeconds(10.7));
+        var (first, second, third) = (control.PieceStates[0], control.PieceStates[1], control.PieceStates[2]);
+        Assert.True(first.Rise > second.Rise && second.Rise > 0 && third.Rise == 0);
+        Assert.True(second.Scale > 1.02 && second.Glows);
+        Assert.Equal(1, third.Scale);
+        var edge = control.RevealEdge!.Value;
+
+        control.SetReveal(TimeSpan.FromSeconds(13));
+        Assert.True(control.RevealEdge > edge);
+        Assert.All(control.PieceStates, piece => Assert.Equal((first.Rise, 1d, false), (piece.Rise, piece.Scale, piece.Glows)));
+
+        control.CompleteReveal();
+        Assert.Null(control.RevealEdge);
+        Assert.All(control.PieceStates, piece => Assert.Equal(first.Rise, piece.Rise));
+        control.ClearReveal();
+        Assert.All(control.PieceStates, piece => Assert.Equal(0, piece.Rise));
+
+        control.WordMotionEnabled = false;
+        control.SetReveal(TimeSpan.FromSeconds(10.7));
+        Assert.All(control.PieceStates, piece => Assert.Equal((0d, 1d, false), (piece.Rise, piece.Scale, piece.Glows)));
+        Assert.Equal(edge, control.RevealEdge!.Value, 1);
+        window.Close();
+    });
+
+    [Fact]
+    public Task SungAndUnsungLayersTogetherShowTheWholeText() => Ui.RunAsync(async () =>
+    {
+        Pixels Draw(RevealPart part, System.Windows.Window window, KaraokeTextControl control)
+        {
+            control.RevealPart = part;
+            control.SetReveal(TimeSpan.FromSeconds(10.7));
+            window.UpdateLayout();
+            return Ui.Capture((System.Windows.FrameworkElement)window.Content);
+        }
+
+        var sungControl = Control("Hello bright world", English);
+        var unsungControl = Control("Hello bright world", English);
+        var host1 = Host(sungControl);
+        var host2 = Host(unsungControl);
+        var window1 = await Ui.ShowAsync(host1, 720, 60);
+        var window2 = await Ui.ShowAsync(host2, 720, 60);
+        var sung = Draw(RevealPart.Sung, window1, sungControl);
+        var unsung = Draw(RevealPart.Unsung, window2, unsungControl);
+
+        var edge = (int)sungControl.RevealEdge!.Value;
+        Assert.True(sung.Count((x, y) => x < edge - 20 && sung.Brightness(x, y) > 120) > 100);
+        Assert.Equal(0, sung.Count((x, y) => x > edge + 20 && sung.Brightness(x, y) > 60));
+        Assert.Equal(0, unsung.Count((x, y) => x < edge - 20 && unsung.Brightness(x, y) > 60));
+        Assert.True(unsung.Count((x, y) => x > edge + 20 && unsung.Brightness(x, y) > 120) > 100);
+        window1.Close();
+        window2.Close();
+    });
+
+    [Fact]
+    public Task WordsUnderOneReadingMoveTogether() => Ui.RunAsync(async () =>
+    {
+        var control = Control("夜空に光る",
+            Word(1, 2, 0, 1), Word(2, 3, 1, 1), Word(3, 4, 2, 1), Word(4, 5, 3, 1), Word(5, 6, 4, 1));
+        control.FuriganaSegments = [new("夜空", "よぞら"), new("に", null), new("光", "ひか"), new("る", null)];
+        var window = await Ui.ShowAsync(control, 720, 90);
+
+        Assert.Equal([(0, 2), (2, 3), (3, 4), (4, 5)],
+            control.PieceStates.Select(piece => (piece.Piece.TextStart, piece.Piece.TextEnd)));
+        window.Close();
+    });
+
+    [Theory]
+    [InlineData("Yu Gothic UI")]
+    [InlineData("Microsoft YaHei UI")]
+    [InlineData("Meiryo UI")]
+    public Task FuriganaKeepsTheSameDistanceInEveryFont(string font) => Ui.RunAsync(async () =>
+    {
+        foreach (var words in new LyricWord[]?[] { null, [Word(1, 2, 0, 1)] })
+        {
+            var control = Control("国", words ?? []);
+            control.FontFamily = new FontFamily(font);
+            control.FontSize = 40;
+            control.FuriganaSegments = [new("国", "あ")];
+            var pixels = await DrawAsync(control, 100);
+
+            var rows = Enumerable.Range(0, pixels.Height).Where(pixels.HasInkInRow).ToArray();
+            var gap = rows.Zip(rows.Skip(1)).Max(pair => pair.Second - pair.First) - 1;
+            // 0.2 of the font size between the glyphs.
+            Assert.InRange(gap, 5, 11);
+        }
+    });
+
+    [Fact]
+    public Task ALongWordTimedLineShrinksToFit() => Ui.RunAsync(async () =>
+    {
+        var text = string.Concat(Enumerable.Repeat("長い歌詞", 12));
+        var words = Enumerable.Range(0, text.Length).Select(index => Word(index, index + 1, index, 1)).ToArray();
+        var pixels = await DrawAsync(Control(text, words));
+
+        var columns = Enumerable.Range(0, pixels.Width).Where(pixels.HasInkInColumn).ToArray();
+        Assert.InRange(columns[0], 4, 40);
+        Assert.InRange(columns[^1], pixels.Width - 40, pixels.Width - 4);
+    });
+
+    [Fact]
+    public Task EmptyTextIsDrawnWithoutFailing() => Ui.RunAsync(async () =>
+    {
+        var pixels = await DrawAsync(Control("", Word(1, 2, 0, 0)));
+        Assert.Equal(0, pixels.Count((x, y) => pixels.Brightness(x, y) > 0));
+    });
+
+    private static LyricWord Word(double start, double end, int textStart, int length) =>
+        new(TimeSpan.FromSeconds(start), TimeSpan.FromSeconds(end), textStart, length);
+
+    private static KaraokeTextControl Control(string text, params LyricWord[] words) => new()
+    {
+        Text = text,
+        Words = words,
+        FontSize = 32,
+        FontFamily = new FontFamily("Yu Gothic UI"),
+        TextCulture = CultureInfo.GetCultureInfo("ja-JP"),
+        BaseBrush = Brushes.White,
+        StrokeThickness = 0
+    };
+
+    private static Grid Host(KaraokeTextControl control) =>
+        new() { Background = Brushes.Black, Children = { control } };
+
+    private static async Task<Pixels> DrawAsync(KaraokeTextControl control, double height = 60)
+    {
+        var host = Host(control);
+        var window = await Ui.ShowAsync(host, 720, height);
+        var pixels = Ui.Capture(host);
+        window.Close();
+        return pixels;
+    }
+}

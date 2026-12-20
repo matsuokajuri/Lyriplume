@@ -230,6 +230,37 @@ public sealed class RetainedLyricsControl : Grid
         }
     }
 
+    internal int LineCount => _lines.Count;
+
+    /// <summary>Whether frames or timer steps are being requested.</summary>
+    internal bool IsAnimating => _isRenderingSubscribed || _revealTimer.IsEnabled;
+
+    /// <summary>How a line is shown at this moment.</summary>
+    internal LineState GetLineState(int index)
+    {
+        var visual = _lines[index];
+        return new LineState(
+            visual.Placement,
+            visual.Offset.Y / _lineSlotHeight,
+            visual.Scale.ScaleX,
+            visual.Highlight.Opacity,
+            visual.Secondary.Opacity,
+            visual.Container.Visibility == Visibility.Visible,
+            visual.Highlight,
+            visual.Dots);
+    }
+
+    /// <param name="Row">Vertical position in rows: 0 upper, 1 lower.</param>
+    internal sealed record LineState(
+        LinePlacement Placement,
+        double Row,
+        double Scale,
+        double HighlightOpacity,
+        double SecondaryOpacity,
+        bool IsVisible,
+        KaraokeTextControl Highlight,
+        InterludeDotsControl? Dots);
+
     private static int NewestSung(LyricsStage stage) =>
         stage.BottomIsSung ? Math.Max(stage.Top, stage.Bottom) : stage.Top;
 
@@ -850,7 +881,7 @@ public sealed class RetainedLyricsControl : Grid
         public LinePlacement Placement { get; set; }
     }
 
-    private enum LinePlacement
+    internal enum LinePlacement
     {
         None,
         // Sung, in the upper row.

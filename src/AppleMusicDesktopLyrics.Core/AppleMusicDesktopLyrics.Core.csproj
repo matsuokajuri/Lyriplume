@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AppleMusicDesktopLyrics.Core.Tests" />
+    <InternalsVisibleTo Include="AppleMusicDesktopLyrics.App.Tests" />
   </ItemGroup>
 
   <ItemGroup>

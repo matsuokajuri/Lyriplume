@@ -1,0 +1,230 @@
+using System.Windows;
+using AppleMusicDesktopLyrics.Core.Models;
+using AppleMusicDesktopLyrics.Core.Services;
+using static AppleMusicDesktopLyrics.App.RetainedLyricsControl;
+
+namespace AppleMusicDesktopLyrics.App.Tests;
+
+/// <summary>The two rows of lyrics and the movement between them.</summary>
+public sealed class RetainedLyricsControlTests
+{
+    private const double NextScale = 0.5;
+    private const double NextOpacity = 0.6;
+
+    [Fact]
+    public Task TheNextLineMovesUpAndBecomesTheCurrentOne() => RunAsync(async (control, _) =>
+    {
+        control.SetLines([Line("一", 1, 4), Line("二", 4, 7), Line("三", 7, 9)]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        AssertState(control, 0, LinePlacement.Top, 0, 1, 1);
+        AssertState(control, 1, LinePlacement.Preview, 1, NextScale, 0);
+
+        control.ShowStage(Stage(1, 2), animate: true);
+        Assert.True(control.IsAnimating);
+        // Still on its way up.
+        Assert.InRange(control.GetLineState(1).Row, 0.5, 1);
+        await Ui.UntilAsync(() => !control.IsAnimating, "the lines have settled");
+
+        AssertState(control, 1, LinePlacement.Top, 0, 1, 1);
+        AssertState(control, 2, LinePlacement.Preview, 1, NextScale, 0);
+        Assert.Equal(LinePlacement.None, control.GetLineState(0).Placement);
+        Assert.Equal(-1, control.GetLineState(0).Row, 2);
+        await Ui.UntilAsync(() => control.GetLineState(0).HighlightOpacity == 0, "the old line has faded");
+    });
+
+    [Fact]
+    public Task AWordTimedLineIsFilledWhilePlayingAndRestsAfterwards() => RunAsync(async (control, clock) =>
+    {
+        control.SetLines([Line("一二三", 1, 1.6), Line("四", 5, 6)]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        clock.Start(at: 1.05);
+        control.UpdatePlayback(clock.Now, isPlaying: true);
+        Assert.True(control.IsAnimating);
+        var edge = control.GetLineState(0).Highlight.RevealEdge;
+
+        await Ui.UntilAsync(() => control.GetLineState(0).Highlight.RevealEdge > edge + 10, "the fill moves");
+        await Ui.UntilAsync(() => !control.IsAnimating, "the last word has settled");
+        Assert.True(clock.Now >= TimeSpan.FromSeconds(1.6), "Stopped before the line ended.");
+        // The next line stays at rest, unsung text as the next line looks.
+        Assert.Null(control.GetLineState(1).Highlight.RevealEdge);
+        Assert.Equal(NextOpacity, control.GetLineState(0).SecondaryOpacity);
+
+        control.UpdatePlayback(TimeSpan.FromSeconds(1.1), isPlaying: false);
+        Assert.False(control.IsAnimating);
+    });
+
+    [Fact]
+    public Task TwoVoicesHaveARowEach() => RunAsync(async (control, _) =>
+    {
+        control.SetLines([Line("甲一", 1, 5), Line("乙一", 3, 8), Line("甲二", 5, 9), Line("後", 9, 10)]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        control.ShowStage(Stage(0, 1, bothSung: true), animate: false);
+        control.UpdatePlayback(TimeSpan.FromSeconds(4), isPlaying: false);
+        await Ui.SettleAsync();
+        AssertState(control, 0, LinePlacement.Top, 0, 1, 1);
+        AssertState(control, 1, LinePlacement.Bottom, 1, 1, 1);
+        // Each is filled by its own times.
+        Assert.True(control.GetLineState(0).Highlight.PieceStates[1].Rise > 0);
+        Assert.Equal(0, control.GetLineState(1).Highlight.PieceStates[1].Rise);
+
+        // The upper voice goes on; the lower line does not move or start over.
+        control.ShowStage(Stage(2, 1, bothSung: true), animate: true);
+        control.UpdatePlayback(TimeSpan.FromSeconds(5.1), isPlaying: false);
+        await Ui.UntilAsync(() =>
+        {
+            AssertState(control, 1, LinePlacement.Bottom, 1, 1, 1);
+            return !control.IsAnimating;
+        }, "the lines have settled");
+        AssertState(control, 2, LinePlacement.Top, 0, 1, 1);
+        Assert.True(control.GetLineState(1).Highlight.PieceStates[0].Rise > 0);
+
+        control.ShowStage(Stage(2, 3), animate: true);
+        await Ui.UntilAsync(() => !control.IsAnimating, "the lines have settled");
+        AssertState(control, 2, LinePlacement.Top, 0, 1, 1);
+        AssertState(control, 3, LinePlacement.Preview, 1, NextScale, 0);
+        await Ui.UntilAsync(() => control.GetLineState(1).HighlightOpacity == 0, "the finished voice has faded");
+    });
+
+    [Fact]
+    public Task AnInterludeShowsDotsThatFollowThePlayback() => RunAsync(async (control, _) =>
+    {
+        control.SetLines(
+        [
+            Line("前", 1, 2),
+            new LyricsDisplayLine("", LyricsLanguage.Unknown) { Interlude = (Seconds(2), Seconds(14)) },
+            Line("後", 14, 15)
+        ]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        var dots = control.GetLineState(1).Dots!;
+        Assert.Equal((0, 1), (dots.Shown.First, dots.Opacity));
+
+        control.ShowStage(Stage(1, 2), animate: false);
+        control.UpdatePlayback(Seconds(7.5), isPlaying: true);
+        Assert.True(control.IsAnimating);
+        Assert.True(dots.Shown is { First: 1, Second: > 0 and < 1, Third: 0 });
+        await Ui.SettleAsync();
+        var pixels = Ui.Capture(control);
+        Assert.True(pixels.Count((x, y) => y < pixels.Height / 3 && pixels.Brightness(x, y) > 120) > 100);
+
+        // Going back shows them unlit again.
+        control.ShowStage(Stage(0, 1), animate: false);
+        Assert.Equal(0, dots.Shown.First);
+        control.ShowStage(Stage(1, 2), animate: false);
+        control.UpdatePlayback(Seconds(14), isPlaying: true);
+        Assert.Equal(0, dots.Shown.Opacity);
+        Assert.False(control.IsAnimating);
+    });
+
+    [Fact]
+    public Task OnlyLinesNearTheScreenAreLaidOut() => RunAsync((control, _) =>
+    {
+        control.SetLines(Enumerable.Range(0, 40).Select(index => Line("行", index, index + 1)));
+        control.ShowStage(Stage(20, 21), animate: false);
+        Assert.Equal([20, 21, 22], VisibleLines());
+        // A jump does not leave lines behind.
+        control.ShowStage(Stage(3, 4), animate: false);
+        Assert.InRange(VisibleLines().Length, 3, 5);
+        Assert.Contains(3, VisibleLines());
+        control.ShowStage(Stage(4, 5), animate: false);
+        Assert.Equal([3, 4, 5, 6], VisibleLines());
+        return Task.CompletedTask;
+
+        int[] VisibleLines() => Enumerable.Range(0, control.LineCount)
+            .Where(index => control.GetLineState(index).IsVisible).ToArray();
+    });
+
+    [Fact]
+    public Task AMessageReplacesTheLyrics() => RunAsync((control, _) =>
+    {
+        control.SetLines([Line("一", 1, 4), Line("二", 4, 7)]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        control.ShowMessage("没有找到匹配歌词");
+        Assert.Equal(1, control.LineCount);
+        AssertState(control, 0, LinePlacement.Top, 0, 1, 1);
+        // A stage of the replaced lyrics is ignored.
+        control.ShowStage(Stage(1, 2), animate: true);
+        Assert.Equal(LinePlacement.Top, control.GetLineState(0).Placement);
+        control.UpdatePlayback(Seconds(3), isPlaying: true);
+        Assert.False(control.IsAnimating);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task ChangedAppearanceAppliesToTheShownLines() => RunAsync((control, _) =>
+    {
+        control.SetLines([Line("一", 1, 4), Line("二", 4, 7)]);
+        control.ShowStage(Stage(0, 1), animate: false);
+        var height = control.PreferredViewportHeight;
+        control.ApplyAppearance((Appearance with { CurrentFontSize = 60, NextFontSize = 40, CurrentOpacity = 0.7 }).Normalize());
+
+        Assert.True(control.PreferredViewportHeight > height);
+        Assert.Equal((0.7, 60d), (control.GetLineState(0).HighlightOpacity, control.GetLineState(0).Highlight.FontSize));
+        Assert.Equal((1d, 40d / 60), (control.GetLineState(1).Row, control.GetLineState(1).Scale));
+        return Task.CompletedTask;
+    });
+
+    private static readonly LyricsAppearanceSettings Appearance = new()
+    {
+        CurrentFontSize = 36,
+        NextFontSize = 18,
+        NextOpacity = NextOpacity
+    };
+
+    private static Task RunAsync(Func<RetainedLyricsControl, Clock, Task> test) => Ui.RunAsync(async () =>
+    {
+        var clock = new Clock();
+        var control = new RetainedLyricsControl { PlaybackPositionSource = () => clock.Now };
+        control.ApplyAppearance(Appearance.Normalize());
+        var window = await Ui.ShowAsync(control, 700, control.PreferredViewportHeight);
+        try
+        {
+            await test(control, clock);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
+    private static void AssertState(
+        RetainedLyricsControl control, int index, LinePlacement placement, double row, double scale, double highlight)
+    {
+        var state = control.GetLineState(index);
+        Assert.Equal(placement, state.Placement);
+        Assert.True(state.IsVisible);
+        Assert.Equal(row, state.Row, 2);
+        Assert.Equal(scale, state.Scale, 2);
+        Assert.Equal(highlight, state.HighlightOpacity, 2);
+    }
+
+    private static TimeSpan Seconds(double value) => TimeSpan.FromSeconds(value);
+
+    private static LyricsStage Stage(int top, int bottom, bool bothSung = false) =>
+        new(TimeSpan.Zero, top, bottom, bothSung);
+
+    private static LyricsDisplayLine Line(string text, double start, double end) => new(
+        text,
+        LyricsLanguage.ChineseTraditional,
+        null,
+        Enumerable.Range(0, text.Length)
+            .Select(index => new LyricWord(
+                Seconds(start + (end - start) * index / text.Length),
+                Seconds(start + (end - start) * (index + 1) / text.Length),
+                index,
+                1))
+            .ToArray());
+
+    private sealed class Clock
+    {
+        private readonly System.Diagnostics.Stopwatch _watch = new();
+        private double _start;
+
+        public TimeSpan Now => Seconds(_start) + _watch.Elapsed;
+
+        public void Start(double at)
+        {
+            _start = at;
+            _watch.Restart();
+        }
+    }
+}

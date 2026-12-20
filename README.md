@@ -112,6 +112,7 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
 - `src/AppleMusicDesktopLyrics.App`：WPF 悬浮层、设置、候选窗口、托盘交互，以及进度条和音频会话观察器
 - `src/AppleMusicDesktopLyrics.Core`：媒体会话与播放时钟、歌词源、匹配、LRC/TTML 解析、语言识别、振假名与 SQLite 记忆
 - `tests/AppleMusicDesktopLyrics.Core.Tests`：xUnit 单元测试（`dotnet test`），不需要 Apple Music 运行
+- `tests/AppleMusicDesktopLyrics.App.Tests`：界面测试，真实创建歌词控件和各个窗口并检查显示结果；窗口都在屏幕外，不读写用户数据，可以在程序运行时执行
 - `tools/AppleMusicDesktopLyrics.Probe`：实时诊断工具：读取当前曲目和歌词（默认）、
   `--verify-cached-apple-ttml`（检查本机缓存）、`--smoke-providers`（联网检查各歌词源）、
   `--watch-playback-clock <秒> <日志>`（无界面运行播放时钟并记录诊断）、

@@ -75,7 +75,7 @@ public sealed class AppleMusicPlaybackSource : IDisposable
 
     /// <summary>The playing track. Its duration is zero for a moment after a track
     /// change, until it is known not to be the previous track's.</summary>
-    public TrackMetadata? CurrentTrack { get; private set; }
+    public TrackMetadata? CurrentTrack { get; internal set; }
 
     public AppleMusicPlaybackSource(IPlaybackPositionObserver? positionObserver = null,
         IPlaybackActivityObserver? activityObserver = null)

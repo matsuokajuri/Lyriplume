@@ -253,6 +253,16 @@ public sealed class KaraokeTextControl : FrameworkElement
         ApplyMotion();
     }
 
+    /// <summary>How the separately moving pieces of the line are shown.</summary>
+    internal IReadOnlyList<(WordPiece Piece, double Rise, double Scale, bool Glows)> PieceStates =>
+        _pieces?.Select(piece => (piece.Piece, piece.Rise, piece.Scale, piece.Glows)).ToArray() ?? [];
+
+    /// <summary>Where the sung part ends, or null when the line is not being
+    /// revealed.</summary>
+    internal double? RevealEdge => OpacityMask is LinearGradientBrush mask
+        ? (mask.StartPoint.X + mask.EndPoint.X) / 2
+        : null;
+
     protected override int VisualChildrenCount => _pieceVisuals.Count;
 
     protected override Visual GetVisualChild(int index) => _pieceVisuals[index];
@@ -732,6 +742,9 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         public WordPiece Piece { get; }
+        public double Rise => _rise;
+        public double Scale => _scale;
+        public bool Glows => _visual.Effect is not null;
 
         public void Apply(double rise, double scale, double glowOpacity, Color glowColor, double glowRadius)
         {
