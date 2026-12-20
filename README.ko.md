@@ -4,7 +4,7 @@
 
 Windows의 Apple Music에 맞춰 바탕 화면에 가사 표시: 단어별 강조, 후리가나, 듀엣
 
-[![최신 버전](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=fa2d55)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![최신 버전](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 

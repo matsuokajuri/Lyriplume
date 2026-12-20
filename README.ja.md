@@ -4,7 +4,7 @@
 
 Windows の Apple Music に合わせて歌詞をデスクトップに表示：単語ごとのハイライト、ふりがな、デュエット
 
-[![最新版](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%E6%9C%80%E6%96%B0%E7%89%88&color=fa2d55)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![最新版](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%E6%9C%80%E6%96%B0%E7%89%88&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 

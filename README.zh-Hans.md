@@ -4,7 +4,7 @@
 
 Windows 上的 Apple Music 悬浮歌词：逐字高亮、振假名、对唱双行
 
-[![最新版本](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=fa2d55)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![最新版本](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 

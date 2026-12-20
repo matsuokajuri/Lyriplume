@@ -4,7 +4,7 @@
 
 Floating lyrics for Apple Music on Windows: word by word, with furigana and duets
 
-[![Latest release](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=release&color=fa2d55)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/matsuokajuri/AppleMusicDesktopLyrics?label=release&color=0088ff)](https://github.com/matsuokajuri/AppleMusicDesktopLyrics/releases/latest)
 ![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4)
 [![MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
