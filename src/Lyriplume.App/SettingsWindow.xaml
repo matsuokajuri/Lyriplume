@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Lyriplume.App"
         xmlns:controls="clr-namespace:Lyriplume.App.Controls"
+        xmlns:services="clr-namespace:Lyriplume.Core.Services;assembly=Lyriplume.Core"
         Title="{local:Text common.settings}"
         Width="780"
         Height="620"
@@ -220,6 +221,39 @@
             </Setter>
         </Style>
 
+        <!-- A button that shows where on the screen it puts the lyrics. -->
+        <Style x:Key="PlaceChoice" TargetType="Button">
+            <Setter Property="Margin" Value="14,0,0,0" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <StackPanel Background="Transparent">
+                            <Border x:Name="Screen" Width="66" Height="42" CornerRadius="6">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#FF2C345C" Offset="0" />
+                                        <GradientStop Color="#FF7A4A70" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <ContentPresenter />
+                            </Border>
+                            <TextBlock x:Name="Name" Margin="0,5,0,0" HorizontalAlignment="Center" Style="{StaticResource CaptionText}"
+                                       Text="{Binding (AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Name" Property="Foreground" Value="{DynamicResource AppleTextBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Screen" Property="Opacity" Value="0.6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- A tiny desktop with a window. -->
         <DrawingImage x:Key="LightThumbnail">
             <DrawingImage.Drawing>
@@ -310,7 +344,7 @@
                             </controls:SettingRow>
                         </controls:SettingsGroup>
                         <controls:SettingsGroup Header="{local:Text settings.nextLine}">
-                            <controls:SettingRow Title="{local:Text settings.fontSize}">
+                            <controls:SettingRow x:Name="NextFontRow" Title="{local:Text settings.fontSize}">
                                 <StackPanel Orientation="Horizontal">
                                     <Slider x:Name="NextFontSlider" Minimum="10" Maximum="42" TickFrequency="1" LargeChange="4"
                                             ValueChanged="AppearanceControl_OnChanged" />
@@ -366,6 +400,11 @@
                 <controls:SettingsPage Title="{local:Text settings.page.display}">
                     <StackPanel>
                         <controls:LyricsPreview x:Name="DisplayPreview" Margin="0,0,0,20" IsJapanese="True" />
+                        <controls:SettingsGroup>
+                            <controls:SettingRow Title="{local:Text settings.singleLine}" Hint="{local:Text settings.singleLine.hint}">
+                                <CheckBox x:Name="SingleLineToggle" Click="AppearanceControl_OnChanged" />
+                            </controls:SettingRow>
+                        </controls:SettingsGroup>
                         <controls:SettingsGroup Header="{local:Text settings.words}">
                             <controls:SettingRow Title="{local:Text settings.wordByWord}" Hint="{local:Text settings.wordByWord.hint}">
                                 <CheckBox x:Name="WordByWordToggle" Click="AppearanceControl_OnChanged" />
@@ -416,6 +455,31 @@
                             <ComboBox x:Name="FontFamilyBox" Style="{StaticResource FontBox}" SelectionChanged="AppearanceControl_OnChanged" />
                         </controls:SettingRow>
                     </controls:SettingsGroup>
+                </controls:SettingsPage>
+            </controls:SidebarItem>
+
+            <!-- Presets -->
+            <controls:SidebarItem Header="{local:Text settings.page.presets}" Icon="&#xE734;">
+                <controls:SidebarItem.IconBackground>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#FFFF7A93" Offset="0" />
+                        <GradientStop Color="#FFF0405F" Offset="1" />
+                    </LinearGradientBrush>
+                </controls:SidebarItem.IconBackground>
+                <controls:SettingsPage Title="{local:Text settings.page.presets}">
+                    <StackPanel>
+                        <controls:SettingsGroup Footer="{local:Text settings.presets.save.hint}">
+                            <controls:SettingRow Title="{local:Text settings.presets.save}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBox x:Name="PresetNameBox" Width="170" MaxLength="40" KeyDown="PresetNameBox_OnKeyDown"
+                                             AutomationProperties.Name="{local:Text settings.presets.nameLabel}" />
+                                    <Button x:Name="SavePresetButton" Margin="8,0,0,0" Style="{StaticResource PushButton}"
+                                            Click="SavePresetButton_OnClick" Content="{local:Text common.save}" />
+                                </StackPanel>
+                            </controls:SettingRow>
+                        </controls:SettingsGroup>
+                        <controls:SettingsGroup x:Name="PresetsGroup" Header="{local:Text settings.presets.saved}" Visibility="Collapsed" />
+                    </StackPanel>
                 </controls:SettingsPage>
             </controls:SidebarItem>
 
@@ -547,10 +611,43 @@
                                 <Button Style="{StaticResource PushButton}" Click="ResetPositionButton_OnClick"
                                         Content="{local:Text settings.position.reset}" />
                             </controls:SettingRow>
+                            <controls:SettingRow Title="{local:Text settings.position.place}">
+                                <StackPanel Margin="0,8" Orientation="Horizontal">
+                                    <Button x:Name="CenterButton" Style="{StaticResource PlaceChoice}"
+                                            Click="CenterButton_OnClick" AutomationProperties.Name="{local:Text settings.position.center}">
+                                        <Grid>
+                                            <Border Width="1" Background="#80FFFFFF" />
+                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,16,0,0" />
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="MiddleButton" Tag="{x:Static services:OverlayAlignment.Middle}" Style="{StaticResource PlaceChoice}"
+                                            Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.middle}">
+                                        <Grid>
+                                            <Border Height="1" Background="#80FFFFFF" />
+                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="TopButton" Tag="{x:Static services:OverlayAlignment.Top}" Style="{StaticResource PlaceChoice}"
+                                            Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.top}">
+                                        <Grid>
+                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,5" VerticalAlignment="Top" />
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="BottomButton" Tag="{x:Static services:OverlayAlignment.Bottom}" Style="{StaticResource PlaceChoice}"
+                                            Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.bottom}">
+                                        <Grid>
+                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,5" VerticalAlignment="Bottom" />
+                                        </Grid>
+                                    </Button>
+                                </StackPanel>
+                            </controls:SettingRow>
                         </controls:SettingsGroup>
                         <controls:SettingsGroup>
                             <controls:SettingRow Title="{local:Text settings.autostart}" Hint="{local:Text settings.autostart.hint}">
                                 <CheckBox x:Name="AutostartToggle" Click="AutostartToggle_OnClick" />
+                            </controls:SettingRow>
+                            <controls:SettingRow Title="{local:Text settings.follow}" Hint="{local:Text settings.follow.hint}">
+                                <CheckBox x:Name="FollowAppleMusicToggle" Click="AppearanceControl_OnChanged" />
                             </controls:SettingRow>
                         </controls:SettingsGroup>
                     </StackPanel>

@@ -39,6 +39,9 @@ public sealed record LyricsAppearanceSettings
 
     /// <summary>Sung words rise slightly, swell and glow (with word-by-word on).</summary>
     public bool WordMotionEnabled { get; init; } = true;
+
+    /// <summary>Only the line being sung, without the next one below it.</summary>
+    public bool SingleLine { get; init; }
     public bool StrokeEnabled { get; init; }
     public double StrokeThickness { get; init; } = 0.6;
     public string StrokeColor { get; init; } = DefaultStrokeColor;
@@ -49,6 +52,19 @@ public sealed record LyricsAppearanceSettings
     /// or <see cref="UiText.FollowWindows"/>.</summary>
     public string UiLanguage { get; init; } = UiText.FollowWindows;
     public string ShowLyricsHotkey { get; init; } = GlobalHotkeyGesture.Default.CanonicalText;
+
+    /// <summary>The lyrics come and go with Apple Music.</summary>
+    public bool FollowAppleMusic { get; init; }
+
+    /// <summary>These settings with the look of the lyrics from others. What concerns the
+    /// app as a whole stays.</summary>
+    public LyricsAppearanceSettings WithLookOf(LyricsAppearanceSettings other) => other with
+    {
+        ThemeMode = ThemeMode,
+        UiLanguage = UiLanguage,
+        ShowLyricsHotkey = ShowLyricsHotkey,
+        FollowAppleMusic = FollowAppleMusic
+    };
 
     public LyricsAppearanceSettings Normalize()
     {

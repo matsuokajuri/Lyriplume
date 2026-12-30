@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using Lyriplume.App.Controls;
 using Lyriplume.Core.Localization;
 using Lyriplume.Core.Models;
+using Lyriplume.Core.Services;
 using Button = System.Windows.Controls.Button;
 using ComboBox = System.Windows.Controls.ComboBox;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
@@ -27,6 +28,7 @@ public partial class SettingsWindow : Window
 {
     private bool _isLoading = true;
     private bool _isCapturingHotkey;
+    private IReadOnlyList<LyricsPreset>? _presets;
     private LyricsAppearanceSettings _settings;
 
     public SettingsWindow(LyricsAppearanceSettings settings)
@@ -50,6 +52,7 @@ public partial class SettingsWindow : Window
         VersionText.SetMessage(TextBlock.TextProperty, "about.version", version ?? string.Empty);
         PropertyChangedEventManager.AddHandler(UiText.Current, OnLanguageChanged, nameof(UiText.Language));
         LoadSettingsIntoControls();
+        UpdateShowLyricsHotkey(_settings.ShowLyricsHotkey);
         UpdateCurrentSong(null);
         UpdateProfile(null);
         _isLoading = false;
@@ -74,6 +77,11 @@ public partial class SettingsWindow : Window
     public event Action? ToggleLyricsRequested;
     public event Action? AuthorizationRequested;
     public event Action? ResetPositionRequested;
+    public event Action? CenterRequested;
+    public event Action<OverlayAlignment>? AlignmentRequested;
+    public event Action<string>? PresetSaveRequested;
+    public event Action<LyricsPreset>? PresetApplyRequested;
+    public event Action<LyricsPreset>? PresetDeleteRequested;
     public event Action<bool>? AutostartChangeRequested;
     public event Action? HotkeyCaptureStarted;
     public event Action? HotkeyCaptureCancelled;
@@ -114,6 +122,100 @@ public partial class SettingsWindow : Window
     {
         OffsetText.SetMessage(TextBlock.TextProperty, "settings.offset.value", offset.TotalSeconds);
         ResetOffsetButton.Visibility = offset == TimeSpan.Zero ? Visibility.Hidden : Visibility.Visible;
+    }
+
+    /// <summary>Shows settings that were changed elsewhere.</summary>
+    public void UpdateSettings(LyricsAppearanceSettings settings)
+    {
+        _settings = settings.Normalize();
+        _isLoading = true;
+        LoadSettingsIntoControls();
+        _isLoading = false;
+    }
+
+    public void UpdatePresets(IReadOnlyList<LyricsPreset> presets, LyricsPreset? inUse)
+    {
+        if (!ReferenceEquals(presets, _presets))
+        {
+            _presets = presets;
+            PresetsGroup.Items.Clear();
+            foreach (var preset in presets)
+            {
+                PresetsGroup.Items.Add(CreatePresetRow(preset));
+            }
+
+            PresetsGroup.Visibility = presets.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (PresetNameBox.Text.Length == 0)
+            {
+                PresetNameBox.Text = SuggestPresetName();
+            }
+        }
+
+        foreach (var (row, preset) in PresetsGroup.Items.Cast<SettingRow>().Zip(presets))
+        {
+            if (preset == inUse)
+            {
+                row.SetMessage(SettingRow.HintProperty, "candidates.inUse");
+            }
+            else
+            {
+                row.ClearValue(SettingRow.HintProperty);
+            }
+        }
+    }
+
+    private SettingRow CreatePresetRow(LyricsPreset preset)
+    {
+        var delete = new Button { Margin = new Thickness(0, 0, 14, 0), Style = (Style)FindResource("LinkButton") };
+        delete.SetMessage(ContentProperty, "settings.presets.delete");
+        var asked = false;
+        delete.Click += (_, _) =>
+        {
+            if (asked)
+            {
+                PresetDeleteRequested?.Invoke(preset);
+                return;
+            }
+
+            asked = true;
+            delete.SetMessage(ContentProperty, "settings.presets.deleteConfirm");
+        };
+        delete.MouseLeave += (_, _) => TakeBack();
+        delete.LostKeyboardFocus += (_, _) => TakeBack();
+        var apply = new Button { Style = (Style)FindResource("PushButton") };
+        apply.SetMessage(ContentProperty, "settings.presets.apply");
+        apply.Click += (_, _) =>
+        {
+            // To be changed and saved again under this name.
+            PresetNameBox.Text = preset.Name;
+            PresetApplyRequested?.Invoke(preset);
+        };
+        return new SettingRow
+        {
+            Title = preset.Name,
+            Content = new StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                Children = { delete, apply }
+            }
+        };
+
+        void TakeBack()
+        {
+            if (asked)
+            {
+                asked = false;
+                delete.SetMessage(ContentProperty, "settings.presets.delete");
+            }
+        }
+    }
+
+    private string SuggestPresetName()
+    {
+        var used = (_presets ?? []).Select(preset => preset.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+        return Enumerable.Range(1, used.Count + 1)
+            .Select(number => new UiMessage("settings.presets.name", number).ToString())
+            .First(name => !used.Contains(name));
     }
 
     public void UpdateFuriganaEnabled(bool enabled)
@@ -212,7 +314,8 @@ public partial class SettingsWindow : Window
         ShadowToggle.IsChecked = _settings.ShadowEnabled;
         ThemeModeBox.SelectedValue = _settings.ThemeMode;
         UiLanguageBox.SelectedValue = _settings.UiLanguage;
-        UpdateShowLyricsHotkey(_settings.ShowLyricsHotkey);
+        SingleLineToggle.IsChecked = _settings.SingleLine;
+        FollowAppleMusicToggle.IsChecked = _settings.FollowAppleMusic;
         ShowPreviews();
     }
 
@@ -239,6 +342,8 @@ public partial class SettingsWindow : Window
 
     private void ShowPreviews()
     {
+        // The words not sung yet still have the other colors of the next line.
+        NextFontRow.IsEnabled = !_settings.SingleLine;
         AppearancePreview.Show(_settings);
         DisplayPreview.Show(_settings);
     }
@@ -343,6 +448,8 @@ public partial class SettingsWindow : Window
             StrokeThickness = StrokeThicknessSlider.Value,
             StrokeColor = StrokeColorWell.Value,
             ShadowEnabled = ShadowToggle.IsChecked == true,
+            SingleLine = SingleLineToggle.IsChecked == true,
+            FollowAppleMusic = FollowAppleMusicToggle.IsChecked == true,
             ThemeMode = ThemeModeBox.SelectedValue is ApplicationThemeMode themeMode
                 ? themeMode
                 : _settings.ThemeMode,
@@ -379,6 +486,28 @@ public partial class SettingsWindow : Window
         AutostartChangeRequested?.Invoke(AutostartToggle.IsChecked == true);
     private void ResetPositionButton_OnClick(object sender, RoutedEventArgs e) =>
         ResetPositionRequested?.Invoke();
+    private void CenterButton_OnClick(object sender, RoutedEventArgs e) =>
+        CenterRequested?.Invoke();
+    private void AlignmentButton_OnClick(object sender, RoutedEventArgs e) =>
+        AlignmentRequested?.Invoke((OverlayAlignment)((Button)sender).Tag);
+    private void SavePresetButton_OnClick(object sender, RoutedEventArgs e) => SavePreset();
+
+    private void PresetNameBox_OnKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            SavePreset();
+        }
+    }
+
+    private void SavePreset()
+    {
+        var name = PresetNameBox.Text.Trim();
+        PresetNameBox.Text = name.Length > 0 ? name : SuggestPresetName();
+        PresetSaveRequested?.Invoke(PresetNameBox.Text);
+    }
+
     private void AuthorizationButton_OnClick(object sender, RoutedEventArgs e) =>
         AuthorizationRequested?.Invoke();
 

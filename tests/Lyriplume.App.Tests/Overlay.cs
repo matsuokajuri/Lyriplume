@@ -11,6 +11,7 @@ internal sealed class Overlay : IDisposable
     /// <summary>A screen of its own, far from the real ones.</summary>
     public static readonly ScreenArea Screen = new(-9000, -9000, -7000, -8000);
 
+    private readonly string _autostartKey = $@"Software\Lyriplume.Tests.{Guid.NewGuid():N}";
     private readonly string _folder = Directory.CreateTempSubdirectory("lyriplume-overlay-").FullName;
     private readonly CoordinatorFixture _fixture;
     private readonly FakeProvider _provider = new("lrclib");
@@ -18,8 +19,11 @@ internal sealed class Overlay : IDisposable
     public Overlay(
         bool startInBackground = false,
         OverlayPlacement? placement = null,
-        LyricsAppearanceSettings? appearance = null)
+        LyricsAppearanceSettings? appearance = null,
+        bool isAppleMusicOpen = false)
     {
+        AppleMusic.IsRunning = isAppleMusicOpen;
+        Autostart = new AutostartRegistration("Test", $@"{_autostartKey}\Run", $@"{_autostartKey}\Approved");
         _fixture = new CoordinatorFixture(_provider);
         AppearanceStore = new LyricsAppearanceSettingsStore(Path.Combine(_folder, "appearance.json"));
         if (appearance is not null)
@@ -35,15 +39,12 @@ internal sealed class Overlay : IDisposable
             TokenStore = new AppleMusicMediaUserTokenStore(Path.Combine(_folder, "auth.bin")),
             AppearanceStore = AppearanceStore,
             PlacementStore = placements,
-            Autostart = new AutostartRegistration(
-                "Test", @"Software\Lyriplume.Tests\Run", @"Software\Lyriplume.Tests\Approved"),
+            Autostart = Autostart,
+            PresetStore = new LyricsPresetStore(Path.Combine(_folder, "presets.json")),
+            AppleMusicWatcher = AppleMusic,
             ConnectAsync = () => Task.CompletedTask,
-            GetScreens = _ => new ScreenLayout([Screen], Screen),
-            PrepareWindow = window =>
-            {
-                window.Owner = null;
-                Ui.Offscreen(window);
-            },
+            GetScreens = _ => new ScreenLayout([new OverlayScreen(Screen, Screen)], Screen),
+            PrepareWindow = window => Ui.Offscreen(window),
             UsesSystemUi = false
         })
         {
@@ -53,6 +54,8 @@ internal sealed class Overlay : IDisposable
     }
 
     public MainWindow Window { get; }
+    public FakeAppleMusic AppleMusic { get; } = new();
+    public AutostartRegistration Autostart { get; }
     public LyricsCoordinator Coordinator => _fixture.Coordinator;
     public LyricsAppearanceSettingsStore AppearanceStore { get; }
     public RetainedLyricsControl Viewport => Window.Find<RetainedLyricsControl>("LyricsViewport");
@@ -82,5 +85,37 @@ internal sealed class Overlay : IDisposable
         Window.Hide();
         _fixture.Dispose();
         Directory.Delete(_folder, recursive: true);
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(_autostartKey, throwOnMissingSubKey: false);
+    }
+}
+
+internal sealed class FakeAppleMusic : IAppleMusicWatcher
+{
+    public event Action? Opened;
+    public event Action? Closed;
+
+    public bool IsRunning { get; set; }
+    public bool IsWatched { get; private set; }
+
+    public void Start() => IsWatched = true;
+    public void Stop() => IsWatched = false;
+    public void Dispose() => Stop();
+
+    public void Check()
+    {
+    }
+
+    public void Open()
+    {
+        Assert.True(IsWatched);
+        IsRunning = true;
+        Opened?.Invoke();
+    }
+
+    public void Close()
+    {
+        Assert.True(IsWatched);
+        IsRunning = false;
+        Closed?.Invoke();
     }
 }

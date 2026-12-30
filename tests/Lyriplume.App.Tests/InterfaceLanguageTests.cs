@@ -25,6 +25,8 @@ public sealed class InterfaceLanguageTests
         });
         await fixture.Coordinator.LoadTrackAsync(TestData.Track());
         var settings = new SettingsWindow(new LyricsAppearanceSettings());
+        var preset = LyricsPreset.Of("Preset", new LyricsAppearanceSettings(), null);
+        settings.UpdatePresets([preset], preset);
         var sources = new CandidateWindow(fixture.Coordinator, fixture.Coordinator.CurrentSelection!);
         foreach (var window in new Window[]
             { settings, sources, new AppleMusicAuthorizationWindow(true), new TrayMenuWindow(new TrayMenuPlace(0, 0, -6000, -6000, -4000, -4000), new TrayMenuState(true, false, "Title", "Artist")) })

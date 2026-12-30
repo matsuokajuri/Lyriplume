@@ -218,7 +218,7 @@ public sealed class MainWindowTests
             Assert.StartsWith("Not set up.", settings.Find<SettingRow>("AuthorizationRow").Hint);
             Assert.Equal("0.0 s", settings.Find<TextBlock>("OffsetText").Text);
             Assert.Equal("Nothing is playing", settings.Find<TextBlock>("SongTitleText").Text);
-            settings.Find<Sidebar>("Pages").SelectedIndex = 5;
+            settings.Find<Sidebar>("Pages").SelectedIndex = 6;
             await Ui.SettleAsync();
             Assert.Equal("English", TextOf(settings.Find<ComboBox>("UiLanguageBox")));
             // The setting is written a moment after the last change.
@@ -237,6 +237,234 @@ public sealed class MainWindowTests
             InterfaceLanguage.Apply("zh-Hans");
         }
     });
+
+    private static SettingsWindow OpenSettings(Overlay overlay)
+    {
+        Ui.Click(overlay.Window.Find<Button>("SettingsButton"));
+        return Application.Current.Windows.OfType<SettingsWindow>().Single();
+    }
+
+    [Fact]
+    public Task OnlyTheLyricsStayInFront() => RunAsync(async overlay =>
+    {
+        await overlay.PlayAsync(Lyrics);
+        var settings = OpenSettings(overlay);
+        Ui.Click(overlay.Window.Find<Button>("ChooseButton"));
+        var sources = Application.Current.Windows.OfType<CandidateWindow>().Single();
+        await Ui.SettleAsync();
+        Assert.True(IsTopmost(overlay.Window));
+        // Neither themselves nor through a window that owns them.
+        foreach (var window in new Window[] { settings, sources })
+        {
+            Assert.Null(window.Owner);
+            Assert.False(IsTopmost(window));
+        }
+
+        settings.WindowState = WindowState.Minimized;
+        Assert.Same(settings, OpenSettings(overlay));
+        Assert.Equal(WindowState.Normal, settings.WindowState);
+        settings.Close();
+        sources.Close();
+    });
+
+    [Fact]
+    public Task TheSignInDoesNotBlockTheSettings() => RunAsync(async overlay =>
+    {
+        var settings = OpenSettings(overlay);
+        await Ui.SettleAsync();
+        void Open() => Ui.Click((Button)settings.Find<SettingRow>("AuthorizationRow").Content);
+        AppleMusicAuthorizationWindow[] Dialogs() =>
+            Application.Current.Windows.OfType<AppleMusicAuthorizationWindow>().ToArray();
+        Open();
+        var dialog = Assert.Single(Dialogs());
+        // Owned: always in front of the settings, but not of other programs.
+        Assert.Same(settings, dialog.Owner);
+        Assert.False(IsTopmost(dialog));
+        Assert.True(IsWindowEnabled(Handle(settings)));
+        Open();
+        Assert.Same(dialog, Assert.Single(Dialogs()));
+
+        dialog.Close();
+        Open();
+        Assert.NotSame(dialog, Assert.Single(Dialogs()));
+        settings.Close();
+        Assert.Empty(Dialogs());
+    });
+
+    [Fact]
+    public Task ItComesAndGoesWithAppleMusic() => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        Assert.False(window.IsVisible);
+        overlay.AppleMusic.Open();
+        Assert.True(window.IsVisible);
+        overlay.AppleMusic.Close();
+        Assert.False(window.IsVisible);
+
+        // Hidden by the user, it stays so until the next time.
+        overlay.AppleMusic.Open();
+        Ui.Click(window.Find<Button>("HideButton"));
+        await overlay.PlayAsync(Lyrics);
+        await Ui.UntilAsync(() => overlay.Viewport.LineCount == 5, "the lyrics are there");
+        Assert.False(window.IsVisible);
+        overlay.AppleMusic.Close();
+        overlay.AppleMusic.Open();
+        Assert.True(window.IsVisible);
+    }, startInBackground: true, appearance: new LyricsAppearanceSettings { FollowAppleMusic = true });
+
+    [Fact]
+    public Task WithAppleMusicOpenAlreadyItIsShownAtOnce() => RunAsync(overlay =>
+    {
+        Assert.True(overlay.Window.IsVisible);
+        return Task.CompletedTask;
+    }, startInBackground: true, appearance: new LyricsAppearanceSettings { FollowAppleMusic = true }, isAppleMusicOpen: true);
+
+    [Fact]
+    public Task FollowingAppleMusicNeedsToStartWithWindows() => RunAsync(async overlay =>
+    {
+        var settings = OpenSettings(overlay);
+        await Ui.SettleAsync();
+        var toggle = settings.Find<CheckBox>("FollowAppleMusicToggle");
+        Assert.False(overlay.Autostart.IsEnabled);
+        Ui.Click(toggle);
+        Assert.Equal((true, true, true), (
+            overlay.AppleMusic.IsWatched, overlay.Autostart.IsEnabled, settings.Find<CheckBox>("AutostartToggle").IsChecked == true));
+        Ui.Click(toggle);
+        Assert.Equal((false, true), (overlay.AppleMusic.IsWatched, overlay.Autostart.IsEnabled));
+        settings.Close();
+    });
+
+    [Fact]
+    public Task TheRealAppleMusicIsNoticed() => Ui.RunAsync(async () =>
+    {
+        // A program of this name only.
+        var name = $"lyriplume-test-{Guid.NewGuid():N}";
+        var program = Path.Combine(Path.GetTempPath(), name + ".exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), program);
+        System.Diagnostics.Process Run() => System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo(program) { RedirectStandardInput = true, CreateNoWindow = true })!;
+        var events = new List<string>();
+        using var watcher = new AppleMusicWatcher(name);
+        watcher.Opened += () => events.Add("opened");
+        watcher.Closed += () => events.Add("closed");
+        try
+        {
+            watcher.Start();
+            Assert.False(watcher.IsRunning);
+            using (var first = Run())
+            using (var second = Run())
+            {
+                watcher.Check();
+                Assert.True(watcher.IsRunning);
+                watcher.Check();
+                Assert.Equal(["opened"], events);
+                // With one of two it is still open.
+                first.Kill();
+                await Task.Delay(200);
+                Assert.Equal(["opened"], events);
+                second.Kill();
+                await Ui.UntilAsync(() => events.Count == 2, "it is closed");
+                Assert.Equal(("closed", false), (events[1], watcher.IsRunning));
+            }
+
+            // Open before it is watched.
+            watcher.Stop();
+            using (var other = Run())
+            {
+                watcher.Start();
+                Assert.True(watcher.IsRunning);
+                watcher.Stop();
+                other.Kill();
+                other.WaitForExit();
+            }
+
+            await Task.Delay(100);
+            Assert.Equal(2, events.Count);
+        }
+        finally
+        {
+            File.Delete(program);
+        }
+    });
+
+    [Fact]
+    public Task ItMovesToWhereTheSettingsSay() => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        var settings = OpenSettings(overlay);
+        await Ui.SettleAsync();
+        async Task PlaceAsync(string button, double center, Func<double> bottom)
+        {
+            Ui.Click(settings.Find<Button>(button));
+            await Ui.UntilAsync(
+                () => Math.Abs(Center(window) - center) < 1 && Math.Abs(window.Top + window.ActualHeight - bottom()) < 1, button);
+        }
+
+        var left = Screen.Left + 700;
+        await PlaceAsync("TopButton", left, () => Screen.Top + 8 + window.ActualHeight);
+        // It grows downwards from there.
+        Ui.Click(settings.Find<CheckBox>("SingleLineToggle"));
+        await Ui.SettleAsync();
+        AssertPlace(window, left, Screen.Top + 8 + window.ActualHeight);
+        await PlaceAsync("CenterButton", (Screen.Left + Screen.Right) / 2, () => Screen.Top + 8 + window.ActualHeight);
+        await PlaceAsync("MiddleButton", (Screen.Left + Screen.Right) / 2,
+            () => (Screen.Top + Screen.Bottom + window.ActualHeight) / 2);
+        await PlaceAsync("BottomButton", (Screen.Left + Screen.Right) / 2, () => Screen.Bottom - 8);
+        settings.Close();
+    }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 600));
+
+    [Fact]
+    public Task APresetBringsBackLookAndPlace() => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        var settings = OpenSettings(overlay);
+        await Ui.SettleAsync();
+        SettingRow Row() => Assert.IsType<SettingRow>(Assert.Single(settings.Find<SettingsGroup>("PresetsGroup").Items));
+        Ui.Click(settings.Find<Button>("SavePresetButton"));
+        Assert.Equal(("预设 1", "正在使用"), (Row().Title, Row().Hint));
+
+        settings.Find<Slider>("CurrentFontSlider").Value = 50;
+        Assert.Null(Row().Hint);
+        settings.Find<ListBox>("ThemeModeBox").SelectedValue = ApplicationThemeMode.Dark;
+        Ui.Click(settings.Find<CheckBox>("SingleLineToggle"));
+        Ui.Click(settings.Find<Button>("TopButton"));
+        var height = window.Height;
+
+        Ui.Click(((StackPanel)Row().Content).Children.OfType<Button>().Last());
+        await Ui.SettleAsync();
+        AssertPlace(window, Screen.Left + 700, Screen.Top + 600);
+        Assert.True(window.Height > height);
+        Assert.Equal("正在使用", Row().Hint);
+        Assert.Equal((36d, false), (
+            settings.Find<Slider>("CurrentFontSlider").Value, settings.Find<CheckBox>("SingleLineToggle").IsChecked == true));
+        // The theme is not part of the look of the lyrics.
+        await Ui.UntilAsync(
+            () => overlay.AppearanceStore.Load() is { CurrentFontSize: 36, SingleLine: false, ThemeMode: ApplicationThemeMode.Dark },
+            "it is saved");
+        settings.Close();
+    }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 600));
+
+    [Fact]
+    public Task ASingleLineIsTheOneBeingSung() => RunAsync(async overlay =>
+    {
+        overlay.Seek(5);
+        await overlay.PlayAsync(Lyrics);
+        await Ui.UntilAsync(
+            () => overlay.Viewport.LineCount == 5 && overlay.Viewport.GetLineState(2).Placement == LinePlacement.Top,
+            "the second line is current");
+        Assert.Equal(LinePlacement.None, overlay.Viewport.GetLineState(3).Placement);
+    }, appearance: new LyricsAppearanceSettings { SingleLine = true });
+
+    private static IntPtr Handle(Window window) => new System.Windows.Interop.WindowInteropHelper(window).Handle;
+
+    private static bool IsTopmost(Window window) => (GetWindowLong(Handle(window), -20) & 8) != 0;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int GetWindowLong(IntPtr window, int index);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(IntPtr window);
 
     [Theory]
     [InlineData(false, 16)]
@@ -262,6 +490,7 @@ public sealed class MainWindowTests
         var services = OverlayServices.CreateDefault();
         Assert.True(services.UsesSystemUi);
         Assert.NotNull(services.Coordinator.AppleMusic);
+        services.AppleMusicWatcher.Dispose();
         services.Coordinator.Dispose();
     });
 
@@ -278,9 +507,11 @@ public sealed class MainWindowTests
     private static Task RunAsync(
         Func<Overlay, Task> test,
         bool startInBackground = false,
-        OverlayPlacement? placement = null) => Ui.RunAsync(async () =>
+        OverlayPlacement? placement = null,
+        LyricsAppearanceSettings? appearance = null,
+        bool isAppleMusicOpen = false) => Ui.RunAsync(async () =>
     {
-        using var overlay = new Overlay(startInBackground, placement);
+        using var overlay = new Overlay(startInBackground, placement, appearance, isAppleMusicOpen);
         overlay.Window.Show();
         await Ui.SettleAsync();
         await test(overlay);

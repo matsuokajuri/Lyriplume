@@ -36,6 +36,8 @@ public sealed class SettingsWindowTests
         StrokeThickness = 2.5,
         StrokeColor = "#FF778899",
         ShadowEnabled = false,
+        SingleLine = true,
+        FollowAppleMusic = true,
         ThemeMode = ApplicationThemeMode.Light,
         UiLanguage = "ko",
         ShowLyricsHotkey = "Ctrl+Shift+L"
@@ -109,6 +111,95 @@ public sealed class SettingsWindowTests
             child is (TextBox or Slider or ComboBox or ListBox or CheckBox or ColorWell) and Control { Name.Length: > 0 } control
                 ? [control]
                 : Controls(child));
+
+    [Fact]
+    public Task SettingsChangedElsewhereAreShown() => Ui.RunAsync(() =>
+    {
+        var window = Ui.Offscreen(new SettingsWindow(new LyricsAppearanceSettings()));
+        LyricsAppearanceSettings? published = null;
+        window.SettingsChanged += settings => published = settings;
+        Assert.True(window.Find<SettingRow>("NextFontRow").IsEnabled);
+        window.UpdateSettings(Changed);
+        Assert.Null(published);
+        // There is no next line to give a size.
+        Assert.False(window.Find<SettingRow>("NextFontRow").IsEnabled);
+        Ui.Click(window.Find<CheckBox>("ShadowToggle"));
+        Assert.Equal(Changed with { ShadowEnabled = true }, published);
+        window.Close();
+    });
+
+    [Fact]
+    public Task PresetsAreListed() => Ui.RunAsync(async () =>
+    {
+        var window = Ui.Offscreen(new SettingsWindow(new LyricsAppearanceSettings()));
+        var requests = new List<string>();
+        window.PresetSaveRequested += name => requests.Add("save " + name);
+        window.PresetApplyRequested += preset => requests.Add("apply " + preset.Name);
+        window.PresetDeleteRequested += preset => requests.Add("delete " + preset.Name);
+        var group = window.Find<SettingsGroup>("PresetsGroup");
+        var name = window.Find<TextBox>("PresetNameBox");
+        window.UpdatePresets([], null);
+        Assert.Equal(("预设 1", Visibility.Collapsed), (name.Text, group.Visibility));
+
+        LyricsPreset[] presets = [LyricsPreset.Of("预设 1", Changed, null), LyricsPreset.Of("Wide", Changed, null)];
+        window.UpdatePresets(presets, presets[1]);
+        window.Find<Sidebar>("Pages").SelectedIndex = 4;
+        window.Show();
+        await Ui.SettleAsync();
+        var rows = group.Items.Cast<SettingRow>().ToArray();
+        Assert.Equal([("预设 1", null), ("Wide", "正在使用")], rows.Select(row => (row.Title, row.Hint)));
+        window.UpdatePresets(presets, null);
+        Assert.Same(rows[1], group.Items[1]);
+        Assert.Null(rows[1].Hint);
+
+        name.Text = " ";
+        Ui.Click(window.Find<Button>("SavePresetButton"));
+        var buttons = ((StackPanel)rows[1].Content).Children.OfType<Button>().ToArray();
+        Ui.Click(buttons[1]);
+        Assert.Equal("Wide", name.Text);
+        // Deleting takes a second click.
+        Ui.Click(buttons[0]);
+        Assert.Equal(["save 预设 2", "apply Wide"], requests);
+        Assert.Equal("确定删除？", buttons[0].Content);
+        Ui.Click(buttons[0]);
+        Assert.Equal("delete Wide", requests[^1]);
+        window.Close();
+    });
+
+    [Fact]
+    public void PresetsSurviveARestartAndABrokenFile()
+    {
+        var folder = Directory.CreateTempSubdirectory("lyriplume-presets-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "presets.json");
+            var store = new LyricsPresetStore(path);
+            Assert.Empty(store.Presets);
+            var first = LyricsPreset.Of("One", Changed, new OverlayPlacement(5, 6, OverlayAlignment.Top));
+            // What concerns the whole app is not part of it.
+            Assert.Equal(new LyricsAppearanceSettings().UiLanguage, first.Look.UiLanguage);
+            Assert.False(first.Look.FollowAppleMusic);
+            Assert.True(store.Put(first));
+            Assert.True(store.Put(LyricsPreset.Of("Two", new LyricsAppearanceSettings(), null)));
+            Assert.Equal(store.Presets, new LyricsPresetStore(path).Presets);
+
+            // The same name again, in the same place.
+            var changed = first with { Name = "one", Placement = null };
+            store.Put(changed);
+            Assert.Equal([changed, store.Presets[1]], new LyricsPresetStore(path).Presets);
+            store.Remove(changed);
+            Assert.Equal("Two", Assert.Single(new LyricsPresetStore(path).Presets).Name);
+
+            File.WriteAllText(path, "[null, { \"Name\": \"No look\" }, { \"Name\": \"Odd\", \"Look\": { \"CurrentFontSize\": 900 } }]");
+            Assert.Equal(64, Assert.Single(new LyricsPresetStore(path).Presets).Look.CurrentFontSize);
+            File.WriteAllText(path, "{ broken");
+            Assert.Empty(new LyricsPresetStore(path).Presets);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 
     [Fact]
     public Task WhoIsSignedInIsShown() => Ui.RunAsync(() =>

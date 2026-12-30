@@ -94,6 +94,24 @@ public sealed class LyricsStagingTests
     }
 
     [Fact]
+    public void ASingleRowShowsTheLineThatBeganLast()
+    {
+        // B begins while A is held; when B has ended, A does not come back.
+        Assert.Equal(["1:0", "2:1", "9:2"], Single(Line(1, 9, "v1"), Line(2, 4, "v2"), Line(9, 12, "v1")));
+        // Of two that begin at once, the upper one, in whatever order they are listed.
+        Assert.Equal(["1:0", "4:1", "8:3"],
+            Single(Line(1, 4, "v1"), Line(4, 8, "v1"), Line(4.01, 8, "v2"), Line(8, 9, "v1")));
+        Assert.Equal(["1:0", "4:2", "8:3"],
+            Single(Line(1, 4, "v1"), Line(4, 8, "v2"), Line(4.01, 8, "v1"), Line(8, 9, "v1")));
+
+        static IEnumerable<string> Single(params StagedLine[] lines) => LyricsStaging.BuildSingleRow(lines).Select(stage =>
+        {
+            Assert.Equal((-1, false), (stage.Bottom, stage.BottomIsSung));
+            return $"{stage.Start.TotalSeconds:0.##}:{stage.Top}";
+        });
+    }
+
+    [Fact]
     public void ParserKeepsSingersAndOverlappingEnds()
     {
         const string ttml = """

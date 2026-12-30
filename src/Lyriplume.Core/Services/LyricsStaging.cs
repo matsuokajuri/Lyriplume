@@ -69,6 +69,31 @@ public static class LyricsStaging
         return stages;
     }
 
+    /// <summary>
+    /// The same for an overlay with one row, which shows the line that began last. Of
+    /// two that begin at once it shows the upper one. It never goes back to a line that
+    /// is still held after a later one has ended.
+    /// </summary>
+    public static IReadOnlyList<LyricsStage> BuildSingleRow(IReadOnlyList<StagedLine> lines)
+    {
+        var single = new List<LyricsStage>(lines.Count);
+        var shown = -1;
+        foreach (var stage in Build(lines))
+        {
+            var line = stage.BottomIsSung
+                && lines[stage.Bottom].Start - lines[stage.Top].Start > SameStart
+                    ? stage.Bottom
+                    : stage.Top;
+            if (line > shown)
+            {
+                shown = line;
+                single.Add(new LyricsStage(stage.Start, line, -1, false));
+            }
+        }
+
+        return single;
+    }
+
     /// <returns>The index of the stage shown at <paramref name="position"/>.</returns>
     public static int Find(IReadOnlyList<LyricsStage> stages, TimeSpan position)
     {

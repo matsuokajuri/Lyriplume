@@ -26,8 +26,8 @@ Floating lyrics for Apple Music on Windows: word by word, with furigana and duet
 - **Duets**: when two people sing different words at once, both lines are highlighted.
 - **Interludes**: three dots that light up one after another, as in Apple Music.
 - **Several sources**: Apple Music, [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db), LRCLIB and Kugou Music. The best match is chosen automatically; you can pick another or search with your own title, and your choice is remembered for each song.
-- **Your look**: size, colors, outline, shadow and opacity, with a live preview; a separate font for each lyrics language (Source Han Sans is included), and conversion between Simplified and Traditional Chinese.
-- **Out of the way**: lock the lyrics so that clicks pass through, start with Windows and wait for music in the background, or bring the lyrics back with a shortcut.
+- **Your look**: size, colors, outline, shadow and opacity, with a live preview; a separate font for each lyrics language (Source Han Sans is included), and conversion between Simplified and Traditional Chinese. Show one line or two, and save a setup you like as a preset.
+- **Out of the way**: lock the lyrics so that clicks pass through, start with Windows and wait for music in the background, or bring the lyrics back with a shortcut. The lyrics can also follow Apple Music: they appear when it opens and hide when it closes.
 - **Five interface languages**: English, 简体中文, 繁體中文, 日本語, 한국어.
 
 ## Install
@@ -44,7 +44,7 @@ The installer is not signed, so Windows may say that it “protected your PC”.
 
 Move the pointer over the lyrics for the buttons. From left to right: previous, play/pause, next, lyrics 0.1 s later and earlier, furigana, choose lyrics, settings, lock, hide.
 
-- Drag the lyrics to move them. Their width follows the length of the lines.
+- Drag the lyrics to move them, or use Settings → General to center them or put them along the top or bottom of the screen. Their width follows the length of the lines.
 - While locked, clicks go through the lyrics. Point at them and click the lock in the middle to unlock.
 - When hidden, double-click the tray icon or press `Ctrl + Alt + D` to show them again. If that types a character on your keyboard, another key is used by default; see or change it in Settings.
 

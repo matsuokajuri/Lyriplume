@@ -15,6 +15,7 @@ public partial class AppleMusicAuthorizationWindow : Window
         ClearButton.Visibility = hasStoredToken ? Visibility.Visible : Visibility.Hidden;
     }
 
+    /// <summary>What was entered, once the window has closed; null if cancelled.</summary>
     public string? Token { get; private set; }
     public bool ClearRequested { get; private set; }
 
@@ -42,13 +43,13 @@ public partial class AppleMusicAuthorizationWindow : Window
         }
 
         Token = token;
-        DialogResult = true;
+        Close();
     }
 
     private void ClearButton_OnClick(object sender, RoutedEventArgs e)
     {
         ClearRequested = true;
-        DialogResult = true;
+        Close();
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e) => Close();

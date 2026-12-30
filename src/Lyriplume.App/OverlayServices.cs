@@ -5,7 +5,7 @@ using Screen = System.Windows.Forms.Screen;
 
 namespace Lyriplume.App;
 
-internal sealed record ScreenLayout(IReadOnlyList<ScreenArea> Screens, ScreenArea PrimaryWorkArea)
+internal sealed record ScreenLayout(IReadOnlyList<OverlayScreen> Screens, ScreenArea PrimaryWorkArea)
 {
     public static ScreenLayout OfSystem(Window window)
     {
@@ -14,13 +14,12 @@ internal sealed record ScreenLayout(IReadOnlyList<ScreenArea> Screens, ScreenAre
         var workArea = SystemParameters.WorkArea;
         return new ScreenLayout(
             Screen.AllScreens
-                .Select(screen => new ScreenArea(
-                    screen.Bounds.Left / scale,
-                    screen.Bounds.Top / scale,
-                    screen.Bounds.Right / scale,
-                    screen.Bounds.Bottom / scale))
+                .Select(screen => new OverlayScreen(Convert(screen.Bounds), Convert(screen.WorkingArea)))
                 .ToArray(),
             new ScreenArea(workArea.Left, workArea.Top, workArea.Right, workArea.Bottom));
+
+        ScreenArea Convert(System.Drawing.Rectangle area) => new(
+            area.Left / scale, area.Top / scale, area.Right / scale, area.Bottom / scale);
     }
 }
 
@@ -35,6 +34,8 @@ internal sealed class OverlayServices
     public required LyricsAppearanceSettingsStore AppearanceStore { get; init; }
     public required OverlayPlacementStore PlacementStore { get; init; }
     public required AutostartRegistration Autostart { get; init; }
+    public required LyricsPresetStore PresetStore { get; init; }
+    public required IAppleMusicWatcher AppleMusicWatcher { get; init; }
 
     /// <summary>Connects to Apple Music and loads the playing track.</summary>
     public required Func<Task> ConnectAsync { get; init; }
@@ -61,6 +62,8 @@ internal sealed class OverlayServices
             AppearanceStore = new LyricsAppearanceSettingsStore(),
             PlacementStore = new OverlayPlacementStore(),
             Autostart = new AutostartRegistration(),
+            PresetStore = new LyricsPresetStore(),
+            AppleMusicWatcher = new AppleMusicWatcher(),
             ConnectAsync = coordinator.InitializeAsync,
             GetScreens = ScreenLayout.OfSystem
         };

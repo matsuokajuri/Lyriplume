@@ -80,7 +80,8 @@ public sealed class LyricsPreview : Border
     {
         var keepsLines = _shown >= 0
             && appearance.FuriganaEnabled == _appearance.FuriganaEnabled
-            && appearance.WordByWordEnabled == _appearance.WordByWordEnabled;
+            && appearance.WordByWordEnabled == _appearance.WordByWordEnabled
+            && appearance.SingleLine == _appearance.SingleLine;
         _appearance = appearance;
         _lyrics.ApplyAppearance(appearance);
         if (!keepsLines)

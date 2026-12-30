@@ -4,6 +4,19 @@ namespace Lyriplume.Core.Services;
 
 public readonly record struct ScreenArea(double Left, double Top, double Right, double Bottom);
 
+/// <summary>A screen, and the part of it that the taskbar leaves free.</summary>
+public readonly record struct OverlayScreen(ScreenArea Bounds, ScreenArea WorkArea);
+
+/// <summary>The heights on a screen that the overlay can be aligned with.</summary>
+public enum OverlayAlignment
+{
+    /// <summary>Wherever it was dropped.</summary>
+    None,
+    Top,
+    Middle,
+    Bottom
+}
+
 /// <summary>Where to show the overlay, and how wide it can be there.</summary>
 public readonly record struct OverlaySpot(double Center, double Bottom, double AvailableWidth);
 
@@ -11,7 +24,10 @@ public readonly record struct OverlaySpot(double Center, double Bottom, double A
 /// Where the user put the overlay. Its size depends on the lyrics: it grows to both
 /// sides from its center and upwards from its bottom edge.
 /// </summary>
-public sealed record OverlayPlacement(double Center, double Bottom)
+/// <param name="Alignment">Unless it is None, the overlay stays there whatever its
+/// height, and <paramref name="Bottom"/> only tells which screen it is on.</param>
+public sealed record OverlayPlacement(
+    double Center, double Bottom, OverlayAlignment Alignment = OverlayAlignment.None)
 {
     private const double DefaultBottomMargin = 38;
     private const double EdgeMargin = 8;
@@ -28,28 +44,89 @@ public sealed record OverlayPlacement(double Center, double Bottom)
         OverlayPlacement? saved,
         double width,
         double height,
-        IEnumerable<ScreenArea> screens,
+        IReadOnlyList<OverlayScreen> screens,
         ScreenArea primaryWorkArea)
+    {
+        if (saved is not null && FindScreen(saved, height, screens) is { } screen)
+        {
+            return Fit(saved.Center, saved.BottomOn(screen, height), width, screen.Bounds);
+        }
+
+        var initial = Initial(primaryWorkArea);
+        return Fit(initial.Center, initial.Bottom, width, primaryWorkArea);
+    }
+
+    /// <summary>The overlay aligned with the height of the screen it is on now. It stays
+    /// where it is from left to right.</summary>
+    public static OverlayPlacement Align(
+        OverlayPlacement? saved,
+        OverlayAlignment alignment,
+        double height,
+        IReadOnlyList<OverlayScreen> screens,
+        ScreenArea primaryWorkArea)
+    {
+        var (placement, screen) = Current(saved, height, screens, primaryWorkArea);
+        var aligned = placement with { Alignment = alignment };
+        return aligned with { Bottom = aligned.BottomOn(screen, height) };
+    }
+
+    /// <summary>The overlay in the middle between the sides of its screen, at the height
+    /// where it is.</summary>
+    public static OverlayPlacement CenterHorizontally(
+        OverlayPlacement? saved,
+        double height,
+        IReadOnlyList<OverlayScreen> screens,
+        ScreenArea primaryWorkArea)
+    {
+        var (placement, screen) = Current(saved, height, screens, primaryWorkArea);
+        return placement with { Center = (screen.WorkArea.Left + screen.WorkArea.Right) / 2 };
+    }
+
+    private static OverlayPlacement Initial(ScreenArea primaryWorkArea) => new(
+        (primaryWorkArea.Left + primaryWorkArea.Right) / 2,
+        primaryWorkArea.Bottom - DefaultBottomMargin);
+
+    private static (OverlayPlacement Placement, OverlayScreen Screen) Current(
+        OverlayPlacement? saved,
+        double height,
+        IReadOnlyList<OverlayScreen> screens,
+        ScreenArea primaryWorkArea)
+    {
+        if (saved is not null && FindScreen(saved, height, screens) is { } own)
+        {
+            return (saved, own);
+        }
+
+        var initial = Initial(primaryWorkArea);
+        return (initial, FindScreen(initial, height, screens) ?? new OverlayScreen(primaryWorkArea, primaryWorkArea));
+    }
+
+    private static OverlayScreen? FindScreen(
+        OverlayPlacement placement, double height, IReadOnlyList<OverlayScreen> screens)
     {
         var visibleHeight = Math.Min(MinimumVisibleHeight, height);
         foreach (var screen in screens)
         {
-            if (saved is not null
-                && saved.Center >= screen.Left
-                && saved.Center <= screen.Right
-                && saved.Bottom >= screen.Top + visibleHeight
-                && saved.Bottom <= screen.Bottom + height - visibleHeight)
+            var bounds = screen.Bounds;
+            if (placement.Center >= bounds.Left
+                && placement.Center <= bounds.Right
+                && placement.Bottom >= bounds.Top + visibleHeight
+                && placement.Bottom <= bounds.Bottom + height - visibleHeight)
             {
-                return Fit(saved.Center, saved.Bottom, width, screen);
+                return screen;
             }
         }
 
-        return Fit(
-            (primaryWorkArea.Left + primaryWorkArea.Right) / 2,
-            primaryWorkArea.Bottom - DefaultBottomMargin,
-            width,
-            primaryWorkArea);
+        return null;
     }
+
+    private double BottomOn(OverlayScreen screen, double height) => Alignment switch
+    {
+        OverlayAlignment.Top => screen.WorkArea.Top + EdgeMargin + height,
+        OverlayAlignment.Middle => (screen.WorkArea.Top + screen.WorkArea.Bottom + height) / 2,
+        OverlayAlignment.Bottom => screen.WorkArea.Bottom - EdgeMargin,
+        _ => Bottom
+    };
 
     /// <summary>The placement of an overlay that was dropped here. It stays on the
     /// nearest screen.</summary>
@@ -57,10 +134,10 @@ public sealed record OverlayPlacement(double Center, double Bottom)
         double center,
         double bottom,
         double height,
-        IEnumerable<ScreenArea> screens)
+        IReadOnlyList<OverlayScreen> screens)
     {
         var middle = bottom - height / 2;
-        var screen = screens.MinBy(area =>
+        var screen = screens.Select(screen => screen.Bounds).MinBy(area =>
             Math.Pow(center - Math.Clamp(center, area.Left, area.Right), 2)
             + Math.Pow(middle - Math.Clamp(middle, area.Top, area.Bottom), 2));
         var visibleHeight = Math.Min(MinimumVisibleHeight, height);
@@ -104,7 +181,7 @@ public sealed class OverlayPlacementStore
 
             if (saved.Center is { } center)
             {
-                return new OverlayPlacement(center, bottom);
+                return new OverlayPlacement(center, bottom, saved.Alignment);
             }
 
             if (saved.Left is not { } left)
@@ -145,5 +222,6 @@ public sealed class OverlayPlacementStore
         }
     }
 
-    private sealed record SavedPlacement(double? Center, double? Left, double? Bottom);
+    private sealed record SavedPlacement(
+        double? Center, double? Left, double? Bottom, OverlayAlignment Alignment = OverlayAlignment.None);
 }

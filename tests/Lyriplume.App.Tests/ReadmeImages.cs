@@ -110,11 +110,14 @@ public sealed class ReadmeImages
         settings.UpdateAppleMusicAccess(AppleMusicAccess.Active);
         settings.UpdateLyricsVisible(true);
         settings.UpdateCurrentSong(fixture.Coordinator.CurrentSelection);
+        var preset = LyricsPreset.Of("Demo", Appearance, null);
+        settings.UpdatePresets([preset, preset with { Name = "Demo 2" }], preset);
         var pages = settings.Find<Sidebar>("Pages");
-        foreach (var page in new[] { 0, 2, 3, 4, 5, 6, 1 })
+        // The page for the README early, while the preview is still at its first line.
+        foreach (var page in Enumerable.Range(0, 8))
         {
             pages.SelectedIndex = page;
-            await SaveAsync(settings, page == 1 ? $"settings-{language}" : $"settings-{page}-{language}", close: page == 1);
+            await SaveAsync(settings, page == 1 ? $"settings-{language}" : $"settings-{page}-{language}", close: page == 7);
         }
 
         var sources = new CandidateWindow(fixture.Coordinator, fixture.Coordinator.CurrentSelection!);

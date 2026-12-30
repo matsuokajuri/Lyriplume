@@ -26,7 +26,7 @@ public sealed record LyricsDisplayLine(
 
 /// <summary>
 /// Keeps every lyric line alive for the lifetime of the current selection and
-/// shows up to two of them, one per row. Each line moves to its row on its own, so
+/// shows up to two of them, one per row, or only one if the user prefers that. Each line moves to its row on its own, so
 /// that while two voices sing, one row can change without the other. Text is never
 /// replaced while an animation is running.
 /// </summary>
@@ -114,10 +114,13 @@ public sealed class RetainedLyricsControl : Grid
     /// <summary>The width of the widest line, shown or not.</summary>
     public double WidestLine => _lines.Count == 0
         ? 0
-        : _lines.Max(visual => visual.Highlight.NaturalWidth) * Math.Max(1, _futureLineScale);
+        : _lines.Max(visual => visual.Highlight.NaturalWidth) * LargestScale;
+
+    // Without a next line, its size does not matter.
+    private double LargestScale => _appearance.SingleLine ? 1 : Math.Max(1, _futureLineScale);
 
     public double PreferredViewportHeight =>
-        _lineSlotHeight * 2
+        _lineSlotHeight * (_appearance.SingleLine ? 1 : 2)
         + DefaultViewportBottomPadding
         + AdditionalViewportBottomPadding;
 
@@ -215,9 +218,10 @@ public sealed class RetainedLyricsControl : Grid
     }
 
     /// <summary>Shows one line as the current one and the line after it as the
-    /// preview.</summary>
+    /// preview, unless there is only one row.</summary>
     public void ShowIndex(int index, bool animate) => ShowStage(
-        new LyricsStage(TimeSpan.Zero, index, index + 1 < _lines.Count ? index + 1 : -1, false),
+        new LyricsStage(
+            TimeSpan.Zero, index, !_appearance.SingleLine && index + 1 < _lines.Count ? index + 1 : -1, false),
         animate);
 
     public void ShowStage(LyricsStage stage, bool animate)
@@ -679,10 +683,8 @@ public sealed class RetainedLyricsControl : Grid
 
     private void RecalculateLineSlotHeight()
     {
-        var largestFontSize = Math.Max(
-            _appearance.CurrentFontSize,
-            _appearance.NextFontSize);
-        var largestScale = Math.Max(1, _futureLineScale);
+        var largestScale = LargestScale;
+        var largestFontSize = _appearance.CurrentFontSize * largestScale;
         var furiganaHeight = _hasFurigana
             ? _appearance.CurrentFontSize * 0.5
             : 0;

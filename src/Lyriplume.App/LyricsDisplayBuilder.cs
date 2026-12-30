@@ -102,11 +102,10 @@ internal sealed class LyricsDisplayBuilder
             });
         }
 
+        var staged = entries.Select(entry => new StagedLine(entry.Start, entry.End, entry.Singer)).ToArray();
         return new LyricsDisplay(
             entries,
-            LyricsStaging.Build(entries
-                .Select(entry => new StagedLine(entry.Start, entry.End, entry.Singer))
-                .ToArray()),
+            appearance.SingleLine ? LyricsStaging.BuildSingleRow(staged) : LyricsStaging.Build(staged),
             languageProfile.OverallLanguage == LyricsLanguage.Japanese
                 || languageProfile.LineLanguages.Contains(LyricsLanguage.Japanese));
     }

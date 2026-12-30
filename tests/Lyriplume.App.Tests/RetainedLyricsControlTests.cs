@@ -252,6 +252,26 @@ public sealed class RetainedLyricsControlTests
         return Task.CompletedTask;
     });
 
+    [Fact]
+    public Task WithOneRowThereIsNoNextLine() => RunAsync(async (control, _) =>
+    {
+        var height = control.PreferredViewportHeight;
+        control.ApplyAppearance((Appearance with { SingleLine = true, NextFontSize = 42, CurrentFontSize = 20 }).Normalize());
+        Assert.InRange(control.PreferredViewportHeight, 60, height - 40);
+        control.SetLines([Line("一", 1, 4), Line("二", 4, 7), Line("三", 7, 9)]);
+        control.ShowIndex(0, animate: false);
+        await Ui.SettleAsync();
+        AssertState(control, 0, LinePlacement.Top, 0, 1);
+        Assert.Equal((LinePlacement.None, 0d), (control.GetLineState(1).Placement, control.GetLineState(1).Opacity));
+
+        control.ShowIndex(1, animate: true);
+        // It comes from just below and does not grow from the size of a next line.
+        Assert.InRange(control.GetLineState(1).Row, 0.1, 0.5);
+        await Ui.UntilAsync(() => !control.IsAnimating, "the lines have settled");
+        await Ui.UntilAsync(() => control.GetLineState(0).Opacity == 0, "the old line has faded");
+        AssertState(control, 1, LinePlacement.Top, 0, 1);
+    });
+
     private static readonly LyricsAppearanceSettings Appearance = new()
     {
         CurrentFontSize = 36,

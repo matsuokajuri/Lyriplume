@@ -149,7 +149,7 @@
                             Click="SettingsButton_OnClick" Content="&#xE713;" />
                     <Button Style="{StaticResource BarButton}" ToolTip="{local:Text overlay.lock}"
                             Click="LockButton_OnClick" Content="&#xE72E;" />
-                    <Button Style="{StaticResource BarButton}" FontSize="12" ToolTip="{local:Text overlay.hide}"
+                    <Button x:Name="HideButton" Style="{StaticResource BarButton}" FontSize="12" ToolTip="{local:Text overlay.hide}"
                             Click="HideButton_OnClick" Content="&#xE711;" />
                 </StackPanel>
             </Border>

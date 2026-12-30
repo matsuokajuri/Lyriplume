@@ -30,6 +30,8 @@ public partial class MainWindow : Window
     private readonly LyricsAppearanceSettingsStore _appearanceStore;
     private readonly OverlayPlacementStore _placementStore;
     private readonly AutostartRegistration _autostart;
+    private readonly LyricsPresetStore _presetStore;
+    private readonly IAppleMusicWatcher _appleMusicWatcher;
     private readonly LyricsDisplayBuilder _displayBuilder = new();
     private readonly DispatcherTimer _lyricTimer;
     private readonly DispatcherTimer _lockedHoverTimer;
@@ -37,6 +39,7 @@ public partial class MainWindow : Window
     private bool _isTrayIconOnLight;
     private CandidateWindow? _candidateWindow;
     private SettingsWindow? _settingsWindow;
+    private AppleMusicAuthorizationWindow? _authorizationWindow;
     private TrayMenuWindow? _trayMenuWindow;
     private LyricsAppearanceSettings _appearance = new();
     private LyricsDisplay _display = LyricsDisplay.Empty;
@@ -60,7 +63,8 @@ public partial class MainWindow : Window
     private int _profileVersion;
     private OverlayPlacement? _placement;
     private bool _isDragged;
-    // Started with Windows: hidden until a song plays or the user shows it.
+    // Started with Windows: hidden until a song plays, the user shows it or, when it
+    // follows Apple Music, that is opened.
     private bool _waitsForMusic;
 
     public MainWindow(bool startInBackground = false)
@@ -76,6 +80,8 @@ public partial class MainWindow : Window
         _appearanceStore = services.AppearanceStore;
         _placementStore = services.PlacementStore;
         _autostart = services.Autostart;
+        _presetStore = services.PresetStore;
+        _appleMusicWatcher = services.AppleMusicWatcher;
         _waitsForMusic = startInBackground;
         PlaybackDiagnostics.StartFromEnvironment();
         PlaybackDiagnostics.Write("app.start", new { frontend = "wpf" });
@@ -121,6 +127,8 @@ public partial class MainWindow : Window
             }
         };
 
+        _appleMusicWatcher.Opened += () => ShowOverlay(activate: false);
+        _appleMusicWatcher.Closed += Hide;
         Loaded += OnLoaded;
         SourceInitialized += OnSourceInitialized;
         Closing += OnClosing;
@@ -145,6 +153,15 @@ public partial class MainWindow : Window
         {
             Hide();
             Opacity = 1;
+        }
+
+        if (_appearance.FollowAppleMusic)
+        {
+            _appleMusicWatcher.Start();
+            if (_waitsForMusic && _appleMusicWatcher.IsRunning)
+            {
+                ShowOverlay(activate: false);
+            }
         }
 
         if (PlaybackDiagnostics.Enabled)
@@ -255,9 +272,14 @@ public partial class MainWindow : Window
 
     private void ApplySelection(LyricsSelection selection)
     {
-        if (_waitsForMusic && _coordinator.Playback.CurrentTrack is not null)
+        if (_coordinator.Playback.CurrentTrack is not null)
         {
-            ShowOverlay(activate: false);
+            // It can have been opened without coming to the front.
+            _appleMusicWatcher.Check();
+            if (_waitsForMusic)
+            {
+                ShowOverlay(activate: false);
+            }
         }
 
         // A newer selection replaces any pending transient notice.
@@ -390,6 +412,7 @@ public partial class MainWindow : Window
         RebuildDisplayedLyrics();
         UpdateFuriganaButtonState();
         _settingsWindow?.UpdateFuriganaEnabled(_appearance.FuriganaEnabled);
+        UpdatePresets();
         _appearanceStore.Save(_appearance);
     }
 
@@ -606,42 +629,14 @@ public partial class MainWindow : Window
     {
         if (_settingsWindow is not null)
         {
-            _settingsWindow.Activate();
+            BringForward(_settingsWindow);
             return;
         }
 
-        var window = new SettingsWindow(_appearance) { Owner = this };
+        // Not owned by the overlay: it would stay above all other programs with it.
+        var window = new SettingsWindow(_appearance);
         _settingsWindow = window;
-        window.SettingsChanged += settings =>
-        {
-            var conversionChanged = _appearance.ChineseConversionMode
-                != settings.ChineseConversionMode;
-            var furiganaChanged = _appearance.FuriganaEnabled
-                != settings.FuriganaEnabled;
-            var themeChanged = _appearance.ThemeMode != settings.ThemeMode;
-            var wordByWordChanged = _appearance.WordByWordEnabled != settings.WordByWordEnabled;
-            var languageChanged = _appearance.UiLanguage != settings.UiLanguage;
-            _appearance = settings.Normalize();
-            if (themeChanged)
-            {
-                AppThemeManager.SetMode(_appearance.ThemeMode);
-            }
-
-            if (languageChanged)
-            {
-                InterfaceLanguage.Apply(_appearance.UiLanguage);
-            }
-
-            if (conversionChanged || furiganaChanged || wordByWordChanged)
-            {
-                RebuildDisplayedLyrics();
-            }
-
-            LyricsViewport.ApplyAppearance(_appearance);
-            PlaceOverlay();
-            UpdateFuriganaButtonState();
-            ScheduleAppearanceSave();
-        };
+        window.SettingsChanged += ApplySettings;
         window.OffsetAdjustmentRequested += async delta =>
             await AdjustPlaybackOffsetAsync(delta);
         window.OffsetResetRequested += async () =>
@@ -674,6 +669,14 @@ public partial class MainWindow : Window
                 registrationError);
         };
         window.ResetPositionRequested += ResetPosition;
+        window.CenterRequested += () => MoveOverlay((height, screens) => OverlayPlacement.CenterHorizontally(
+            _placement, height, screens.Screens, screens.PrimaryWorkArea));
+        window.AlignmentRequested += alignment => MoveOverlay((height, screens) => OverlayPlacement.Align(
+            _placement, alignment, height, screens.Screens, screens.PrimaryWorkArea));
+        window.PresetSaveRequested += SavePreset;
+        window.PresetApplyRequested += ApplyPreset;
+        window.PresetDeleteRequested += DeletePreset;
+        UpdatePresets();
         window.AutostartChangeRequested += SetAutostart;
         window.UpdateAutostart(_autostart.IsEnabled);
         UpdateAuthorizationStatus();
@@ -685,6 +688,101 @@ public partial class MainWindow : Window
         window.Closed += (_, _) => _settingsWindow = null;
         _services.PrepareWindow(window);
         window.Show();
+    }
+
+    private void ApplySettings(LyricsAppearanceSettings settings)
+    {
+        var previous = _appearance;
+        _appearance = settings.Normalize();
+        if (previous.ThemeMode != _appearance.ThemeMode)
+        {
+            AppThemeManager.SetMode(_appearance.ThemeMode);
+        }
+
+        if (previous.UiLanguage != _appearance.UiLanguage)
+        {
+            InterfaceLanguage.Apply(_appearance.UiLanguage);
+        }
+
+        if (previous.ChineseConversionMode != _appearance.ChineseConversionMode
+            || previous.FuriganaEnabled != _appearance.FuriganaEnabled
+            || previous.WordByWordEnabled != _appearance.WordByWordEnabled
+            || previous.SingleLine != _appearance.SingleLine)
+        {
+            RebuildDisplayedLyrics();
+        }
+
+        LyricsViewport.ApplyAppearance(_appearance);
+        PlaceOverlay();
+        UpdateFuriganaButtonState();
+        UpdatePresets();
+        ScheduleAppearanceSave();
+        if (previous.FollowAppleMusic != _appearance.FollowAppleMusic)
+        {
+            FollowAppleMusic(_appearance.FollowAppleMusic);
+        }
+    }
+
+    private void FollowAppleMusic(bool follow)
+    {
+        if (!follow)
+        {
+            _appleMusicWatcher.Stop();
+            return;
+        }
+
+        _appleMusicWatcher.Start();
+        // Only a program that is running can notice Apple Music being opened.
+        if (!_autostart.IsEnabled)
+        {
+            SetAutostart(true);
+        }
+    }
+
+    private void SavePreset(string name)
+    {
+        if (!_presetStore.Put(LyricsPreset.Of(name, _appearance, _placement)))
+        {
+            ShowTransientMessage(new UiMessage("status.presetFailed"));
+        }
+
+        UpdatePresets();
+    }
+
+    private void ApplyPreset(LyricsPreset preset)
+    {
+        var settings = _appearance.WithLookOf(preset.Look);
+        _placement = preset.Placement;
+        _placementStore.Save(_placement);
+        _settingsWindow?.UpdateSettings(settings);
+        ApplySettings(settings);
+    }
+
+    private void DeletePreset(LyricsPreset preset)
+    {
+        if (!_presetStore.Remove(preset))
+        {
+            ShowTransientMessage(new UiMessage("status.presetFailed"));
+        }
+
+        UpdatePresets();
+    }
+
+    /// <summary>Shows the presets in the settings, and which of them is in use: the one
+    /// that looks exactly like the lyrics do now.</summary>
+    private void UpdatePresets() => _settingsWindow?.UpdatePresets(
+        _presetStore.Presets,
+        _presetStore.Presets.FirstOrDefault(
+            preset => preset == LyricsPreset.Of(preset.Name, _appearance, _placement)));
+
+    private static void BringForward(Window window)
+    {
+        if (window.WindowState == WindowState.Minimized)
+        {
+            window.WindowState = WindowState.Normal;
+        }
+
+        window.Activate();
     }
 
     private void UpdateSettingsSong() => _settingsWindow?.UpdateCurrentSong(
@@ -798,11 +896,9 @@ public partial class MainWindow : Window
 
         if (_candidateWindow is null)
         {
-            _candidateWindow = new CandidateWindow(_coordinator, selection)
-            {
-                Owner = this
-            };
+            _candidateWindow = new CandidateWindow(_coordinator, selection);
             _candidateWindow.Closed += (_, _) => _candidateWindow = null;
+            _services.PrepareWindow(_candidateWindow);
         }
         else
         {
@@ -810,7 +906,7 @@ public partial class MainWindow : Window
         }
 
         _candidateWindow.Show();
-        _candidateWindow.Activate();
+        BringForward(_candidateWindow);
     }
 
     private async Task ResetToAutomaticAsync()
@@ -850,19 +946,46 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OpenAppleMusicAuthorization()
+    /// <summary>
+    /// Opens the sign-in. It stays in front of the settings, and it does not block
+    /// them: a blocked window in front of it would leave nothing that can be clicked.
+    /// </summary>
+    private void OpenAppleMusicAuthorization()
     {
-        var dialog = new AppleMusicAuthorizationWindow(_appleMusicTokenStore.HasToken);
-        if (IsVisible)
+        if (_authorizationWindow is not null)
         {
-            dialog.Owner = this;
-        }
-
-        if (dialog.ShowDialog() != true)
-        {
+            BringForward(_authorizationWindow);
             return;
         }
 
+        var window = new AppleMusicAuthorizationWindow(_appleMusicTokenStore.HasToken);
+        if (_settingsWindow is not null)
+        {
+            window.Owner = _settingsWindow;
+            window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+        {
+            // Opened by the notification: without the taskbar it could get lost.
+            window.ShowInTaskbar = true;
+        }
+
+        _authorizationWindow = window;
+        window.Closed += async (_, _) =>
+        {
+            _authorizationWindow = null;
+            if (!_disposed && (window.ClearRequested || window.Token is not null))
+            {
+                await ChangeAuthorizationAsync(window);
+            }
+        };
+        _services.PrepareWindow(window);
+        window.Show();
+        window.Activate();
+    }
+
+    private async Task ChangeAuthorizationAsync(AppleMusicAuthorizationWindow dialog)
+    {
         try
         {
             if (dialog.ClearRequested)
@@ -1003,27 +1126,52 @@ public partial class MainWindow : Window
         }
 
         var screens = _services.GetScreens(this);
-        var height = ToolbarHeight + LyricsViewport.PreferredViewportHeight;
+        var height = OverlayHeight;
         var spot = OverlayPlacement.Resolve(
             _placement,
             BackgroundWidth(LyricsViewport.WidestLine),
             height,
             screens.Screens,
             screens.PrimaryWorkArea);
-        var from = Left;
-        BeginAnimation(LeftProperty, null);
+        var (left, top) = (Left, Top);
+        StopGliding();
         Height = height;
         Width = spot.AvailableWidth;
         Left = spot.Center - spot.AvailableWidth / 2;
         Top = spot.Bottom - height;
-        if (glide && SystemParameters.ClientAreaAnimation && Math.Abs(Left - from) > 1)
+        if (glide && SystemParameters.ClientAreaAnimation)
         {
-            BeginAnimation(LeftProperty, new System.Windows.Media.Animation.DoubleAnimation(
-                from, Left, TimeSpan.FromMilliseconds(300), System.Windows.Media.Animation.FillBehavior.Stop)
+            Glide(LeftProperty, left, Left);
+            Glide(TopProperty, top, Top);
+        }
+    }
+
+    private double OverlayHeight => ToolbarHeight + LyricsViewport.PreferredViewportHeight;
+
+    private void Glide(DependencyProperty property, double from, double to)
+    {
+        if (Math.Abs(to - from) > 1)
+        {
+            BeginAnimation(property, new System.Windows.Media.Animation.DoubleAnimation(
+                from, to, TimeSpan.FromMilliseconds(300), System.Windows.Media.Animation.FillBehavior.Stop)
             {
                 EasingFunction = new System.Windows.Media.Animation.CubicEase()
             });
         }
+    }
+
+    private void StopGliding()
+    {
+        BeginAnimation(LeftProperty, null);
+        BeginAnimation(TopProperty, null);
+    }
+
+    private void MoveOverlay(Func<double, ScreenLayout, OverlayPlacement> move)
+    {
+        _placement = move(OverlayHeight, _services.GetScreens(this));
+        _placementStore.Save(_placement);
+        PlaceOverlay(glide: true);
+        UpdatePresets();
     }
 
     private void UpdateBackgroundWidth() => HoverBackground.Width = BackgroundWidth(LyricsViewport.ShownWidth);
@@ -1036,7 +1184,8 @@ public partial class MainWindow : Window
     {
         _placement = null;
         _placementStore.Save(null);
-        PlaceOverlay();
+        PlaceOverlay(glide: true);
+        UpdatePresets();
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e) =>
@@ -1102,8 +1251,8 @@ public partial class MainWindow : Window
         {
             var (left, top) = (Left, Top);
             // A window that is still gliding is dragged from where it is.
-            BeginAnimation(LeftProperty, null);
-            Left = left;
+            StopGliding();
+            (Left, Top) = (left, top);
             _isDragged = true;
             try
             {
@@ -1133,6 +1282,7 @@ public partial class MainWindow : Window
             Left + ActualWidth / 2, Top + ActualHeight, ActualHeight, _services.GetScreens(this).Screens);
         _placementStore.Save(_placement);
         PlaceOverlay(glide: true);
+        UpdatePresets();
     }
 
     private void LockButton_OnClick(object sender, RoutedEventArgs e) => SetLocked(true);
@@ -1305,6 +1455,7 @@ public partial class MainWindow : Window
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         UiText.Current.PropertyChanged -= OnLanguageChanged;
         _coordinator.SelectionChanged -= OnSelectionChanged;
+        _appleMusicWatcher.Dispose();
         _coordinator.Dispose();
         PlaybackDiagnostics.Write("app.stop");
         PlaybackDiagnostics.Stop();

@@ -37,7 +37,7 @@ public sealed class EverydayUseTests : IDisposable
         Assert.Equal((1592, 500), Resolve(new OverlayPlacement(1990, 500), width: 800, Main));
         // Wider than the screen: in its middle, and the text is drawn smaller.
         Assert.Equal((1000, 500), Resolve(corner, width: 5000, Main));
-        Assert.Equal(1984, OverlayPlacement.Resolve(corner, 5000, 200, [Main], MainWorkArea).AvailableWidth);
+        Assert.Equal(1984, OverlayPlacement.Resolve(corner, 5000, 200, Screens(Main), MainWorkArea).AvailableWidth);
     }
 
     [Fact]
@@ -49,7 +49,7 @@ public sealed class EverydayUseTests : IDisposable
         Assert.Equal(new OverlayPlacement(3000, 1140), Drop(3000, 1300));
 
         static OverlayPlacement Drop(double center, double bottom) =>
-            OverlayPlacement.Drop(center, bottom, 200, [Main, Right]);
+            OverlayPlacement.Drop(center, bottom, 200, Screens(Main, Right));
     }
 
     [Fact]
@@ -60,12 +60,48 @@ public sealed class EverydayUseTests : IDisposable
         Assert.Equal((1000, 922), Resolve(saved, Main));
     }
 
+    [Fact]
+    public void ItCanBeAlignedWithItsScreen()
+    {
+        var screens = Screens(Main, Right);
+        // From the default position, and clear of the taskbar, which is on every screen.
+        Assert.Equal(new OverlayPlacement(1000, 952, OverlayAlignment.Bottom), Align(null, OverlayAlignment.Bottom));
+        Assert.Equal(new OverlayPlacement(1000, 208, OverlayAlignment.Top), Align(null, OverlayAlignment.Top));
+        // On the screen where it is, and nowhere else from left to right.
+        var right = new OverlayPlacement(2300, 500);
+        Assert.Equal(new OverlayPlacement(2300, 580, OverlayAlignment.Middle), Align(right, OverlayAlignment.Middle));
+        Assert.Equal(new OverlayPlacement(3000, 500), Center(right));
+        Assert.Equal(new OverlayPlacement(1000, 922), Center(null));
+        // One after the other: in the corner's middle.
+        Assert.Equal(new OverlayPlacement(3000, 208, OverlayAlignment.Top), Center(Align(right, OverlayAlignment.Top)));
+
+        OverlayPlacement Align(OverlayPlacement? saved, OverlayAlignment alignment) =>
+            OverlayPlacement.Align(saved, alignment, 200, screens, MainWorkArea);
+        OverlayPlacement Center(OverlayPlacement? saved) =>
+            OverlayPlacement.CenterHorizontally(saved, 200, screens, MainWorkArea);
+    }
+
+    [Theory]
+    [InlineData(OverlayAlignment.Top, 8)]
+    [InlineData(OverlayAlignment.Middle, 330)]
+    [InlineData(OverlayAlignment.Bottom, 652)]
+    public void AlignedItStaysThereWhateverItsHeight(OverlayAlignment alignment, double top)
+    {
+        var saved = OverlayPlacement.Align(null, alignment, 200, Screens(Main), MainWorkArea);
+        var spot = OverlayPlacement.Resolve(saved, 800, 300, Screens(Main), MainWorkArea);
+        Assert.Equal(top, spot.Bottom - 300);
+    }
+
+    // With a taskbar of 40 below.
+    private static OverlayScreen[] Screens(params ScreenArea[] bounds) =>
+        bounds.Select(area => new OverlayScreen(area, area with { Bottom = area.Bottom - 40 })).ToArray();
+
     private static (double, double) Resolve(OverlayPlacement? saved, params ScreenArea[] screens) =>
         Resolve(saved, 800, screens);
 
     private static (double, double) Resolve(OverlayPlacement? saved, double width, params ScreenArea[] screens)
     {
-        var spot = OverlayPlacement.Resolve(saved, width, 200, screens, MainWorkArea);
+        var spot = OverlayPlacement.Resolve(saved, width, 200, Screens(screens), MainWorkArea);
         return (spot.Center, spot.Bottom);
     }
 
@@ -76,6 +112,8 @@ public sealed class EverydayUseTests : IDisposable
         Assert.Null(Load());
         new OverlayPlacementStore(path).Save(new OverlayPlacement(12.5, 800));
         Assert.Equal(new OverlayPlacement(12.5, 800), Load());
+        new OverlayPlacementStore(path).Save(new OverlayPlacement(12.5, 800, OverlayAlignment.Middle));
+        Assert.Equal(new OverlayPlacement(12.5, 800, OverlayAlignment.Middle), Load());
 
         File.WriteAllText(path, "{ broken");
         Assert.Null(Load());
