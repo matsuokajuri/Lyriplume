@@ -200,6 +200,8 @@
   "settings.position.middle": "세로 가운데",
   "settings.position.top": "위쪽",
   "settings.position.bottom": "아래쪽",
+  "settings.position.snap": "가운데에 맞춰 붙이기",
+  "settings.position.snap.hint": "가사를 화면의 가로 또는 세로 가운데 가까이 끌면 딱 맞춰집니다.",
   "settings.follow": "Apple Music 따라가기",
   "settings.follow.hint": "Apple Music을 열면 가사를 표시하고 닫으면 숨깁니다. 필요한 자동 실행도 함께 켜집니다.",
   "settings.page.presets": "프리셋",

@@ -31,6 +31,8 @@ public sealed record OverlayPlacement(
 {
     private const double DefaultBottomMargin = 38;
     private const double EdgeMargin = 8;
+    // So close to a middle line of the screen the overlay is drawn to it.
+    private const double SnapDistance = 12;
     // So much of the overlay has to be on a screen to be found and dragged.
     private const double MinimumVisibleHeight = 60;
 
@@ -80,6 +82,29 @@ public sealed record OverlayPlacement(
     {
         var (placement, screen) = Current(saved, height, screens, primaryWorkArea);
         return placement with { Center = (screen.WorkArea.Left + screen.WorkArea.Right) / 2 };
+    }
+
+    /// <summary>This placement on the middle lines of its screen, if it is close to them.
+    /// They are the ones that the overlay can also be put on from the settings.</summary>
+    public OverlayPlacement SnapToMiddle(double height, IReadOnlyList<OverlayScreen> screens)
+    {
+        if (FindScreen(this, height, screens) is not { } screen)
+        {
+            return this;
+        }
+
+        var snapped = this;
+        var center = (screen.WorkArea.Left + screen.WorkArea.Right) / 2;
+        if (Math.Abs(Center - center) <= SnapDistance)
+        {
+            snapped = snapped with { Center = center };
+        }
+
+        var middle = this with { Alignment = OverlayAlignment.Middle };
+        var bottom = middle.BottomOn(screen, height);
+        return Math.Abs(Bottom - bottom) <= SnapDistance
+            ? snapped with { Bottom = bottom, Alignment = OverlayAlignment.Middle }
+            : snapped;
     }
 
     private static OverlayPlacement Initial(ScreenArea primaryWorkArea) => new(

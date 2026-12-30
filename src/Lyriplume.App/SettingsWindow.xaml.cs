@@ -316,6 +316,7 @@ public partial class SettingsWindow : Window
         UiLanguageBox.SelectedValue = _settings.UiLanguage;
         SingleLineToggle.IsChecked = _settings.SingleLine;
         FollowAppleMusicToggle.IsChecked = _settings.FollowAppleMusic;
+        SnapToMiddleToggle.IsChecked = _settings.SnapToMiddle;
         ShowPreviews();
     }
 
@@ -450,6 +451,7 @@ public partial class SettingsWindow : Window
             ShadowEnabled = ShadowToggle.IsChecked == true,
             SingleLine = SingleLineToggle.IsChecked == true,
             FollowAppleMusic = FollowAppleMusicToggle.IsChecked == true,
+            SnapToMiddle = SnapToMiddleToggle.IsChecked == true,
             ThemeMode = ThemeModeBox.SelectedValue is ApplicationThemeMode themeMode
                 ? themeMode
                 : _settings.ThemeMode,

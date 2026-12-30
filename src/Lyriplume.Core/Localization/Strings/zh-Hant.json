@@ -200,6 +200,8 @@
   "settings.position.middle": "垂直置中",
   "settings.position.top": "沿頂部",
   "settings.position.bottom": "沿底部",
+  "settings.position.snap": "自動吸附中線",
+  "settings.position.snap.hint": "拖曳歌詞靠近螢幕的水平或垂直中線時，自動對齊。",
   "settings.follow": "跟隨 Apple Music",
   "settings.follow.hint": "開啟 Apple Music 時顯示歌詞，關閉時隱藏。需要開機自動啟動，會一起開啟。",
   "settings.page.presets": "預設集",

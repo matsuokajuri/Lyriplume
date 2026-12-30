@@ -419,6 +419,77 @@ public sealed class MainWindowTests
     }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 600));
 
     [Fact]
+    public Task DraggedCloseToAMiddleLineItSnaps() => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(window).DpiScaleX;
+        var settings = OpenSettings(overlay);
+        var toggle = settings.Find<CheckBox>("SnapToMiddleToggle");
+        await Ui.SettleAsync();
+        Assert.True(toggle.IsChecked);
+        var middleX = (Screen.Left + Screen.Right) / 2;
+        var middleY = (Screen.Top + Screen.Bottom) / 2;
+        double MiddleY() => window.Top + window.ActualHeight / 2;
+
+        // Along the way as well, and it can be dragged away again.
+        Drag(middleX - 40, middleY - 90, drop: false);
+        AssertAt(middleX - 40, middleY - 90);
+        Drag(middleX - 9, middleY - 90, drop: false);
+        AssertAt(middleX, middleY - 90);
+        Drag(middleX - 30, middleY + 9, drop: false);
+        AssertAt(middleX - 30, middleY);
+        Drag(middleX + 9, middleY - 9, drop: true);
+        await Ui.SettleAsync();
+        AssertAt(middleX, middleY);
+
+        // It stays in the middle with another height.
+        var height = window.ActualHeight;
+        Ui.Click(settings.Find<CheckBox>("SingleLineToggle"));
+        await Ui.UntilAsync(() => window.ActualHeight < height, "it is lower");
+        AssertAt(middleX, middleY);
+
+        Ui.Click(toggle);
+        Drag(middleX + 9, middleY - 9, drop: true);
+        await Ui.SettleAsync();
+        AssertAt(middleX + 9, middleY - 9);
+        await Ui.UntilAsync(() => !overlay.AppearanceStore.Load().SnapToMiddle, "it is saved");
+        settings.Close();
+
+        void AssertAt(double x, double y)
+        {
+            Assert.Equal(x, Center(window), 1d);
+            Assert.Equal(y, MiddleY(), 1d);
+        }
+
+        // What Windows sends while the window is dragged there.
+        void Drag(double x, double y, bool drop)
+        {
+            var pointer = new System.Drawing.Point(500, 500);
+            window.CursorPosition = () => pointer;
+            SendMessage(Handle(window), 0x0231, 0, 0);
+            var (moveX, moveY) = ((int)Math.Round((x - Center(window)) * scale), (int)Math.Round((y - MiddleY()) * scale));
+            pointer.Offset(moveX, moveY);
+            GetWindowRect(Handle(window), out var rect);
+            rect = new(rect.Left + moveX, rect.Top + moveY, rect.Right + moveX, rect.Bottom + moveY);
+            SendMessage(Handle(window), 0x0216, 9, ref rect);
+            (window.Left, window.Top) = (rect.Left / scale, rect.Top / scale);
+            if (drop)
+            {
+                window.DropOverlay();
+            }
+        }
+    }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 600));
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, ref MainWindow.NativeRect rect);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out MainWindow.NativeRect rect);
+
+    [Fact]
     public Task APresetBringsBackLookAndPlace() => RunAsync(async overlay =>
     {
         var window = overlay.Window;

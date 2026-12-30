@@ -56,6 +56,9 @@ public sealed record LyricsAppearanceSettings
     /// <summary>The lyrics come and go with Apple Music.</summary>
     public bool FollowAppleMusic { get; init; }
 
+    /// <summary>Dragged close to a middle line of the screen, the lyrics are drawn to it.</summary>
+    public bool SnapToMiddle { get; init; } = true;
+
     /// <summary>These settings with the look of the lyrics from others. What concerns the
     /// app as a whole stays.</summary>
     public LyricsAppearanceSettings WithLookOf(LyricsAppearanceSettings other) => other with
@@ -63,7 +66,8 @@ public sealed record LyricsAppearanceSettings
         ThemeMode = ThemeMode,
         UiLanguage = UiLanguage,
         ShowLyricsHotkey = ShowLyricsHotkey,
-        FollowAppleMusic = FollowAppleMusic
+        FollowAppleMusic = FollowAppleMusic,
+        SnapToMiddle = SnapToMiddle
     };
 
     public LyricsAppearanceSettings Normalize()

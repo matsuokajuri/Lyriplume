@@ -44,7 +44,7 @@ The installer is not signed, so Windows may say that it “protected your PC”.
 
 Move the pointer over the lyrics for the buttons. From left to right: previous, play/pause, next, lyrics 0.1 s later and earlier, furigana, choose lyrics, settings, lock, hide.
 
-- Drag the lyrics to move them, or use Settings → General to center them or put them along the top or bottom of the screen. Their width follows the length of the lines.
+- Drag the lyrics to move them; near the middle of the screen they snap into place (this can be turned off). You can also use Settings → General to center them or put them along the top or bottom of the screen. Their width follows the length of the lines.
 - While locked, clicks go through the lyrics. Point at them and click the lock in the middle to unlock.
 - When hidden, double-click the tray icon or press `Ctrl + Alt + D` to show them again. If that types a character on your keyboard, another key is used by default; see or change it in Settings.
 

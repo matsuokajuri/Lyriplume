@@ -200,6 +200,8 @@
   "settings.position.middle": "Middle",
   "settings.position.top": "Top",
   "settings.position.bottom": "Bottom",
+  "settings.position.snap": "Snap to center lines",
+  "settings.position.snap.hint": "Lines up the lyrics when you drag them close to the horizontal or vertical middle of the screen.",
   "settings.follow": "Follow Apple Music",
   "settings.follow.hint": "Shows the lyrics when Apple Music opens and hides them when it closes. Also turns on starting with Windows, which this needs.",
   "settings.page.presets": "Presets",

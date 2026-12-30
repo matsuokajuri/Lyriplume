@@ -18,6 +18,8 @@ public partial class MainWindow : Window
     private const long WsExTransparent = 0x20;
     private const long WsExLayered = 0x80000;
     private const int WmHotkey = 0x0312;
+    private const int WmMoving = 0x0216;
+    private const int WmEnterSizeMove = 0x0231;
     private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
     // Between the text or the buttons and the sides of the background.
@@ -63,6 +65,8 @@ public partial class MainWindow : Window
     private int _profileVersion;
     private OverlayPlacement? _placement;
     private bool _isDragged;
+    // From the pointer to the top left corner of the window, in pixels.
+    private System.Drawing.Point _dragOffset;
     // Started with Windows: hidden until a song plays, the user shows it or, when it
     // follows Apple Music, that is opened.
     private bool _waitsForMusic;
@@ -526,6 +530,19 @@ public partial class MainWindow : Window
         IntPtr lParam,
         ref bool handled)
     {
+        switch (message)
+        {
+            case WmEnterSizeMove when GetWindowRect(hwnd, out var start):
+                var pointer = CursorPosition();
+                _dragOffset = new System.Drawing.Point(start.Left - pointer.X, start.Top - pointer.Y);
+                return IntPtr.Zero;
+            case WmMoving when _appearance.SnapToMiddle:
+                Marshal.StructureToPtr(
+                    SnapToMiddle(Marshal.PtrToStructure<NativeRect>(lParam)), lParam, fDeleteOld: false);
+                handled = true;
+                return 1;
+        }
+
         if (message != WmHotkey || wParam.ToInt32() != ShowLyricsHotkeyId)
         {
             return IntPtr.Zero;
@@ -539,6 +556,24 @@ public partial class MainWindow : Window
 
         return IntPtr.Zero;
     }
+
+    /// <summary>Where the dragged window goes. Windows moves it on from where it is, so
+    /// it could not leave a line again; this starts from the pointer each time.</summary>
+    private NativeRect SnapToMiddle(NativeRect window)
+    {
+        var pointer = CursorPosition();
+        var (left, top) = (pointer.X + _dragOffset.X, pointer.Y + _dragOffset.Y);
+        var (width, height) = (window.Right - window.Left, window.Bottom - window.Top);
+        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var snapped = new OverlayPlacement((left + width / 2d) / scale, (top + height) / scale)
+            .SnapToMiddle(height / scale, _services.GetScreens(this).Screens);
+        left = (int)Math.Round(snapped.Center * scale - width / 2d);
+        top = (int)Math.Round(snapped.Bottom * scale) - height;
+        return new NativeRect(left, top, left + width, top + height);
+    }
+
+    /// <summary>In pixels. UI tests drag without the real pointer.</summary>
+    internal Func<System.Drawing.Point> CursorPosition { get; set; } = () => System.Windows.Forms.Cursor.Position;
 
     private bool TryRegisterShowLyricsHotkey(string value, out UiMessage? error)
     {
@@ -1278,8 +1313,14 @@ public partial class MainWindow : Window
     /// <summary>Remembers where the overlay is now.</summary>
     internal void DropOverlay()
     {
+        var screens = _services.GetScreens(this).Screens;
         _placement = OverlayPlacement.Drop(
-            Left + ActualWidth / 2, Top + ActualHeight, ActualHeight, _services.GetScreens(this).Screens);
+            Left + ActualWidth / 2, Top + ActualHeight, ActualHeight, screens);
+        if (_appearance.SnapToMiddle)
+        {
+            _placement = _placement.SnapToMiddle(ActualHeight, screens);
+        }
+
         _placementStore.Save(_placement);
         PlaceOverlay(glide: true);
         UpdatePresets();
@@ -1464,6 +1505,13 @@ public partial class MainWindow : Window
         _trayIcon.Dispose();
         trayIcon?.Dispose();
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal readonly record struct NativeRect(int Left, int Top, int Right, int Bottom);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);

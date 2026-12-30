@@ -41,6 +41,27 @@ public sealed class EverydayUseTests : IDisposable
     }
 
     [Fact]
+    public void CloseToAMiddleLineItIsDrawnToIt()
+    {
+        // The middle of the overlay, which is 200 high, against that of the work area.
+        const double middle = MainMiddle + 100;
+        Assert.Equal(new OverlayPlacement(1000, 300), Snap(990, 300));
+        Assert.Equal(new OverlayPlacement(1000, 300), Snap(1012, 300));
+        Assert.Equal(new OverlayPlacement(987, 300), Snap(987, 300));
+        Assert.Equal(new OverlayPlacement(400, middle, OverlayAlignment.Middle), Snap(400, middle - 12));
+        Assert.Equal(new OverlayPlacement(400, middle + 13), Snap(400, middle + 13));
+        Assert.Equal(new OverlayPlacement(1000, middle, OverlayAlignment.Middle), Snap(995, middle + 5));
+        // The lines of the screen it is on, and none where there is no screen.
+        Assert.Equal(new OverlayPlacement(3000, 300), Snap(3005, 300));
+        Assert.Equal(new OverlayPlacement(1000, 5000), Snap(1000, 5000));
+
+        static OverlayPlacement Snap(double center, double bottom) => new OverlayPlacement(center, bottom)
+            .SnapToMiddle(200, [new OverlayScreen(Main, MainWorkArea), new OverlayScreen(Right, Right)]);
+    }
+
+    private const double MainMiddle = 960 / 2;
+
+    [Fact]
     public void WhereItIsDroppedItStaysOnTheNearestScreen()
     {
         Assert.Equal(new OverlayPlacement(700, 500), Drop(700, 500));

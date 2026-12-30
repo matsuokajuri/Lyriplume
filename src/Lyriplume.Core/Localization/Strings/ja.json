@@ -200,6 +200,8 @@
   "settings.position.middle": "上下中央",
   "settings.position.top": "上端",
   "settings.position.bottom": "下端",
+  "settings.position.snap": "中央に吸着",
+  "settings.position.snap.hint": "歌詞をドラッグして画面の左右または上下の中央に近づけると、ぴったり揃います。",
   "settings.follow": "Apple Music に合わせる",
   "settings.follow.hint": "Apple Music を開くと歌詞を表示し、終了すると隠します。必要な自動起動もオンになります。",
   "settings.page.presets": "プリセット",

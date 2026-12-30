@@ -641,6 +641,9 @@
                                     </Button>
                                 </StackPanel>
                             </controls:SettingRow>
+                            <controls:SettingRow Title="{local:Text settings.position.snap}" Hint="{local:Text settings.position.snap.hint}">
+                                <CheckBox x:Name="SnapToMiddleToggle" Click="AppearanceControl_OnChanged" />
+                            </controls:SettingRow>
                         </controls:SettingsGroup>
                         <controls:SettingsGroup>
                             <controls:SettingRow Title="{local:Text settings.autostart}" Hint="{local:Text settings.autostart.hint}">

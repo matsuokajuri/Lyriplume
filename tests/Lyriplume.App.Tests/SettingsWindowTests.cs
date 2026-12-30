@@ -38,6 +38,7 @@ public sealed class SettingsWindowTests
         ShadowEnabled = false,
         SingleLine = true,
         FollowAppleMusic = true,
+        SnapToMiddle = false,
         ThemeMode = ApplicationThemeMode.Light,
         UiLanguage = "ko",
         ShowLyricsHotkey = "Ctrl+Shift+L"
