@@ -335,55 +335,60 @@ public sealed class MainWindowTests
     });
 
     [Fact]
-    public Task TheRealAppleMusicIsNoticed() => Ui.RunAsync(async () =>
+    public Task AppleMusicIsOpenWhileItHasAWindow() => Ui.RunAsync(async () =>
     {
-        // A program of this name only.
-        var name = $"lyriplume-test-{Guid.NewGuid():N}";
-        var program = Path.Combine(Path.GetTempPath(), name + ".exe");
-        File.Copy(Path.Combine(Environment.SystemDirectory, "cmd.exe"), program);
-        System.Diagnostics.Process Run() => System.Diagnostics.Process.Start(
-            new System.Diagnostics.ProcessStartInfo(program) { RedirectStandardInput = true, CreateNoWindow = true })!;
+        // This process in place of Apple Music. Windows that are not in the taskbar, as
+        // those of the other tests, do not count.
         var events = new List<string>();
-        using var watcher = new AppleMusicWatcher(name);
+        using var watcher = new AppleMusicWatcher("none")
+        {
+            WindowChange = TimeSpan.FromMilliseconds(200),
+            FindProcesses = () => [System.Diagnostics.Process.GetCurrentProcess()]
+        };
         watcher.Opened += () => events.Add("opened");
         watcher.Closed += () => events.Add("closed");
-        try
-        {
-            watcher.Start();
-            Assert.False(watcher.IsRunning);
-            using (var first = Run())
-            using (var second = Run())
-            {
-                watcher.Check();
-                Assert.True(watcher.IsRunning);
-                watcher.Check();
-                Assert.Equal(["opened"], events);
-                // With one of two it is still open.
-                first.Kill();
-                await Task.Delay(200);
-                Assert.Equal(["opened"], events);
-                second.Kill();
-                await Ui.UntilAsync(() => events.Count == 2, "it is closed");
-                Assert.Equal(("closed", false), (events[1], watcher.IsRunning));
-            }
+        var first = CreateWindow();
+        var second = CreateWindow();
+        watcher.Check();
+        watcher.Start();
+        Assert.False(watcher.IsRunning);
+        watcher.Check();
+        Assert.Empty(events);
 
-            // Open before it is watched.
-            watcher.Stop();
-            using (var other = Run())
-            {
-                watcher.Start();
-                Assert.True(watcher.IsRunning);
-                watcher.Stop();
-                other.Kill();
-                other.WaitForExit();
-            }
+        first.Show();
+        watcher.Check();
+        watcher.Check();
+        Assert.Equal((true, "opened"), (watcher.IsRunning, Assert.Single(events)));
+        first.WindowState = WindowState.Minimized;
+        await Task.Delay(300);
+        Assert.Single(events);
 
-            await Task.Delay(100);
-            Assert.Equal(2, events.Count);
-        }
-        finally
+        // Another window in its place.
+        first.Hide();
+        await Task.Delay(50);
+        second.Show();
+        await Task.Delay(300);
+        Assert.Single(events);
+
+        second.Close();
+        await Ui.UntilAsync(() => events.Count == 2, "it is closed");
+        Assert.Equal(("closed", false), (events[1], watcher.IsRunning));
+
+        // Open before it is watched.
+        watcher.Stop();
+        first.Show();
+        watcher.Start();
+        Assert.True(watcher.IsRunning);
+        watcher.Stop();
+        first.Close();
+        await Task.Delay(300);
+        Assert.Equal(2, events.Count);
+
+        static Window CreateWindow()
         {
-            File.Delete(program);
+            var window = Ui.Offscreen(new Window { Width = 100, Height = 100 });
+            window.ShowInTaskbar = true;
+            return window;
         }
     });
 

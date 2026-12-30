@@ -26,22 +26,31 @@ internal interface IAppleMusicWatcher : IDisposable
 
 /// <summary>
 /// Nothing is asked repeatedly: Windows reports which window comes to the front, as that
-/// of a program does when it is opened, and when the process has ended.
+/// of a program does when it is opened, and when a window of Apple Music goes away. Its
+/// process can go on for many seconds after that, so its end alone would be noticed late.
 /// </summary>
 internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAppleMusicWatcher
 {
     private const uint EventSystemForeground = 3;
+    private const uint EventObjectDestroy = 0x8001;
+    private const uint EventObjectHide = 0x8003;
 
     private Dispatcher? _dispatcher;
+    // While it has a window.
     private Process? _process;
     private IntPtr _hook;
     // Windows calls it for as long as the hook is there.
-    private WinEventProc? _onForeground;
+    private WinEventProc? _onWindowEvent;
 
     public event Action? Opened;
     public event Action? Closed;
 
     public bool IsRunning => _process is not null;
+
+    /// <summary>One window can take the place of another, as with the mini player.</summary>
+    internal TimeSpan WindowChange { get; init; } = TimeSpan.FromSeconds(0.7);
+
+    internal Func<Process[]> FindProcesses { get; init; } = () => Process.GetProcessesByName(processName);
 
     public void Start()
     {
@@ -51,16 +60,14 @@ internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAp
         }
 
         _dispatcher = Dispatcher.CurrentDispatcher;
-        if (!FindProcess())
-        {
-            WaitForWindow();
-        }
+        Find();
+        Listen();
     }
 
     public void Stop()
     {
         _dispatcher = null;
-        StopWaiting();
+        StopListening();
         _process?.Dispose();
         _process = null;
     }
@@ -69,18 +76,18 @@ internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAp
 
     public void Check()
     {
-        if (_dispatcher is not null && _process is null && FindProcess())
+        if (_dispatcher is not null && _process is null && Find())
         {
-            StopWaiting();
+            Listen();
             Opened?.Invoke();
         }
     }
 
-    private bool FindProcess()
+    private bool Find()
     {
-        foreach (var process in Process.GetProcessesByName(processName))
+        foreach (var process in FindProcesses())
         {
-            if (_process is not null || !Watch(process))
+            if (_process is not null || !HasWindow(process) || !Watch(process))
             {
                 process.Dispose();
             }
@@ -89,13 +96,27 @@ internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAp
         return _process is not null;
     }
 
+    // Also a minimized one.
+    private static bool HasWindow(Process process)
+    {
+        try
+        {
+            process.Refresh();
+            return process.MainWindowHandle != IntPtr.Zero;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     private bool Watch(Process process)
     {
         try
         {
             var dispatcher = _dispatcher!;
             // Also raised when it has ended in the meantime.
-            process.Exited += (_, _) => dispatcher.BeginInvoke(() => OnExited(process));
+            process.Exited += (_, _) => dispatcher.BeginInvoke(() => Leave(process));
             _process = process;
             process.EnableRaisingEvents = true;
             return true;
@@ -107,7 +128,7 @@ internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAp
         }
     }
 
-    private void OnExited(Process process)
+    private void Leave(Process process)
     {
         if (process != _process)
         {
@@ -117,21 +138,27 @@ internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAp
         _process = null;
         process.Dispose();
         // Another one can have taken over, as after an update.
-        if (!FindProcess())
+        var isOpen = Find();
+        Listen();
+        if (!isOpen)
         {
-            WaitForWindow();
             Closed?.Invoke();
         }
     }
 
-    private void WaitForWindow()
+    /// <summary>Waits for a window to come to the front, or for those of Apple Music to
+    /// go.</summary>
+    private void Listen()
     {
-        _onForeground = OnForeground;
-        _hook = SetWinEventHook(
-            EventSystemForeground, EventSystemForeground, IntPtr.Zero, _onForeground, 0, 0, 0);
+        StopListening();
+        _onWindowEvent = _process is null ? OnForeground : OnWindowGone;
+        _hook = _process is null
+            ? SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero, _onWindowEvent, 0, 0, 0)
+            : SetWinEventHook(
+                EventObjectDestroy, EventObjectHide, IntPtr.Zero, _onWindowEvent, (uint)_process.Id, 0, 0);
     }
 
-    private void StopWaiting()
+    private void StopListening()
     {
         if (_hook != IntPtr.Zero)
         {
@@ -139,7 +166,7 @@ internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAp
             _hook = IntPtr.Zero;
         }
 
-        _onForeground = null;
+        _onWindowEvent = null;
     }
 
     private void OnForeground(
@@ -160,6 +187,23 @@ internal sealed class AppleMusicWatcher(string processName = "AppleMusic") : IAp
             or Win32Exception)
         {
             // It has ended already.
+        }
+    }
+
+    private async void OnWindowGone(
+        IntPtr hook, uint type, IntPtr window, int objectId, int childId, uint thread, uint time)
+    {
+        // A window itself, not something in it.
+        if (objectId != 0 || childId != 0 || type is not (EventObjectDestroy or EventObjectHide)
+            || _process is not { } process || HasWindow(process))
+        {
+            return;
+        }
+
+        await Task.Delay(WindowChange);
+        if (process == _process && !HasWindow(process))
+        {
+            Leave(process);
         }
     }
 
