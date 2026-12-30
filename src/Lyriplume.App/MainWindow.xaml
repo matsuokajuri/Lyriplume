@@ -91,7 +91,9 @@
     <Grid x:Name="OverlayRoot"
           MouseEnter="OverlayRoot_OnMouseEnter"
           MouseLeave="OverlayRoot_OnMouseLeave"
-          MouseLeftButtonDown="OverlayRoot_OnMouseLeftButtonDown">
+          MouseLeftButtonDown="OverlayRoot_OnMouseLeftButtonDown"
+          MouseLeftButtonUp="OverlayRoot_OnMouseLeftButtonUp"
+          LostMouseCapture="OverlayRoot_OnLostMouseCapture">
         <!-- Dark in both themes: the lyrics are light. -->
         <Border x:Name="HoverBackground"
                 Margin="0,4"

@@ -18,8 +18,6 @@ public partial class MainWindow : Window
     private const long WsExTransparent = 0x20;
     private const long WsExLayered = 0x80000;
     private const int WmHotkey = 0x0312;
-    private const int WmMoving = 0x0216;
-    private const int WmEnterSizeMove = 0x0231;
     private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
     // Between the text or the buttons and the sides of the background.
@@ -64,9 +62,12 @@ public partial class MainWindow : Window
     private long _selectionVersion;
     private int _profileVersion;
     private OverlayPlacement? _placement;
-    private bool _isDragged;
-    // From the pointer to the top left corner of the window, in pixels.
-    private System.Drawing.Point _dragOffset;
+    // While it is dragged.
+    private OverlayDrag? _drag;
+    // Where the pointer and the window were at its start, in pixels.
+    private System.Drawing.Point _dragStart;
+    private NativeRect _draggedFrom;
+    private long _lastDragStep;
     // Started with Windows: hidden until a song plays, the user shows it or, when it
     // follows Apple Music, that is opened.
     private bool _waitsForMusic;
@@ -530,19 +531,6 @@ public partial class MainWindow : Window
         IntPtr lParam,
         ref bool handled)
     {
-        switch (message)
-        {
-            case WmEnterSizeMove when GetWindowRect(hwnd, out var start):
-                var pointer = CursorPosition();
-                _dragOffset = new System.Drawing.Point(start.Left - pointer.X, start.Top - pointer.Y);
-                return IntPtr.Zero;
-            case WmMoving when _appearance.SnapToMiddle:
-                Marshal.StructureToPtr(
-                    SnapToMiddle(Marshal.PtrToStructure<NativeRect>(lParam)), lParam, fDeleteOld: false);
-                handled = true;
-                return 1;
-        }
-
         if (message != WmHotkey || wParam.ToInt32() != ShowLyricsHotkeyId)
         {
             return IntPtr.Zero;
@@ -555,21 +543,6 @@ public partial class MainWindow : Window
         }
 
         return IntPtr.Zero;
-    }
-
-    /// <summary>Where the dragged window goes. Windows moves it on from where it is, so
-    /// it could not leave a line again; this starts from the pointer each time.</summary>
-    private NativeRect SnapToMiddle(NativeRect window)
-    {
-        var pointer = CursorPosition();
-        var (left, top) = (pointer.X + _dragOffset.X, pointer.Y + _dragOffset.Y);
-        var (width, height) = (window.Right - window.Left, window.Bottom - window.Top);
-        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var snapped = new OverlayPlacement((left + width / 2d) / scale, (top + height) / scale)
-            .SnapToMiddle(height / scale, _services.GetScreens(this).Screens);
-        left = (int)Math.Round(snapped.Center * scale - width / 2d);
-        top = (int)Math.Round(snapped.Bottom * scale) - height;
-        return new NativeRect(left, top, left + width, top + height);
     }
 
     /// <summary>In pixels. UI tests drag without the real pointer.</summary>
@@ -1155,7 +1128,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void PlaceOverlay(bool glide = false)
     {
-        if (!IsLoaded || _isDragged)
+        if (!IsLoaded || _drag is not null)
         {
             return;
         }
@@ -1282,45 +1255,88 @@ public partial class MainWindow : Window
     private void OverlayRoot_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ButtonState == MouseButtonState.Pressed
-            && e.OriginalSource is not System.Windows.Controls.Button)
+            && e.OriginalSource is not System.Windows.Controls.Button
+            && OverlayRoot.CaptureMouse())
         {
-            var (left, top) = (Left, Top);
-            // A window that is still gliding is dragged from where it is.
-            StopGliding();
-            (Left, Top) = (left, top);
-            _isDragged = true;
-            try
-            {
-                // Returns when the button is released.
-                DragMove();
-            }
-            finally
-            {
-                _isDragged = false;
-            }
-
-            if (Left != left || Top != top)
-            {
-                DropOverlay();
-            }
-            else
-            {
-                PlaceOverlay();
-            }
+            StartDrag();
         }
     }
 
-    /// <summary>Remembers where the overlay is now.</summary>
-    internal void DropOverlay()
+    private void OverlayRoot_OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e) =>
+        OverlayRoot.ReleaseMouseCapture();
+
+    // Also when something else takes the pointer, or the overlay is hidden.
+    private void OverlayRoot_OnLostMouseCapture(object sender, System.Windows.Input.MouseEventArgs e) => EndDrag();
+
+    /// <summary>The window follows the pointer from here on. Windows would do that as well,
+    /// but only when the pointer moves: it could not glide.</summary>
+    internal void StartDrag()
     {
-        var screens = _services.GetScreens(this).Screens;
-        _placement = OverlayPlacement.Drop(
-            Left + ActualWidth / 2, Top + ActualHeight, ActualHeight, screens);
-        if (_appearance.SnapToMiddle)
+        // A window that is still gliding is dragged from where it is.
+        var (left, top) = (Left, Top);
+        StopGliding();
+        (Left, Top) = (left, top);
+        if (_drag is not null || !GetWindowRect(new WindowInteropHelper(this).Handle, out _draggedFrom))
         {
-            _placement = _placement.SnapToMiddle(ActualHeight, screens);
+            return;
         }
 
+        _drag = new OverlayDrag(
+            ActualHeight,
+            _services.GetScreens(this).Screens,
+            _appearance.SnapToMiddle,
+            SystemParameters.ClientAreaAnimation);
+        _dragStart = CursorPosition();
+        _lastDragStep = System.Diagnostics.Stopwatch.GetTimestamp();
+        ContinueDrag();
+        System.Windows.Media.CompositionTarget.Rendering += OnDragFrame;
+    }
+
+    private void OnDragFrame(object? sender, EventArgs e) => ContinueDrag();
+
+    private void ContinueDrag()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(_lastDragStep, now);
+        _lastDragStep = now;
+        var pointer = CursorPosition();
+        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var halfWidth = (_draggedFrom.Right - _draggedFrom.Left) / 2d;
+        var height = _draggedFrom.Bottom - _draggedFrom.Top;
+        var place = _drag!.Move(
+            (_draggedFrom.Left + halfWidth + pointer.X - _dragStart.X) / scale,
+            (_draggedFrom.Bottom + pointer.Y - _dragStart.Y) / scale,
+            elapsed);
+        const uint noSizeNoOrderNoActivation = 0x0015;
+        SetWindowPos(
+            new WindowInteropHelper(this).Handle,
+            IntPtr.Zero,
+            (int)Math.Round(place.Center * scale - halfWidth),
+            (int)Math.Round(place.Bottom * scale) - height,
+            0,
+            0,
+            noSizeNoOrderNoActivation);
+    }
+
+    /// <summary>Remembers where the overlay was dragged to.</summary>
+    internal void EndDrag()
+    {
+        if (_drag is not { } drag)
+        {
+            return;
+        }
+
+        System.Windows.Media.CompositionTarget.Rendering -= OnDragFrame;
+        ContinueDrag();
+        _drag = null;
+        if (CursorPosition() == _dragStart)
+        {
+            // Only a click.
+            PlaceOverlay();
+            return;
+        }
+
+        _placement = drag.Drop();
         _placementStore.Save(_placement);
         PlaceOverlay(glide: true);
         UpdatePresets();
@@ -1507,7 +1523,12 @@ public partial class MainWindow : Window
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal readonly record struct NativeRect(int Left, int Top, int Right, int Bottom);
+    private readonly record struct NativeRect(int Left, int Top, int Right, int Bottom);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd, IntPtr insertAfter, int left, int top, int width, int height, uint flags);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

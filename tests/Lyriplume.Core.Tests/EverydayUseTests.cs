@@ -41,25 +41,66 @@ public sealed class EverydayUseTests : IDisposable
     }
 
     [Fact]
-    public void CloseToAMiddleLineItIsDrawnToIt()
+    public void TheMiddleLinesOfTheScreenAttractItLikeMagnets()
     {
-        // The middle of the overlay, which is 200 high, against that of the work area.
-        const double middle = MainMiddle + 100;
-        Assert.Equal(new OverlayPlacement(1000, 300), Snap(990, 300));
-        Assert.Equal(new OverlayPlacement(1000, 300), Snap(1012, 300));
-        Assert.Equal(new OverlayPlacement(987, 300), Snap(987, 300));
-        Assert.Equal(new OverlayPlacement(400, middle, OverlayAlignment.Middle), Snap(400, middle - 12));
-        Assert.Equal(new OverlayPlacement(400, middle + 13), Snap(400, middle + 13));
-        Assert.Equal(new OverlayPlacement(1000, middle, OverlayAlignment.Middle), Snap(995, middle + 5));
+        // The middle of the overlay, which is 200 high, on that of the work area.
+        const double middle = 960 / 2 + 100;
+        var drag = NewDrag();
+        Assert.Equal(new OverlayPlacement(960, 300), Settle(drag, 960, 300));
+        Assert.Equal(new OverlayPlacement(1000, 300), Settle(drag, 970, 300));
+        // It holds on longer than it takes to catch.
+        Assert.Equal(new OverlayPlacement(1000, 300), Settle(drag, 1050, 300));
+        Assert.Equal(new OverlayPlacement(1060, 300), Settle(drag, 1060, 300));
+        Assert.Equal(new OverlayPlacement(1060, 300), drag.Drop());
+        Assert.Equal(new OverlayPlacement(1000, middle), Settle(drag, 1020, middle - 30));
+        Assert.Equal(new OverlayPlacement(1000, middle, OverlayAlignment.Middle), drag.Drop());
         // The lines of the screen it is on, and none where there is no screen.
-        Assert.Equal(new OverlayPlacement(3000, 300), Snap(3005, 300));
-        Assert.Equal(new OverlayPlacement(1000, 5000), Snap(1000, 5000));
+        Assert.Equal(new OverlayPlacement(3000, 300), Settle(drag, 3020, 300));
+        Assert.Equal(new OverlayPlacement(1000, 5000), Settle(drag, 1000, 5000));
 
-        static OverlayPlacement Snap(double center, double bottom) => new OverlayPlacement(center, bottom)
-            .SnapToMiddle(200, [new OverlayScreen(Main, MainWorkArea), new OverlayScreen(Right, Right)]);
+        var free = NewDrag(snaps: false);
+        Assert.Equal(new OverlayPlacement(1001, middle), Settle(free, 1001, middle));
+        Assert.Equal(new OverlayPlacement(1001, middle), free.Drop());
     }
 
-    private const double MainMiddle = 960 / 2;
+    [Fact]
+    public void ItGlidesToAMiddleLineAndAway()
+    {
+        var drag = NewDrag();
+        Settle(drag, 900, 300);
+        var last = 970d;
+        // At 60 frames per second, with the pointer standing still.
+        for (var frame = 0; frame < 20; frame++)
+        {
+            var center = Step(970);
+            Assert.InRange(center, last, Math.Min(last + 6, 1000));
+            last = center;
+        }
+
+        Assert.Equal(1000, last, 0.5);
+        Assert.InRange(Step(1057), 1000, 1010);
+        Assert.InRange(Step(1057), 1002, 1030);
+        Assert.Equal(new OverlayPlacement(1057, 300), Settle(drag, 1057, 300));
+
+        // Let go on the way, it still belongs on the line.
+        Step(990);
+        Assert.Equal(new OverlayPlacement(1000, 300), drag.Drop());
+
+        // On a line from the start it does not move, and without animations it is there at once.
+        Assert.Equal(1000, NewDrag().Move(1000, 300, TimeSpan.Zero).Center);
+        Assert.Equal(1000, NewDrag(glides: false).Move(980, 300, TimeSpan.Zero).Center);
+
+        double Step(double center) => drag.Move(center, 300, TimeSpan.FromSeconds(1 / 60d)).Center;
+    }
+
+    private static OverlayDrag NewDrag(bool snaps = true, bool glides = true) =>
+        new(200, [new OverlayScreen(Main, MainWorkArea), new OverlayScreen(Right, Right)], snaps, glides);
+
+    private static OverlayPlacement Settle(OverlayDrag drag, double center, double bottom)
+    {
+        drag.Move(center, bottom, TimeSpan.Zero);
+        return drag.Move(center, bottom, TimeSpan.FromSeconds(2));
+    }
 
     [Fact]
     public void WhereItIsDroppedItStaysOnTheNearestScreen()
