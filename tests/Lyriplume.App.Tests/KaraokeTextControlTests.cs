@@ -180,6 +180,26 @@ public sealed class KaraokeTextControlTests
     });
 
     [Fact]
+    public Task OnlyTheWordBeingSungIsDrawnAnew() => Ui.RunAsync(async () =>
+    {
+        var control = Control("aa bb cc", Word(1, 2, 0, 2), Word(2, 3, 3, 2), Word(3, 4, 6, 2));
+        control.PictureScale = 2;
+        control.ClearReveal();
+        var window = await Ui.ShowAsync(Host(control), 720, 60);
+        // At rest there is one picture of the whole line.
+        Assert.NotNull(control.CacheMode);
+        Assert.Equal([false, false, false], control.PiecePictures);
+
+        control.SetReveal(TimeSpan.FromSeconds(2.5));
+        Assert.Null(control.CacheMode);
+        Assert.Equal([true, false, true], control.PiecePictures);
+
+        control.CompleteReveal();
+        Assert.NotNull(control.CacheMode);
+        window.Close();
+    });
+
+    [Fact]
     public Task TheLightFollowsTheSungPartAndFadesSlowly() => Ui.RunAsync(async () =>
     {
         // A quick word, then one held for two seconds.

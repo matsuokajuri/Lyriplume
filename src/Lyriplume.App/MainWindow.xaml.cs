@@ -106,7 +106,7 @@ public partial class MainWindow : Window
 
         _lyricTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
-            Interval = TimeSpan.FromMilliseconds(16)
+            Interval = LyricCheckInterval
         };
         _lyricTimer.Tick += (_, _) => UpdateCurrentLine();
 
@@ -326,6 +326,20 @@ public partial class MainWindow : Window
         });
     }
 
+    // Soon enough for a jump to another place of the song. The next line is not waited for
+    // longer than it takes to come, and the words move by themselves.
+    private static readonly TimeSpan LyricCheckInterval = TimeSpan.FromMilliseconds(50);
+
+    private void CheckLyricsIn(TimeSpan time)
+    {
+        time = TimeSpan.FromMilliseconds(Math.Ceiling(
+            Math.Clamp(time.TotalMilliseconds, 1, LyricCheckInterval.TotalMilliseconds)));
+        if (time != _lyricTimer.Interval)
+        {
+            _lyricTimer.Interval = time;
+        }
+    }
+
     private void UpdateCurrentLine()
     {
         var isPlaying = _coordinator.Playback.IsPlaying;
@@ -338,6 +352,7 @@ public partial class MainWindow : Window
         var selection = _coordinator.CurrentSelection;
         if (selection is null || selection.Lines.Count == 0 || _display.Entries.Count == 0)
         {
+            CheckLyricsIn(LyricCheckInterval);
             return;
         }
 
@@ -349,6 +364,9 @@ public partial class MainWindow : Window
         var position = lyricsPosition;
         var stageIndex = LyricsStaging.Find(_display.Stages, position);
         var stage = _display.Stages[stageIndex];
+        CheckLyricsIn(isPlaying && stageIndex + 1 < _display.Stages.Count
+            ? _display.Stages[stageIndex + 1].Start - position
+            : LyricCheckInterval);
         var now = Stopwatch.GetTimestamp();
         if (PlaybackDiagnostics.Enabled
             && (_lastDiagnosticsSampleTimestamp == 0

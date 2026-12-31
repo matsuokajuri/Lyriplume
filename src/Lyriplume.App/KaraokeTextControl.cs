@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using Lyriplume.Core.Models;
 using Lyriplume.Core.Services;
 using Brush = System.Windows.Media.Brush;
@@ -44,7 +45,11 @@ public sealed class KaraokeTextControl : FrameworkElement
     private const double RiseRatio = 0.07;
     private const double SwellScale = 0.06;
     private const double SoftFocusRatio = 0.011;
-    private readonly VisualCollection _pieceVisuals;
+    // Everything is drawn in here, so that the shadow is part of the picture that is kept
+    // of a line at rest.
+    private readonly ContainerVisual _content = new();
+    private DropShadowEffect? _shadow;
+    private double _pictureScale;
     private IReadOnlyList<FuriganaSegment>? _furiganaSegments;
     private IReadOnlyList<LyricWord>? _words;
     private (double Left, double Right)[]? _wordBounds;
@@ -52,7 +57,6 @@ public sealed class KaraokeTextControl : FrameworkElement
     private RevealState _revealState = RevealState.Rest;
     private TimeSpan _revealPosition;
     // The color of the words, which changes where the sung part ends.
-    private LinearGradientBrush? _fill;
     private (double From, double To) _revealed = (double.NaN, double.NaN);
     private double _fit = 1;
     private bool _wordMotionEnabled = true;
@@ -62,7 +66,7 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     public KaraokeTextControl()
     {
-        _pieceVisuals = new VisualCollection(this);
+        AddVisualChild(_content);
     }
 
     private enum RevealState
@@ -285,6 +289,62 @@ public sealed class KaraokeTextControl : FrameworkElement
     /// <summary>Shows the line at rest: nothing sung, no word risen.</summary>
     public void ClearReveal() => SetRevealState(RevealState.Rest, TimeSpan.Zero);
 
+    /// <summary>The shadow of the text. The words of a line have one each, which moves with
+    /// them: it does not have to be blurred again.</summary>
+    public DropShadowEffect? Shadow
+    {
+        get => _shadow;
+        set
+        {
+            if (value != _shadow)
+            {
+                _shadow = value;
+                InvalidateVisual();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Outlines of letters are computed anew by the processor whenever something near them
+    /// changes. So pictures are kept of a line at rest, and of the words of a line being
+    /// sung that do not change at the moment. This is how many of their pixels there are
+    /// for one of the line at its full size, or 0 to keep none.
+    /// </summary>
+    public double PictureScale
+    {
+        get => _pictureScale;
+        set
+        {
+            if (value != _pictureScale)
+            {
+                _pictureScale = value;
+                KeepPictures();
+            }
+        }
+    }
+
+    private void KeepPictures()
+    {
+        var isSung = _pieces is not null && IsBeingSung;
+        // The light has pictures of its own.
+        SetPicture(this, isSung || RevealPart == RevealPart.Glow ? 0 : _pictureScale);
+        if (RevealPart == RevealPart.Text)
+        {
+            foreach (var piece in _pieces ?? [])
+            {
+                piece.PictureScale = isSung ? _pictureScale : 0;
+            }
+        }
+    }
+
+    private static void SetPicture(UIElement element, double scale)
+    {
+        if (scale != ((element.CacheMode as BitmapCache)?.RenderAtScale ?? 0))
+        {
+            element.CacheMode = scale > 0 ? new BitmapCache(scale) : null;
+        }
+    }
+
     private void SetRevealState(RevealState state, TimeSpan position)
     {
         if (state == _revealState && position == _revealPosition)
@@ -292,10 +352,15 @@ public sealed class KaraokeTextControl : FrameworkElement
             return;
         }
 
+        var isOther = state != _revealState;
         _revealState = state;
         _revealPosition = position;
         ApplyReveal();
         ApplyMotion();
+        if (isOther)
+        {
+            KeepPictures();
+        }
     }
 
     /// <summary>How the separately moving pieces of the line are shown.</summary>
@@ -303,11 +368,14 @@ public sealed class KaraokeTextControl : FrameworkElement
         _pieces?.Select(piece => (
             piece.Piece, piece.Rise, piece.Scale, piece.Softness, piece.Glow?.Level ?? 0)).ToArray() ?? [];
 
+    /// <summary>Which of the pieces are drawn from a picture kept of them.</summary>
+    internal IReadOnlyList<bool> PiecePictures => _pieces?.Select(piece => piece.HasPicture).ToArray() ?? [];
+
     internal bool IsBeingSung => _revealState == RevealState.Singing;
 
     /// <summary>Where the sung part ends, or null when the line is not being
     /// sung.</summary>
-    internal double? RevealEdge => IsBeingSung && _fill is not null
+    internal double? RevealEdge => IsBeingSung && _pieces is not null
         ? (_revealed.From + _revealed.To) / 2
         : null;
 
@@ -321,9 +389,9 @@ public sealed class KaraokeTextControl : FrameworkElement
     private IReadOnlyList<FuriganaSegment> Segments =>
         HasFurigana ? FuriganaSegments! : [new FuriganaSegment(Text, null)];
 
-    protected override int VisualChildrenCount => _pieceVisuals.Count;
+    protected override int VisualChildrenCount => 1;
 
-    protected override Visual GetVisualChild(int index) => _pieceVisuals[index];
+    protected override Visual GetVisualChild(int index) => _content;
 
     // Where the sung part ends. Until the layout is known (first render), nothing is
     // sung rather than the whole line for a moment.
@@ -340,7 +408,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     /// </summary>
     private void ApplyReveal()
     {
-        if (_fill is null)
+        if (_pieces is null || RevealPart == RevealPart.Glow)
         {
             return;
         }
@@ -362,8 +430,11 @@ public sealed class KaraokeTextControl : FrameworkElement
 
         _revealed = (from, to);
         // The words are drawn at their full size and then made to fit.
-        _fill.StartPoint = new Point(from / _fit, 0);
-        _fill.EndPoint = new Point(to / _fit, 0);
+        foreach (var piece in _pieces)
+        {
+            piece.Fill(from / _fit, to / _fit);
+        }
+
         if (OpacityMask is LinearGradientBrush mask)
         {
             mask.StartPoint = new Point(from, 0);
@@ -418,12 +489,11 @@ public sealed class KaraokeTextControl : FrameworkElement
     {
         _wordBounds = null;
         _pieces = null;
-        _fill = null;
         _revealed = (double.NaN, double.NaN);
         OpacityMask = null;
-        if (_pieceVisuals.Count > 0)
+        if (_content.Children.Count > 0)
         {
-            _pieceVisuals.Clear();
+            _content.Children.Clear();
         }
     }
 
@@ -496,6 +566,7 @@ public sealed class KaraokeTextControl : FrameworkElement
             return;
         }
 
+        _content.Effect = _words is null ? _shadow : null;
         var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var typeface = Typeface;
         if (_words is not null)
@@ -507,9 +578,12 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         ClearPieces();
+        var line = new DrawingVisual();
+        _content.Children.Add(line);
+        using var context = line.RenderOpen();
         if (HasFurigana || IsVertical)
         {
-            DrawOnOneLine(drawingContext, pixelsPerDip, typeface);
+            DrawOnOneLine(context, pixelsPerDip, typeface);
             return;
         }
 
@@ -529,9 +603,9 @@ public sealed class KaraokeTextControl : FrameworkElement
         var origin = new Point(
             SidePadding / fit - 0.5,
             Math.Max(1, (ActualHeight / fit - formattedText.Height) / 2));
-        drawingContext.PushTransform(new ScaleTransform(fit, fit));
-        DrawTextGeometry(drawingContext, formattedText.BuildGeometry(origin), StrokeThickness);
-        drawingContext.Pop();
+        context.PushTransform(new ScaleTransform(fit, fit));
+        DrawTextGeometry(context, formattedText.BuildGeometry(origin), StrokeThickness);
+        context.Pop();
     }
 
     /// <summary>
@@ -554,7 +628,6 @@ public sealed class KaraokeTextControl : FrameworkElement
         var sungColor = (BaseBrush as SolidColorBrush)?.Color ?? Colors.White;
         if (RevealPart == RevealPart.Text)
         {
-            _fill = CreateRevealBrush(sungColor, _unsungColor);
             if (SungOpacity < 1 || _unsungOpacity < 1)
             {
                 OpacityMask = CreateRevealBrush(
@@ -613,6 +686,8 @@ public sealed class KaraokeTextControl : FrameworkElement
             .Select(item => (segmentStarts[item.index], segmentStarts[item.index] + item.segment.Text.Length));
         var pen = StrokeThickness > 0 ? new System.Windows.Media.Pen(StrokeBrush, StrokeThickness) : null;
         var rubyPen = StrokeThickness > 0 ? new System.Windows.Media.Pen(StrokeBrush, StrokeThickness * 0.65) : null;
+        var shadows = new ContainerVisual();
+        _content.Children.Add(shadows);
         var pieces = new List<PieceVisual>();
         foreach (var piece in WordMotion.Pieces(_words!, Text.Length, unbreakable))
         {
@@ -639,6 +714,9 @@ public sealed class KaraokeTextControl : FrameworkElement
             var visual = new ContainerVisual();
             WordGlow? glow = null;
             DrawingVisual? words = null;
+            ContainerVisual? shadow = null;
+            LinearGradientBrush? fill = null;
+            var extent = Rect.Empty;
             if (RevealPart == RevealPart.Glow)
             {
                 glow = new WordGlow(
@@ -650,11 +728,21 @@ public sealed class KaraokeTextControl : FrameworkElement
             else
             {
                 words = new DrawingVisual();
-                using var context = words.RenderOpen();
-                context.DrawGeometry(_fill, pen, baseGeometry);
-                if (rubyGeometry.Children.Count > 0)
+                fill = CreateRevealBrush(sungColor, _unsungColor);
+                using (var context = words.RenderOpen())
                 {
-                    context.DrawGeometry(_fill, rubyPen, rubyGeometry);
+                    context.DrawGeometry(fill, pen, baseGeometry);
+                    if (rubyGeometry.Children.Count > 0)
+                    {
+                        context.DrawGeometry(fill, rubyPen, rubyGeometry);
+                    }
+                }
+
+                extent = words.ContentBounds;
+                if (_shadow is not null)
+                {
+                    shadow = CreateShadow(_shadow, fit, baseGeometry, pen, rubyGeometry, rubyPen);
+                    shadows.Children.Add(shadow);
                 }
 
                 visual.Children.Add(words);
@@ -664,12 +752,66 @@ public sealed class KaraokeTextControl : FrameworkElement
             var center = bounds.IsEmpty
                 ? new Point(0, 0)
                 : new Point((bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2);
-            _pieceVisuals.Add(visual);
+            _content.Children.Add(visual);
             pieces.Add(new PieceVisual(
-                piece, visual, center, fit, words, FontSize * fit * pixelsPerDip * SoftFocusRatio, glow));
+                piece, visual, shadow, center, fit, words, fill, extent, FontSize * fit * pixelsPerDip * SoftFocusRatio, glow));
         }
 
         _pieces = [.. pieces];
+        KeepPictures();
+    }
+
+    // Blurred once and kept as a picture. It is that of WPF's effect, without the text.
+    private static ContainerVisual CreateShadow(
+        DropShadowEffect look,
+        double fit,
+        Geometry text,
+        System.Windows.Media.Pen? pen,
+        Geometry ruby,
+        System.Windows.Media.Pen? rubyPen)
+    {
+        var brush = new SolidColorBrush(look.Color);
+        brush.Freeze();
+        var angle = look.Direction * Math.PI / 180;
+        var letters = new DrawingVisual
+        {
+            Effect = new BlurEffect
+            {
+                Radius = look.BlurRadius / fit, KernelType = KernelType.Gaussian, RenderingBias = look.RenderingBias
+            }
+        };
+        using (var context = letters.RenderOpen())
+        {
+            context.DrawGeometry(brush, Dark(pen), text);
+            context.DrawGeometry(brush, Dark(rubyPen), ruby);
+        }
+
+        return new ContainerVisual
+        {
+            Children =
+            {
+                new ContainerVisual
+                {
+                    Children = { letters },
+                    Offset = new Vector(
+                        Math.Cos(angle) * look.ShadowDepth / fit, -Math.Sin(angle) * look.ShadowDepth / fit),
+                    Opacity = look.Opacity,
+                    CacheMode = new BitmapCache()
+                }
+            }
+        };
+
+        System.Windows.Media.Pen? Dark(System.Windows.Media.Pen? pen)
+        {
+            if (pen is null)
+            {
+                return null;
+            }
+
+            var color = look.Color;
+            color.A = (pen.Brush as SolidColorBrush)?.Color.A ?? 255;
+            return new System.Windows.Media.Pen(new SolidColorBrush(color), pen.Thickness);
+        }
     }
 
     /// <summary>
@@ -801,27 +943,44 @@ public sealed class KaraokeTextControl : FrameworkElement
         private readonly Point _center;
         private readonly DrawingVisual? _text;
         private readonly double _softRadius;
+        private readonly LinearGradientBrush? _fill;
+        private readonly Rect _extent;
+        private (double From, double To) _filled = (double.NaN, double.NaN);
+        private double _pictureScale;
         private SoftFocusEffect? _softFocus;
 
         /// <param name="visual">The whole piece, which is moved.</param>
+        /// <param name="shadow">What moves with it, below all of the text.</param>
         /// <param name="text">The text in it, if this is not the light.</param>
+        /// <param name="fill">The colors of the text.</param>
+        /// <param name="extent">Where the text is.</param>
         /// <param name="softRadius">The blur at its strongest, in pixels.</param>
         public PieceVisual(
             WordPiece piece,
             ContainerVisual visual,
+            ContainerVisual? shadow,
             Point center,
             double fit,
             DrawingVisual? text,
+            LinearGradientBrush? fill,
+            Rect extent,
             double softRadius,
             WordGlow? glow)
         {
             Piece = piece;
             Fit = fit;
             _text = text;
+            _fill = fill;
+            _extent = extent;
             _softRadius = softRadius;
             Glow = glow;
             _center = center;
             visual.Transform = _transform;
+            if (shadow is not null)
+            {
+                shadow.Transform = _transform;
+            }
+
             Move(0, 1);
         }
 
@@ -833,6 +992,63 @@ public sealed class KaraokeTextControl : FrameworkElement
         public double Softness { get; private set; }
         public double Rise { get; private set; } = double.NaN;
         public double Scale { get; private set; } = double.NaN;
+
+        /// <summary>See <see cref="KaraokeTextControl.PictureScale"/>.</summary>
+        public double PictureScale
+        {
+            set
+            {
+                _pictureScale = value;
+                KeepPicture();
+            }
+        }
+
+        public bool HasPicture => _text?.CacheMode is not null;
+
+        // Not while the color moves through the text.
+        private void KeepPicture()
+        {
+            if (_text is null)
+            {
+                return;
+            }
+
+            var scale = _filled.From < _extent.Right && _filled.To > _extent.Left ? 0 : _pictureScale;
+            if (scale != ((_text.CacheMode as BitmapCache)?.RenderAtScale ?? 0))
+            {
+                _text.CacheMode = scale > 0 ? new BitmapCache(scale) : null;
+            }
+        }
+
+        /// <summary>Colors the text from the sung color to the other one between two
+        /// places.</summary>
+        public void Fill(double from, double to)
+        {
+            if (_fill is null || _extent.IsEmpty)
+            {
+                return;
+            }
+
+            // Text that has only one of the colors stays the same wherever they meet.
+            if (to <= _extent.Left)
+            {
+                (from, to) = (_extent.Left - 1, _extent.Left);
+            }
+            else if (from >= _extent.Right)
+            {
+                (from, to) = (_extent.Right, _extent.Right + 1);
+            }
+
+            if ((from, to) == _filled)
+            {
+                return;
+            }
+
+            _filled = (from, to);
+            _fill.StartPoint = new Point(from, 0);
+            _fill.EndPoint = new Point(to, 0);
+            KeepPicture();
+        }
 
         public void Move(double rise, double scale)
         {

@@ -72,7 +72,11 @@ internal sealed class WordGlow
         {
             _visual.Children.Add(Blurred(FarRadius, Mix(0.35), FarOpacity, FarThickness));
             _visual.Children.Add(Blurred(NearRadius, Mix(0.6), NearOpacity, 0));
-            _visual.Children.Add(Letters(Mix(0.9), CoreOpacity, 0));
+            // The outlines of letters are costly to draw anew. Twice as many pixels as shown
+            // keep them sharp.
+            var core = Letters(Mix(0.9), CoreOpacity, 0);
+            core.CacheMode = new BitmapCache(2);
+            _visual.Children.Add(core);
         }
 
         if (Math.Abs(level - _visual.Opacity) >= 0.004)

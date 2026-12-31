@@ -63,11 +63,10 @@ public sealed class RetainedLyricsControl : Grid
     private bool _isRenderingSubscribed;
     private bool _revealAnimating;
     private bool _wordMotionEnabled = true;
-    // The word fill moves slowly and has a soft edge: 30 steps a second look
-    // continuous and cost a fraction of rendering every display frame.
+    // The word fill moves slowly and has a soft edge: more steps do not look different.
     private readonly DispatcherTimer _revealTimer = new(DispatcherPriority.Render)
     {
-        Interval = TimeSpan.FromSeconds(1.0 / 30)
+        Interval = TimeSpan.FromMilliseconds(16)
     };
     private long _lastVisualDiagnosticsTimestamp;
     private LyricsStage? _stage;
@@ -82,7 +81,7 @@ public sealed class RetainedLyricsControl : Grid
     // and the width around it stay in step. To a tenth of a pixel is enough.
     private readonly SpringValue _widthSpring = CreateScaleSpring(0, 0.1);
     private LyricsAppearanceSettings _appearance = new LyricsAppearanceSettings().Normalize();
-    private Effect? _textEffect;
+    private DropShadowEffect? _textEffect;
 
     public RetainedLyricsControl()
     {
@@ -96,7 +95,14 @@ public sealed class RetainedLyricsControl : Grid
             UpdateClip();
         };
         Loaded += OnLoaded;
-        _revealTimer.Tick += OnRevealTick;
+        _revealTimer.Tick += (_, _) =>
+        {
+            // The frames of moving lines advance it too.
+            if (!_isRenderingSubscribed)
+            {
+                AdvanceReveal();
+            }
+        };
         Unloaded += OnUnloaded;
     }
 
@@ -184,7 +190,7 @@ public sealed class RetainedLyricsControl : Grid
             if (visual.Glow is { } glow)
             {
                 ApplyAppearance(glow, HighlightBrush, visual.Language);
-                glow.Effect = null;
+                glow.Shadow = null;
             }
 
             ApplyAppearance(visual.Dots);
@@ -492,20 +498,27 @@ public sealed class RetainedLyricsControl : Grid
         if (visual.Container.Visibility != visibility)
         {
             visual.Container.Visibility = visibility;
+            KeepPictures(visual);
         }
     }
 
     /// <summary>
     /// Advances the word-by-word fill of the lines being sung. Called with the
-    /// lyric position on every overlay update; while playing, a 30 Hz timer keeps
-    /// the fill moving until the last word ends.
+    /// lyric position on every overlay update; while playing, the fill then keeps moving
+    /// by itself until the last word ends.
     /// </summary>
     public void UpdatePlayback(TimeSpan position, bool isPlaying)
     {
+        if (_revealTimer.IsEnabled && isPlaying && PlaybackPositionSource is not null)
+        {
+            // It goes on by itself, more often than this is called.
+            return;
+        }
+
         if (RevealSungLines(position) && isPlaying)
         {
             _revealAnimating = true;
-            if (_isLoaded && !_revealTimer.IsEnabled)
+            if (_isLoaded)
             {
                 _revealTimer.Start();
             }
@@ -556,8 +569,6 @@ public sealed class RetainedLyricsControl : Grid
         _revealTimer.Stop();
     }
 
-    private void OnRevealTick(object? sender, EventArgs e) => AdvanceReveal();
-
     private void AdvanceReveal()
     {
         if (!_revealAnimating || PlaybackPositionSource is not { } positionSource
@@ -595,7 +606,7 @@ public sealed class RetainedLyricsControl : Grid
                 line.Language,
                 line.FuriganaSegments,
                 RevealPart.Glow);
-            glow.Effect = null;
+            glow.Shadow = null;
             layers = [highlight, glow];
         }
         else
@@ -670,7 +681,7 @@ public sealed class RetainedLyricsControl : Grid
         text.SetUnsungLook(SecondaryBrush.Color, _currentOpacity, _futureLineOpacity);
         text.StrokeBrush = StrokeBrush;
         text.StrokeThickness = _strokeThickness;
-        text.Effect = _textEffect;
+        text.Shadow = _textEffect;
     }
 
     private void ApplyAppearance(InterludeDotsControl? dots)
@@ -783,6 +794,21 @@ public sealed class RetainedLyricsControl : Grid
         }
     }
 
+    /// <summary>Whether a line keeps pictures of itself, and how large they are.</summary>
+    private static void KeepPictures(LineVisual visual)
+    {
+        // Twice as many pixels as shown, for sharp letters between two pixels too. A line
+        // that changes its size has a picture for both.
+        var (now, target) = (visual.ScaleSpring.CurrentPosition, visual.ScaleSpring.TargetPosition);
+        var scale = visual.Container.Visibility != Visibility.Visible ? 0
+            : visual.ScaleSpring.IsSettled ? 2 * target
+            : 2 * Math.Sqrt(Math.Min(now, target) * Math.Max(now, target));
+        foreach (var layer in visual.Layers)
+        {
+            layer.PictureScale = scale;
+        }
+    }
+
     private void MoveTo(LineVisual visual, double target, bool animate)
     {
         if (!animate)
@@ -803,10 +829,12 @@ public sealed class RetainedLyricsControl : Grid
             visual.ScaleSpring.SetPosition(target);
             visual.Scale.ScaleX = target;
             visual.Scale.ScaleY = target;
+            KeepPictures(visual);
             return;
         }
 
         visual.ScaleSpring.SetTargetPosition(target);
+        KeepPictures(visual);
         EnsureRendering();
     }
 
@@ -952,6 +980,10 @@ public sealed class RetainedLyricsControl : Grid
             var scale = visual.ScaleSpring.CurrentPosition;
             visual.Scale.ScaleX = scale;
             visual.Scale.ScaleY = scale;
+            if (visual.ScaleSpring.IsSettled)
+            {
+                KeepPictures(visual);
+            }
         }
 
         if (!_widthSpring.IsSettled)
@@ -1068,7 +1100,7 @@ public sealed class RetainedLyricsControl : Grid
         double tolerance = 0.0001)
     {
         public double CurrentPosition { get; private set; } = currentPosition;
-        private double TargetPosition { get; set; } = currentPosition;
+        public double TargetPosition { get; private set; } = currentPosition;
         private double Velocity { get; set; }
 
         public bool IsSettled =>
