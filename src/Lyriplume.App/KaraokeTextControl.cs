@@ -139,6 +139,20 @@ public sealed class KaraokeTextControl : FrameworkElement
         typeof(KaraokeTextControl),
         new FrameworkPropertyMetadata(1.35d, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    /// <summary>Lays the line out for being shown from top to bottom: whoever shows it
+    /// turns it by a quarter to the right.</summary>
+    public static readonly DependencyProperty IsVerticalProperty = DependencyProperty.Register(
+        nameof(IsVertical),
+        typeof(bool),
+        typeof(KaraokeTextControl),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public bool IsVertical
+    {
+        get => (bool)GetValue(IsVerticalProperty);
+        set => SetValue(IsVerticalProperty, value);
+    }
+
     public string Text
     {
         get => (string)GetValue(TextProperty);
@@ -411,7 +425,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     }
 
     private (double Left, double Right)[] MeasureWords(
-        Func<int, int, Rect?> measureRange)
+        Func<int, int, (double Left, double Right)?> measureRange)
     {
         var bounds = new (double Left, double Right)[_words!.Count];
         var lastRight = 0d;
@@ -422,10 +436,10 @@ public sealed class KaraokeTextControl : FrameworkElement
             var length = Math.Clamp(word.TextLength, 0, Text.Length - start);
             // Characters hidden by trimming have no bounds; such words complete
             // at the last visible position.
-            if (length > 0 && measureRange(start, length) is { IsEmpty: false } rect)
+            if (length > 0 && measureRange(start, length) is { } extent)
             {
-                bounds[index] = (rect.Left, rect.Right);
-                lastRight = rect.Right;
+                bounds[index] = extent;
+                lastRight = extent.Right;
             }
             else
             {
@@ -455,7 +469,8 @@ public sealed class KaraokeTextControl : FrameworkElement
                 || e.Property == FontSizeProperty
                 || e.Property == FontFamilyProperty
                 || e.Property == FontWeightProperty
-                || e.Property == TextCultureProperty)
+                || e.Property == TextCultureProperty
+                || e.Property == IsVerticalProperty)
             && !Equals(e.OldValue, e.NewValue))
         {
             _naturalWidth = null;
@@ -489,9 +504,9 @@ public sealed class KaraokeTextControl : FrameworkElement
         }
 
         ClearPieces();
-        if (HasFurigana)
+        if (HasFurigana || IsVertical)
         {
-            DrawWithFurigana(drawingContext, pixelsPerDip, typeface);
+            DrawOnOneLine(drawingContext, pixelsPerDip, typeface);
             return;
         }
 
@@ -512,7 +527,7 @@ public sealed class KaraokeTextControl : FrameworkElement
             SidePadding / fit - 0.5,
             Math.Max(1, (ActualHeight / fit - formattedText.Height) / 2));
         drawingContext.PushTransform(new ScaleTransform(fit, fit));
-        DrawTextGeometry(drawingContext, formattedText, origin, StrokeThickness);
+        DrawTextGeometry(drawingContext, formattedText.BuildGeometry(origin), StrokeThickness);
         drawingContext.Pop();
     }
 
@@ -559,31 +574,30 @@ public sealed class KaraokeTextControl : FrameworkElement
             segmentStarts[index] = textIndex;
             textIndex += segments[index].Text.Length;
             baseOrigins[index] = new Point(
-                x + (layout.Width - layout.Base.WidthIncludingTrailingWhitespace) / 2, baseY);
+                x + (layout.Width - layout.Base.Width) / 2, baseY);
             rubyOrigins[index] = new Point(
-                x + (layout.Width - (layout.Ruby?.WidthIncludingTrailingWhitespace ?? 0)) / 2, rubyY);
+                x + (layout.Width - (layout.Ruby?.Width ?? 0)) / 2, rubyY);
             x += layout.Width;
         }
 
         // Word extents for the reveal mask, in this element's coordinates.
         _wordBounds = WithOverhang(FontSize * fit * RevealOverhang, MeasureWords((start, length) =>
         {
-            Rect? union = null;
+            (double Left, double Right)? union = null;
             for (var index = 0; index < layouts.Length; index++)
             {
                 var segmentStart = segmentStarts[index];
                 var from = Math.Max(start, segmentStart);
                 var to = Math.Min(start + length, segmentStart + segments[index].Text.Length);
                 if (from >= to
-                    || layouts[index].Base.BuildHighlightGeometry(
-                        baseOrigins[index], from - segmentStart, to - from)?.Bounds
-                        is not { IsEmpty: false } rect)
+                    || layouts[index].Base.Extent(baseOrigins[index].X, from - segmentStart, to - from)
+                        is not { } extent)
                 {
                     continue;
                 }
 
-                var scaled = new Rect(rect.Left * fit, rect.Top * fit, rect.Width * fit, rect.Height * fit);
-                union = union is { } existing ? Rect.Union(existing, scaled) : scaled;
+                var (left, right) = (extent.Left * fit, extent.Right * fit);
+                union = (Math.Min(union?.Left ?? left, left), Math.Max(union?.Right ?? right, right));
             }
 
             return union;
@@ -611,14 +625,8 @@ public sealed class KaraokeTextControl : FrameworkElement
                     continue;
                 }
 
-                baseGeometry.Children.Add(BuildRangeGeometry(
-                    layouts[index].Base,
-                    segments[index].Text,
-                    baseOrigins[index],
-                    from - segmentStart,
-                    to - from,
-                    typeface,
-                    pixelsPerDip));
+                baseGeometry.Children.Add(
+                    layouts[index].Base.BuildGeometry(baseOrigins[index], from - segmentStart, to - from));
                 if (layouts[index].Ruby is { } ruby && from == segmentStart)
                 {
                     rubyGeometry.Children.Add(ruby.BuildGeometry(rubyOrigins[index]));
@@ -662,30 +670,6 @@ public sealed class KaraokeTextControl : FrameworkElement
     }
 
     /// <summary>
-    /// Geometry of characters [from, from + length) of a laid-out text, at the
-    /// place they occupy in the whole text.
-    /// </summary>
-    private Geometry BuildRangeGeometry(
-        FormattedText whole,
-        string text,
-        Point origin,
-        int from,
-        int length,
-        Typeface typeface,
-        double pixelsPerDip)
-    {
-        if (from == 0 && length == text.Length)
-        {
-            return whole.BuildGeometry(origin);
-        }
-
-        var part = CreateFormattedText(text.Substring(from, length), typeface, FontSize, pixelsPerDip);
-        var left = whole.BuildHighlightGeometry(origin, from, length)?.Bounds.Left ?? origin.X;
-        // Align baselines: fallback fonts can give the part different metrics.
-        return part.BuildGeometry(new Point(left, origin.Y + whole.Baseline - part.Baseline));
-    }
-
-    /// <summary>
     /// How far below the furigana the text starts. Line boxes include the font's
     /// own leading, up to half a character in some fonts, so the distance is
     /// measured between the glyphs. It is never wider than the line boxes need.
@@ -701,9 +685,9 @@ public sealed class KaraokeTextControl : FrameworkElement
             return 0;
         }
 
-        var kana = CreateFormattedText(
+        var kana = CreateLineText(
             "あ", typeface, Math.Max(8, FontSize * RubyFontScale), pixelsPerDip);
-        var kanji = CreateFormattedText("国", typeface, FontSize, pixelsPerDip);
+        var kanji = CreateLineText("国", typeface, FontSize, pixelsPerDip);
         var rubyBottom = rubies.Max(ruby => ruby.Baseline)
             + kana.BuildGeometry(new Point()).Bounds.Bottom - kana.Baseline;
         var textTop = layouts.Min(layout => layout.Base.Baseline)
@@ -722,26 +706,24 @@ public sealed class KaraokeTextControl : FrameworkElement
         return segments
             .Select(segment =>
             {
-                var baseText = CreateFormattedText(segment.Text, typeface, FontSize, pixelsPerDip);
+                var baseText = CreateLineText(segment.Text, typeface, FontSize, pixelsPerDip);
                 var rubyText = segment.HasReading
-                    ? CreateFormattedText(segment.Reading!, typeface, rubyFontSize, pixelsPerDip)
+                    ? CreateLineText(segment.Reading!, typeface, rubyFontSize, pixelsPerDip)
                     : null;
                 return new RubyLayoutSegment(
                     baseText,
                     rubyText,
-                    Math.Max(
-                        baseText.WidthIncludingTrailingWhitespace,
-                        rubyText?.WidthIncludingTrailingWhitespace ?? 0));
+                    Math.Max(baseText.Width, rubyText?.Width ?? 0));
             })
             .ToArray();
     }
 
-    private void DrawWithFurigana(
+    private void DrawOnOneLine(
         System.Windows.Media.DrawingContext drawingContext,
         double pixelsPerDip,
         Typeface typeface)
     {
-        var layouts = CreateRubyLayouts(FuriganaSegments!, typeface, pixelsPerDip);
+        var layouts = CreateRubyLayouts(Segments, typeface, pixelsPerDip);
         var totalWidth = layouts.Sum(layout => layout.Width);
         if (totalWidth <= 0)
         {
@@ -765,25 +747,23 @@ public sealed class KaraokeTextControl : FrameworkElement
             {
                 DrawTextGeometry(
                     drawingContext,
-                    layout.Ruby,
-                    new Point(
-                        x + (layout.Width - layout.Ruby.WidthIncludingTrailingWhitespace) / 2,
-                        rubyY),
+                    layout.Ruby.BuildGeometry(new Point(x + (layout.Width - layout.Ruby.Width) / 2, rubyY)),
                     StrokeThickness * 0.65);
             }
 
             DrawTextGeometry(
                 drawingContext,
-                layout.Base,
-                new Point(
-                    x + (layout.Width - layout.Base.WidthIncludingTrailingWhitespace) / 2,
-                    baseY),
+                layout.Base.BuildGeometry(new Point(x + (layout.Width - layout.Base.Width) / 2, baseY)),
                 StrokeThickness);
             x += layout.Width;
         }
 
         drawingContext.Pop();
     }
+
+    private LineText CreateLineText(string text, Typeface typeface, double fontSize, double pixelsPerDip) =>
+        LineText.Create(
+            text, IsVertical, TextCulture, part => CreateFormattedText(part, typeface, fontSize, pixelsPerDip));
 
     private FormattedText CreateFormattedText(
         string text,
@@ -800,12 +780,9 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     private void DrawTextGeometry(
         System.Windows.Media.DrawingContext drawingContext,
-        FormattedText formattedText,
-        Point origin,
+        Geometry geometry,
         double strokeThickness)
     {
-        var geometry = formattedText.BuildGeometry(origin);
-
         drawingContext.DrawGeometry(
             BaseBrush,
             strokeThickness > 0
@@ -900,7 +877,7 @@ public sealed class KaraokeTextControl : FrameworkElement
     }
 
     private sealed record RubyLayoutSegment(
-        FormattedText Base,
-        FormattedText? Ruby,
+        LineText Base,
+        LineText? Ruby,
         double Width);
 }

@@ -2,10 +2,17 @@ using System.Text.Json;
 
 namespace Lyriplume.Core.Services;
 
-public readonly record struct ScreenArea(double Left, double Top, double Right, double Bottom);
+public readonly record struct ScreenArea(double Left, double Top, double Right, double Bottom)
+{
+    /// <summary>With across and down exchanged, as the placement of vertical lyrics needs it.</summary>
+    public ScreenArea Turned => new(Top, Left, Bottom, Right);
+}
 
 /// <summary>A screen, and the part of it that the taskbar leaves free.</summary>
-public readonly record struct OverlayScreen(ScreenArea Bounds, ScreenArea WorkArea);
+public readonly record struct OverlayScreen(ScreenArea Bounds, ScreenArea WorkArea)
+{
+    public OverlayScreen Turned => new(Bounds.Turned, WorkArea.Turned);
+}
 
 /// <summary>The heights on a screen that the overlay can be aligned with.</summary>
 public enum OverlayAlignment
@@ -23,6 +30,8 @@ public readonly record struct OverlaySpot(double Center, double Bottom, double A
 /// <summary>
 /// Where the user put the overlay. Its size depends on the lyrics: it grows to both
 /// sides from its center and upwards from its bottom edge.
+/// For vertical lyrics across and down are exchanged, on the screens as well: the center
+/// is a height then, the bottom edge is the right one and the top edge the left one.
 /// </summary>
 /// <param name="Alignment">Unless it is None, the overlay stays there whatever its
 /// height, and <paramref name="Bottom"/> only tells which screen it is on.</param>

@@ -8,8 +8,9 @@ namespace Lyriplume.App.Tests;
 /// <summary>The overlay window, with stand-ins for Apple Music and the system.</summary>
 internal sealed class Overlay : IDisposable
 {
-    /// <summary>A screen of its own, far from the real ones.</summary>
-    public static readonly ScreenArea Screen = new(-9000, -9000, -7000, -8000);
+    /// <summary>A screen of its own, far from the real ones. It is no larger than those
+    /// together: Windows does not make a window larger than that.</summary>
+    public static readonly ScreenArea Screen = new(-9000, -9000, -7000, -8100);
 
     private readonly string _autostartKey = $@"Software\Lyriplume.Tests.{Guid.NewGuid():N}";
     private readonly string _folder = Directory.CreateTempSubdirectory("lyriplume-overlay-").FullName;
@@ -33,12 +34,14 @@ internal sealed class Overlay : IDisposable
 
         var placements = new OverlayPlacementStore(Path.Combine(_folder, "placement.json"));
         placements.Save(placement);
+        VerticalPlacements = new OverlayPlacementStore(Path.Combine(_folder, "placement-vertical.json"));
         Window = new MainWindow(startInBackground, new OverlayServices
         {
             Coordinator = _fixture.Coordinator,
             TokenStore = new AppleMusicMediaUserTokenStore(Path.Combine(_folder, "auth.bin")),
             AppearanceStore = AppearanceStore,
             PlacementStore = placements,
+            VerticalPlacementStore = VerticalPlacements,
             Autostart = Autostart,
             PresetStore = new LyricsPresetStore(Path.Combine(_folder, "presets.json")),
             AppleMusicWatcher = AppleMusic,
@@ -58,6 +61,7 @@ internal sealed class Overlay : IDisposable
     public AutostartRegistration Autostart { get; }
     public LyricsCoordinator Coordinator => _fixture.Coordinator;
     public LyricsAppearanceSettingsStore AppearanceStore { get; }
+    public OverlayPlacementStore VerticalPlacements { get; }
     public RetainedLyricsControl Viewport => Window.Find<RetainedLyricsControl>("LyricsViewport");
 
     /// <summary>At a position and paused, as far as the playback clock knows.</summary>

@@ -272,6 +272,53 @@ public sealed class RetainedLyricsControlTests
         AssertState(control, 1, LinePlacement.Top, 0, 1);
     });
 
+    [Fact]
+    public Task TheNextVerticalLineIsToTheLeft() => Ui.RunAsync(async () =>
+    {
+        var control = new RetainedLyricsControl();
+        control.ApplyAppearance((Appearance with
+        {
+            Vertical = true, NextFontSize = 36, ShadowEnabled = false, CurrentColor = "#FF0000", NextColor = "#00FF00", NextOpacity = 1
+        }).Normalize());
+        control.SetLines([new("国国国国国国", LyricsLanguage.ChineseSimplified), new("国国", LyricsLanguage.ChineseSimplified)]);
+        control.ShowIndex(0, animate: false);
+        var host = new System.Windows.Controls.Grid { Background = System.Windows.Media.Brushes.Black, Children = { control } };
+        var window = await Ui.ShowAsync(host, control.PreferredViewportHeight, 500);
+        var pixels = Ui.Capture(host);
+        window.Close();
+
+        var (current, next) = (InkOf(2), InkOf(1));
+        Assert.True(next.Right < current.Left, $"{next} is not left of {current}.");
+        // Both in the middle from top to bottom, and as long as their characters.
+        Assert.Equal((250d, 250d), ((current.Top + current.Bottom) / 2, (next.Top + next.Bottom) / 2), new Near(3));
+        Assert.Equal((6 * 36d, 2 * 36d), (current.Height, next.Height), new Near(6));
+        Assert.InRange(current.Width, 28, 38);
+        Assert.Equal(6 * 36, control.ShownWidth, 1);
+
+        Rect InkOf(int channel)
+        {
+            var ink = Rect.Empty;
+            pixels.Count((x, y) =>
+            {
+                if (pixels.Bytes[(y * pixels.Width + x) * 4 + channel] > 128)
+                {
+                    ink.Union(new Rect(x, y, 1, 1));
+                }
+
+                return false;
+            });
+            return ink;
+        }
+    });
+
+    private sealed class Near(double distance) : IEqualityComparer<(double, double)>
+    {
+        public bool Equals((double, double) first, (double, double) second) =>
+            Math.Abs(first.Item1 - second.Item1) <= distance && Math.Abs(first.Item2 - second.Item2) <= distance;
+
+        public int GetHashCode((double, double) value) => 0;
+    }
+
     private static readonly LyricsAppearanceSettings Appearance = new()
     {
         CurrentFontSize = 36,

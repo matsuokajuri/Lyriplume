@@ -15,19 +15,92 @@ public sealed class KaraokeTextControlTests
     ];
 
     [Theory]
-    [InlineData("Hello bright world", "0-5 6-6 13-5")]
-    [InlineData("夜空に光る", "0-1 1-1 2-1 3-2")]
-    public Task WordsDrawnSeparatelyLineUpWithTheWholeLine(string text, string ranges) => Ui.RunAsync(async () =>
+    [InlineData("Hello bright world", "0-5 6-6 13-5", false)]
+    [InlineData("夜空に光る", "0-1 1-1 2-1 3-2", false)]
+    [InlineData("夜空、Hello world「光る」", "0-1 1-2 3-3 6-2 9-5 14-3 17-1", true)]
+    public Task WordsDrawnSeparatelyLineUpWithTheWholeLine(string text, string ranges, bool isVertical) => Ui.RunAsync(async () =>
     {
         var words = ranges.Split(' ').Select(range => range.Split('-').Select(int.Parse).ToArray())
             .Select((range, index) => Word(index, index + 1, range[0], range[1])).ToArray();
-        var whole = await DrawAsync(Control(text));
-        var separate = await DrawAsync(Control(text, words));
+        var (first, second) = (Control(text), Control(text, words));
+        first.IsVertical = second.IsVertical = isVertical;
+        var whole = await DrawAsync(first);
+        var separate = await DrawAsync(second);
 
         var ink = whole.Count((x, y) => whole.Brightness(x, y) > 120);
         var different = whole.Count((x, y) => Math.Abs(whole.Brightness(x, y) - separate.Brightness(x, y)) > 60);
         Assert.True(ink > 500, $"Only {ink} text pixels.");
         Assert.True(different <= ink / 50, $"{different} of {ink} text pixels differ.");
+    });
+
+    [Fact]
+    public Task CharactersStandUprightInAVerticalLine() => Ui.RunAsync(async () =>
+    {
+        var horizontal = await DrawAsync(Control("国"));
+        var control = Control("国");
+        control.IsVertical = true;
+        // The line is turned by a quarter to the right when it is shown.
+        var vertical = await DrawAsync(control);
+        var (from, to) = (InkOf(horizontal), InkOf(vertical));
+        Assert.Equal((from.Width, from.Height), (to.Height, to.Width));
+        var ink = 0;
+        var different = 0;
+        for (var y = 0; y < (int)from.Height; y++)
+        {
+            for (var x = 0; x < (int)from.Width; x++)
+            {
+                var expected = horizontal.Brightness((int)from.X + x, (int)from.Y + y);
+                var turned = vertical.Brightness((int)to.X + y, (int)to.Bottom - 1 - x);
+                ink += expected > 120 ? 1 : 0;
+                different += Math.Abs(expected - turned) > 90 ? 1 : 0;
+            }
+        }
+
+        Assert.True(ink > 200 && different < ink / 10, $"{different} of {ink} text pixels differ.");
+    });
+
+    [Theory]
+    [InlineData("ja-JP", "国、", true)]
+    [InlineData("zh-CN", "国。", true)]
+    [InlineData("zh-TW", "国。", false)]
+    public Task ACommaMovesToTheUpperRightUnlessItIsInTheMiddle(string culture, string text, bool moves) => Ui.RunAsync(async () =>
+    {
+        var control = Control(text);
+        control.IsVertical = true;
+        control.FontFamily = LyricsFonts.Create(LyricsFonts.Included);
+        control.TextCulture = CultureInfo.GetCultureInfo(culture);
+        Assert.Equal(64, control.NaturalWidth, 1);
+        var pixels = await DrawAsync(control);
+        // Two squares of 32; the second one, lying on its side: up is to the right.
+        var character = InkOf(pixels, 328, 360);
+        var mark = InkOf(pixels, 361, 392);
+        var (down, right) = (mark.X + mark.Width / 2 - 360, (character.Top + character.Bottom - mark.Top - mark.Bottom) / 2);
+        if (moves)
+        {
+            Assert.InRange(down, 3, 11);
+            Assert.InRange(right, 5, 14);
+        }
+        else
+        {
+            Assert.InRange(down, 13, 19);
+            Assert.InRange(right, -3, 3);
+        }
+    });
+
+    [Fact]
+    public Task AVerticalLineIsAsLongAsItsCharacters() => Ui.RunAsync(() =>
+    {
+        // Korean letters are narrower than high; Latin ones lie on their side.
+        double Length(string text, bool isVertical)
+        {
+            var control = Control(text);
+            control.IsVertical = isVertical;
+            return control.NaturalWidth;
+        }
+
+        Assert.Equal(5 * 32, Length("노래か、っ", true), 1);
+        Assert.Equal(Length("Hello world", false), Length("Hello world", true), 1);
+        Assert.Equal(32 + Length("Hello", false), Length("Hello歌", true), 1);
     });
 
     [Fact]
@@ -346,6 +419,14 @@ public sealed class KaraokeTextControlTests
 
     private static Grid Host(KaraokeTextControl control) =>
         new() { Background = Brushes.Black, Children = { control } };
+
+    private static System.Windows.Rect InkOf(Pixels pixels, int left = 0, int right = 720)
+    {
+        var columns = Enumerable.Range(left, right - left).Where(pixels.HasInkInColumn).ToArray();
+        var rows = Enumerable.Range(0, pixels.Height)
+            .Where(y => Enumerable.Range(left, right - left).Any(x => pixels.Brightness(x, y) > 100)).ToArray();
+        return new(columns[0], rows[0], columns[^1] - columns[0] + 1, rows[^1] - rows[0] + 1);
+    }
 
     private static async Task<Pixels> DrawAsync(KaraokeTextControl control, double height = 60)
     {

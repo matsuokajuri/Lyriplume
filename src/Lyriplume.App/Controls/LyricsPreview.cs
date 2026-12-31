@@ -25,7 +25,7 @@ public sealed class LyricsPreview : Border
         [("声", "こえ"), ("に", "-"), ("合わせて", "あ - - -"), ("光る", "ひか -")]
     ];
 
-    private readonly RetainedLyricsControl _lyrics = new() { Width = 560 };
+    private readonly RetainedLyricsControl _lyrics = new();
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private LyricsAppearanceSettings _appearance = new LyricsAppearanceSettings().Normalize();
@@ -42,9 +42,7 @@ public sealed class LyricsPreview : Border
         {
             Child = _lyrics,
             StretchDirection = StretchDirection.DownOnly,
-            Margin = new Thickness(12, 0, 12, 0),
-            // The control keeps room below the lines; the picture looks best without.
-            RenderTransform = new TranslateTransform(0, 13)
+            Margin = new Thickness(12, 0, 12, 0)
         };
         _lyrics.PlaybackPositionSource = () => Position;
         _timer.Tick += (_, _) => ShowCurrentLine();
@@ -89,7 +87,15 @@ public sealed class LyricsPreview : Border
             SetLines();
         }
 
-        _lyrics.Height = _lyrics.PreferredViewportHeight;
+        FitLines();
+    }
+
+    private void FitLines()
+    {
+        // The control keeps room below the lines; the picture looks best without.
+        (_lyrics.Width, _lyrics.Height, Child.RenderTransform) = _appearance.Vertical
+            ? (_lyrics.PreferredViewportHeight, _lyrics.WidestLine + 48, new TranslateTransform(-5, 0))
+            : (560, _lyrics.PreferredViewportHeight, new TranslateTransform(0, 13));
     }
 
     private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e) => SetLines();
@@ -102,6 +108,8 @@ public sealed class LyricsPreview : Border
                 .Select(key => UiText.Get(key).Split('|').Select(word => (word, "-")).ToArray())
                 .ToArray();
         _lyrics.SetLines(Enumerable.Range(0, 4).Select(index => CreateLine(lines[index % 2], LineLength * index)));
+        // Lines in another language have another length.
+        FitLines();
         _shown = -1;
         ShowCurrentLine();
     }

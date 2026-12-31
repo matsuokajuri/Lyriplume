@@ -65,6 +65,12 @@ def rounded(image, radius):
     return image
 
 
+def vertical(drawn):
+    with Image.open(drawn / "vertical.png") as lyrics:
+        placed(lyrics.convert("RGBA"), 1000, lyrics.height, shadow=False).save(
+            OUTPUT / "vertical.webp", quality=90, method=6)
+
+
 def window(drawn, name, output, radius=0, margin=70):
     with Image.open(drawn / f"{name}.png") as image:
         image = rounded(image.convert("RGBA"), radius) if radius else image.convert("RGBA")
@@ -83,6 +89,7 @@ def main():
         OUTPUT.mkdir(parents=True, exist_ok=True)
         animation(drawn)
         window(drawn, "toolbar", "overlay.webp", margin=40)
+        vertical(drawn)
         for language in ("en", "zh-Hans", "zh-Hant", "ja", "ko"):
             window(drawn, f"settings-{language}", f"settings.{language}.webp", radius=12)
             window(drawn, f"sources-{language}", f"sources.{language}.webp", radius=12)

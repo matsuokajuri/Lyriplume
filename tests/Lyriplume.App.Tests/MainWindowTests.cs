@@ -474,6 +474,83 @@ public sealed class MainWindowTests
         AssertPlace(window, Screen.Left + 700, Screen.Top + 8 + window.ActualHeight);
     }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 100, OverlayAlignment.Top));
 
+    [Fact]
+    public Task VerticalLyricsHaveAPlaceOfTheirOwn() => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        var middle = (Screen.Top + Screen.Bottom) / 2;
+        var settings = OpenSettings(overlay);
+        var toggle = settings.Find<CheckBox>("VerticalToggle");
+        await Ui.SettleAsync();
+        Ui.Click(toggle);
+        await Ui.SettleAsync();
+
+        // At the right of the screen, as high as that, with the buttons next to them.
+        Assert.Equal(Screen.Bottom - Screen.Top - 16, window.ActualHeight, 1d);
+        Assert.InRange(window.ActualWidth, 120, 260);
+        await AtAsync(() => Screen.Right - 38 - window.ActualWidth, middle);
+        var toolbar = window.Find<Border>("Toolbar");
+        Assert.True(toolbar.ActualHeight > 300 && toolbar.ActualWidth < 40);
+        var background = window.Find<Border>("HoverBackground");
+        Assert.Equal(Math.Max(toolbar.ActualHeight + 36, overlay.Viewport.ShownWidth + 56), background.ActualHeight, 1d);
+        Assert.True(toolbar.TranslatePoint(new Point(), window).X
+            >= overlay.Viewport.TranslatePoint(new Point(overlay.Viewport.ActualWidth, 0), window).X);
+
+        Ui.Click(settings.Find<Button>("LeftButton"));
+        await AtAsync(() => Screen.Left + 8, middle);
+        Ui.Click(settings.Find<Button>("VerticalCenterButton"));
+        await AtAsync(() => (Screen.Left + Screen.Right - window.ActualWidth) / 2, middle);
+        Ui.Click(settings.Find<Button>("RightButton"));
+        await AtAsync(() => Screen.Right - 8 - window.ActualWidth, middle);
+        Assert.Equal(OverlayAlignment.Bottom, overlay.VerticalPlacements.Load(() => 0)?.Alignment);
+
+        // Horizontal ones are still where they were.
+        Ui.Click(toggle);
+        await Ui.SettleAsync();
+        AssertPlace(window, Screen.Left + 700, Screen.Top + 600);
+        Assert.True(toolbar.ActualWidth > 300 && toolbar.ActualHeight < 40);
+        Ui.Click(toggle);
+        await AtAsync(() => Screen.Right - 8 - window.ActualWidth, middle);
+
+        // A preset keeps the direction and the place that belongs to it.
+        Ui.Click(settings.Find<Button>("SavePresetButton"));
+        Ui.Click(settings.Find<Button>("LeftButton"));
+        Ui.Click(toggle);
+        await Ui.SettleAsync();
+        var preset = Assert.IsType<SettingRow>(Assert.Single(settings.Find<SettingsGroup>("PresetsGroup").Items));
+        Ui.Click(((StackPanel)preset.Content).Children.OfType<Button>().Last());
+        await AtAsync(() => Screen.Right - 8 - window.ActualWidth, middle);
+        Assert.True(toggle.IsChecked);
+        settings.Close();
+
+        Task AtAsync(Func<double> left, double y) => Ui.UntilAsync(
+            () => Math.Abs(window.Left - left()) < 1 && Math.Abs(Middle(window) - y) < 1, $"it is at {left()}, {y}");
+    }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 600));
+
+    [Fact]
+    public Task VerticalLyricsAreDraggedAndSnapToo() => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        await Ui.SettleAsync();
+        var middleX = (Screen.Left + Screen.Right) / 2;
+        var middleY = (Screen.Top + Screen.Bottom) / 2;
+        // It starts on the middle line across.
+        var move = Drag(window);
+        move(middleX + 300, middleY - 150);
+        await UntilAtAsync(middleX + 300, middleY - 150);
+        move(middleX + 25, middleY - 150);
+        await UntilAtAsync(middleX, middleY - 150);
+        move(middleX + 200, middleY + 20);
+        await UntilAtAsync(middleX + 200, middleY);
+        move(middleX + 200, middleY + 90);
+        window.EndDrag();
+        await UntilAtAsync(middleX + 200, middleY + 90);
+        Assert.Equal(middleY + 90, overlay.VerticalPlacements.Load(() => 0)!.Center, 1d);
+
+        Task UntilAtAsync(double x, double y) => Ui.UntilAsync(
+            () => Math.Abs(Center(window) - x) < 1 && Math.Abs(Middle(window) - y) < 1, $"it is at {x}, {y}");
+    }, appearance: new LyricsAppearanceSettings { Vertical = true });
+
     private static double Middle(Window window) => window.Top + window.ActualHeight / 2;
 
     /// <summary>Takes hold of the overlay. The result moves the pointer so far that the

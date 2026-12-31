@@ -42,6 +42,9 @@ public sealed record LyricsAppearanceSettings
 
     /// <summary>Only the line being sung, without the next one below it.</summary>
     public bool SingleLine { get; init; }
+
+    /// <summary>Lines run from top to bottom, the next one to the left of the current one.</summary>
+    public bool Vertical { get; init; }
     public bool StrokeEnabled { get; init; }
     public double StrokeThickness { get; init; } = 0.6;
     public string StrokeColor { get; init; } = DefaultStrokeColor;

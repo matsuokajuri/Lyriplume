@@ -37,6 +37,7 @@ public sealed class SettingsWindowTests
         StrokeColor = "#FF778899",
         ShadowEnabled = false,
         SingleLine = true,
+        Vertical = true,
         FollowAppleMusic = true,
         SnapToMiddle = false,
         ThemeMode = ApplicationThemeMode.Light,

@@ -84,9 +84,14 @@
             <Setter Property="Margin" Value="6,0" />
             <Setter Property="Background" Value="{DynamicResource AppleOverlayBarBorderBrush}" />
         </Style>
+        <!-- The offset, where the bar is too narrow for the number and its unit. -->
+        <DataTemplate x:Key="NarrowText">
+            <TextBlock Text="{Binding}" FontSize="10" TextAlignment="Center" TextWrapping="Wrap" />
+        </DataTemplate>
     </Window.Resources>
 
-    <!-- The window is as wide as the screen; what the pointer reacts to is as wide as
+    <!-- Drawn here for horizontal lyrics; ArrangeOverlay turns it for vertical ones.
+         The window is as wide as the screen; what the pointer reacts to is as wide as
          the lyrics (HoverBackground). The rest has no background and lets clicks through. -->
     <Grid x:Name="OverlayRoot"
           MouseEnter="OverlayRoot_OnMouseEnter"
@@ -104,11 +109,15 @@
                 CornerRadius="16"
                 Opacity="0" />
 
-        <Grid Margin="18,5,18,8">
+        <Grid x:Name="OverlayPanel" Margin="18,5,18,8">
             <Grid.RowDefinitions>
-                <RowDefinition Height="40" />
+                <RowDefinition x:Name="ToolbarRow" Height="40" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="ToolbarColumn" Width="0" />
+            </Grid.ColumnDefinitions>
 
             <local:RetainedLyricsControl x:Name="LyricsViewport"
                                          Grid.Row="1" />

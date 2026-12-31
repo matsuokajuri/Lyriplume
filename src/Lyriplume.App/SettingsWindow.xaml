@@ -401,6 +401,9 @@
                     <StackPanel>
                         <controls:LyricsPreview x:Name="DisplayPreview" Margin="0,0,0,20" IsJapanese="True" />
                         <controls:SettingsGroup>
+                            <controls:SettingRow Title="{local:Text settings.vertical}" Hint="{local:Text settings.vertical.hint}">
+                                <CheckBox x:Name="VerticalToggle" Click="AppearanceControl_OnChanged" />
+                            </controls:SettingRow>
                             <controls:SettingRow Title="{local:Text settings.singleLine}" Hint="{local:Text settings.singleLine.hint}">
                                 <CheckBox x:Name="SingleLineToggle" Click="AppearanceControl_OnChanged" />
                             </controls:SettingRow>
@@ -612,34 +615,84 @@
                                         Content="{local:Text settings.position.reset}" />
                             </controls:SettingRow>
                             <controls:SettingRow Title="{local:Text settings.position.place}">
-                                <StackPanel Margin="0,8" Orientation="Horizontal">
-                                    <Button x:Name="CenterButton" Style="{StaticResource PlaceChoice}"
-                                            Click="CenterButton_OnClick" AutomationProperties.Name="{local:Text settings.position.center}">
-                                        <Grid>
-                                            <Border Width="1" Background="#80FFFFFF" />
-                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,16,0,0" />
-                                        </Grid>
-                                    </Button>
-                                    <Button x:Name="MiddleButton" Tag="{x:Static services:OverlayAlignment.Middle}" Style="{StaticResource PlaceChoice}"
-                                            Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.middle}">
-                                        <Grid>
-                                            <Border Height="1" Background="#80FFFFFF" />
-                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" VerticalAlignment="Center" />
-                                        </Grid>
-                                    </Button>
-                                    <Button x:Name="TopButton" Tag="{x:Static services:OverlayAlignment.Top}" Style="{StaticResource PlaceChoice}"
-                                            Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.top}">
-                                        <Grid>
-                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,5" VerticalAlignment="Top" />
-                                        </Grid>
-                                    </Button>
-                                    <Button x:Name="BottomButton" Tag="{x:Static services:OverlayAlignment.Bottom}" Style="{StaticResource PlaceChoice}"
-                                            Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.bottom}">
-                                        <Grid>
-                                            <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,5" VerticalAlignment="Bottom" />
-                                        </Grid>
-                                    </Button>
-                                </StackPanel>
+                                <Grid Margin="0,8">
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsChecked, ElementName=VerticalToggle}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <Button x:Name="CenterButton" Style="{StaticResource PlaceChoice}"
+                                                Click="CenterButton_OnClick" AutomationProperties.Name="{local:Text settings.position.center}">
+                                            <Grid>
+                                                <Border Width="1" Background="#80FFFFFF" />
+                                                <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,16,0,0" />
+                                            </Grid>
+                                        </Button>
+                                        <Button x:Name="MiddleButton" Tag="{x:Static services:OverlayAlignment.Middle}" Style="{StaticResource PlaceChoice}"
+                                                Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.middle}">
+                                            <Grid>
+                                                <Border Height="1" Background="#80FFFFFF" />
+                                                <Border Width="30" Height="5" Background="White" CornerRadius="2.5" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                        <Button x:Name="TopButton" Tag="{x:Static services:OverlayAlignment.Top}" Style="{StaticResource PlaceChoice}"
+                                                Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.top}">
+                                            <Grid>
+                                                <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,5" VerticalAlignment="Top" />
+                                            </Grid>
+                                        </Button>
+                                        <Button x:Name="BottomButton" Tag="{x:Static services:OverlayAlignment.Bottom}" Style="{StaticResource PlaceChoice}"
+                                                Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.bottom}">
+                                            <Grid>
+                                                <Border Width="30" Height="5" Background="White" CornerRadius="2.5" Margin="0,5" VerticalAlignment="Bottom" />
+                                            </Grid>
+                                        </Button>
+                                    </StackPanel>
+                                    <!-- For vertical lyrics, see OverlayPlacement. -->
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsChecked, ElementName=VerticalToggle}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <Button x:Name="VerticalCenterButton" Tag="{x:Static services:OverlayAlignment.Middle}" Style="{StaticResource PlaceChoice}"
+                                                Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.center}">
+                                            <Grid>
+                                                <Border Width="1" Background="#80FFFFFF" />
+                                                <Border Width="5" Height="24" Background="White" CornerRadius="2.5" />
+                                            </Grid>
+                                        </Button>
+                                        <Button x:Name="VerticalMiddleButton" Style="{StaticResource PlaceChoice}"
+                                                Click="CenterButton_OnClick" AutomationProperties.Name="{local:Text settings.position.middle}">
+                                            <Grid>
+                                                <Border Height="1" Background="#80FFFFFF" />
+                                                <Border Width="5" Height="24" Background="White" CornerRadius="2.5" Margin="30,0,0,0" />
+                                            </Grid>
+                                        </Button>
+                                        <Button x:Name="LeftButton" Tag="{x:Static services:OverlayAlignment.Top}" Style="{StaticResource PlaceChoice}"
+                                                Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.left}">
+                                            <Grid>
+                                                <Border Width="5" Height="24" Background="White" CornerRadius="2.5" Margin="6,0" HorizontalAlignment="Left" />
+                                            </Grid>
+                                        </Button>
+                                        <Button x:Name="RightButton" Tag="{x:Static services:OverlayAlignment.Bottom}" Style="{StaticResource PlaceChoice}"
+                                                Click="AlignmentButton_OnClick" AutomationProperties.Name="{local:Text settings.position.right}">
+                                            <Grid>
+                                                <Border Width="5" Height="24" Background="White" CornerRadius="2.5" Margin="6,0" HorizontalAlignment="Right" />
+                                            </Grid>
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
                             </controls:SettingRow>
                             <controls:SettingRow Title="{local:Text settings.position.snap}" Hint="{local:Text settings.position.snap.hint}">
                                 <CheckBox x:Name="SnapToMiddleToggle" Click="AppearanceControl_OnChanged" />

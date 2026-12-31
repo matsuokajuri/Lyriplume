@@ -68,6 +68,22 @@ public sealed class ReadmeImages
     });
 
     [Fact]
+    public Task Vertical() => DrawAsync("en", async () =>
+    {
+        using var overlay = new Overlay(appearance: Appearance with { Vertical = true });
+        overlay.Window.Show();
+        await overlay.PlayAsync(Song, Ttml(
+            Line(1, "v1", "gamen ni fuwari ukabu", ("画面", .7), ("に", .3), ("ふわり", .8), ("浮かぶ", .9)),
+            Line(4, "v1", "tsukue no ue de kasanaru koe",
+                ("机", .6), ("の", .3), ("上", .5), ("で", .4), ("重なる", .9), ("声", 1.5))));
+        overlay.Seek(2.6);
+        await Ui.UntilAsync(() => overlay.Viewport.LineCount > 2, "the lyrics are shown");
+        await Task.Delay(900);
+        var content = (FrameworkElement)overlay.Window.Content;
+        Save(content, "vertical", new Rect(0, content.ActualHeight / 2 - 200, content.ActualWidth, 400));
+    });
+
+    [Fact]
     public Task DefaultFonts() => DrawAsync("zh-Hans", async () =>
     {
         foreach (var (name, text) in new[]

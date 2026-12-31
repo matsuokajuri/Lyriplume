@@ -315,6 +315,7 @@ public partial class SettingsWindow : Window
         ThemeModeBox.SelectedValue = _settings.ThemeMode;
         UiLanguageBox.SelectedValue = _settings.UiLanguage;
         SingleLineToggle.IsChecked = _settings.SingleLine;
+        VerticalToggle.IsChecked = _settings.Vertical;
         FollowAppleMusicToggle.IsChecked = _settings.FollowAppleMusic;
         SnapToMiddleToggle.IsChecked = _settings.SnapToMiddle;
         ShowPreviews();
@@ -450,6 +451,7 @@ public partial class SettingsWindow : Window
             StrokeColor = StrokeColorWell.Value,
             ShadowEnabled = ShadowToggle.IsChecked == true,
             SingleLine = SingleLineToggle.IsChecked == true,
+            Vertical = VerticalToggle.IsChecked == true,
             FollowAppleMusic = FollowAppleMusicToggle.IsChecked == true,
             SnapToMiddle = SnapToMiddleToggle.IsChecked == true,
             ThemeMode = ThemeModeBox.SelectedValue is ApplicationThemeMode themeMode

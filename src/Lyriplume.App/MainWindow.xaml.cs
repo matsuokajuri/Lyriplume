@@ -20,7 +20,8 @@ public partial class MainWindow : Window
     private const int WmHotkey = 0x0312;
     private const int ShowLyricsHotkeyId = 0x4C59;
     private const double ToolbarHeight = 40;
-    // Between the text or the buttons and the sides of the background.
+    private const double ToolbarThickness = 34;
+    // Between the text or the buttons and the ends of the background.
     private const double TextSideMargin = 28;
     private const double ToolbarSideMargin = 18;
 
@@ -28,7 +29,6 @@ public partial class MainWindow : Window
     private readonly LyricsCoordinator _coordinator;
     private readonly AppleMusicMediaUserTokenStore _appleMusicTokenStore;
     private readonly LyricsAppearanceSettingsStore _appearanceStore;
-    private readonly OverlayPlacementStore _placementStore;
     private readonly AutostartRegistration _autostart;
     private readonly LyricsPresetStore _presetStore;
     private readonly IAppleMusicWatcher _appleMusicWatcher;
@@ -83,7 +83,6 @@ public partial class MainWindow : Window
         _coordinator = services.Coordinator;
         _appleMusicTokenStore = services.TokenStore;
         _appearanceStore = services.AppearanceStore;
-        _placementStore = services.PlacementStore;
         _autostart = services.Autostart;
         _presetStore = services.PresetStore;
         _appleMusicWatcher = services.AppleMusicWatcher;
@@ -93,9 +92,10 @@ public partial class MainWindow : Window
         InitializeComponent();
         LyricsViewport.PlaybackPositionSource = _coordinator.GetLyricsPosition;
         _appearance = _appearanceStore.Load();
-        _placement = _placementStore.Load(_appearanceStore.LoadFormerOverlayWidth);
-        LyricsViewport.ShownWidthChanged += (_, _) => UpdateBackgroundWidth();
-        Toolbar.SizeChanged += (_, _) => UpdateBackgroundWidth();
+        _placement = LoadPlacement();
+        LyricsViewport.ShownWidthChanged += (_, _) => UpdateBackgroundLength();
+        Toolbar.SizeChanged += (_, _) => UpdateBackgroundLength();
+        ArrangeOverlay();
         LyricsViewport.ApplyAppearance(_appearance);
         if (_waitsForMusic)
         {
@@ -720,6 +720,12 @@ public partial class MainWindow : Window
             RebuildDisplayedLyrics();
         }
 
+        if (previous.Vertical != _appearance.Vertical)
+        {
+            _placement = LoadPlacement();
+            ArrangeOverlay();
+        }
+
         LyricsViewport.ApplyAppearance(_appearance);
         PlaceOverlay();
         UpdateFuriganaButtonState();
@@ -761,7 +767,7 @@ public partial class MainWindow : Window
     {
         var settings = _appearance.WithLookOf(preset.Look);
         _placement = preset.Placement;
-        _placementStore.Save(_placement);
+        PlacementStore(settings.Vertical).Save(_placement);
         _settingsWindow?.UpdateSettings(settings);
         ApplySettings(settings);
     }
@@ -1124,7 +1130,8 @@ public partial class MainWindow : Window
     /// Puts the overlay where the user left it, if that is still on a screen. The
     /// window is as wide as the screen and stays so: one that changed its size with
     /// every line would flicker. Its center is the same for all lines of a song, far
-    /// enough from the sides of the screen for the widest one.
+    /// enough from the sides of the screen for the widest one. For vertical lyrics, all
+    /// this is turned: the window is as high as the screen.
     /// </summary>
     private void PlaceOverlay(bool glide = false)
     {
@@ -1133,20 +1140,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        var screens = _services.GetScreens(this);
+        var screens = Screens;
         var height = OverlayHeight;
         var spot = OverlayPlacement.Resolve(
             _placement,
-            BackgroundWidth(LyricsViewport.WidestLine),
+            BackgroundLength(LyricsViewport.WidestLine),
             height,
             screens.Screens,
             screens.PrimaryWorkArea);
         var (left, top) = (Left, Top);
         StopGliding();
-        Height = height;
-        Width = spot.AvailableWidth;
-        Left = spot.Center - spot.AvailableWidth / 2;
-        Top = spot.Bottom - height;
+        var start = spot.Center - spot.AvailableWidth / 2;
+        (Width, Height, Left, Top) = IsVertical
+            ? (height, spot.AvailableWidth, spot.Bottom - height, start)
+            : (spot.AvailableWidth, height, start, spot.Bottom - height);
         if (glide && SystemParameters.ClientAreaAnimation)
         {
             Glide(LeftProperty, left, Left);
@@ -1154,7 +1161,69 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool IsVertical => _appearance.Vertical;
+
+    /// <summary>In the direction in which the lines follow each other: the width for
+    /// vertical lyrics.</summary>
     private double OverlayHeight => ToolbarHeight + LyricsViewport.PreferredViewportHeight;
+
+    /// <summary>The screens as <see cref="OverlayPlacement"/> needs them.</summary>
+    private ScreenLayout Screens => IsVertical ? _services.GetScreens(this).Turned : _services.GetScreens(this);
+
+    private OverlayPlacementStore PlacementStore(bool isVertical) =>
+        isVertical ? _services.VerticalPlacementStore : _services.PlacementStore;
+
+    private OverlayPlacement? LoadPlacement() =>
+        PlacementStore(IsVertical).Load(_appearanceStore.LoadFormerOverlayWidth);
+
+    private void SavePlacement(OverlayPlacement? placement)
+    {
+        _placement = placement;
+        PlacementStore(IsVertical).Save(placement);
+    }
+
+    /// <summary>Puts the buttons above horizontal lyrics, or to the right of vertical ones.
+    /// </summary>
+    private void ArrangeOverlay()
+    {
+        var isVertical = IsVertical;
+        ToolbarRow.Height = new GridLength(isVertical ? 0 : ToolbarHeight);
+        ToolbarColumn.Width = new GridLength(isVertical ? ToolbarHeight : 0);
+        OverlayPanel.Margin = Turn(18, 5, 18, 8);
+        HoverBackground.Margin = Turn(0, 4, 0, 4);
+        Place(HoverBackground, System.Windows.HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
+        HoverBackground.ClearValue(isVertical ? WidthProperty : HeightProperty);
+        System.Windows.Controls.Grid.SetRow(Toolbar, isVertical ? 1 : 0);
+        System.Windows.Controls.Grid.SetColumn(Toolbar, isVertical ? 1 : 0);
+        Toolbar.Margin = Turn(0, 6, 0, 0);
+        Toolbar.Padding = Turn(5, 0, 5, 0);
+        Place(Toolbar, System.Windows.HorizontalAlignment.Right, VerticalAlignment.Top);
+        (Toolbar.Width, Toolbar.Height) = isVertical ? (ToolbarThickness, double.NaN) : (double.NaN, ToolbarThickness);
+        ToolbarPanel.Orientation = isVertical
+            ? System.Windows.Controls.Orientation.Vertical
+            : System.Windows.Controls.Orientation.Horizontal;
+        foreach (var divider in ToolbarPanel.Children.OfType<System.Windows.Controls.Border>())
+        {
+            (divider.Width, divider.Height) = isVertical ? (16, 1) : (1, 16);
+            divider.Margin = Turn(6, 0, 6, 0);
+        }
+
+        (OffsetIndicator.Width, OffsetIndicator.MinWidth) = isVertical ? (32, 0) : (double.NaN, 48);
+        OffsetIndicator.ContentTemplate = isVertical ? (DataTemplate)FindResource("NarrowText") : null;
+        UnlockButton.Margin = Turn(0, 9, 0, 0);
+        Place(UnlockButton, System.Windows.HorizontalAlignment.Right, VerticalAlignment.Top);
+        UpdateBackgroundLength();
+
+        // By a quarter to the right, like the lyrics.
+        Thickness Turn(double left, double top, double right, double bottom) =>
+            isVertical ? new Thickness(bottom, left, top, right) : new Thickness(left, top, right, bottom);
+
+        // In the middle of the line, and at its upper side.
+        void Place(FrameworkElement element, System.Windows.HorizontalAlignment right, VerticalAlignment top) =>
+            (element.HorizontalAlignment, element.VerticalAlignment) = isVertical
+                ? (right, VerticalAlignment.Center)
+                : (System.Windows.HorizontalAlignment.Center, top);
+    }
 
     private void Glide(DependencyProperty property, double from, double to)
     {
@@ -1176,22 +1245,21 @@ public partial class MainWindow : Window
 
     private void MoveOverlay(Func<double, ScreenLayout, OverlayPlacement> move)
     {
-        _placement = move(OverlayHeight, _services.GetScreens(this));
-        _placementStore.Save(_placement);
+        SavePlacement(move(OverlayHeight, Screens));
         PlaceOverlay(glide: true);
         UpdatePresets();
     }
 
-    private void UpdateBackgroundWidth() => HoverBackground.Width = BackgroundWidth(LyricsViewport.ShownWidth);
+    private void UpdateBackgroundLength() => HoverBackground.SetValue(
+        IsVertical ? HeightProperty : WidthProperty, BackgroundLength(LyricsViewport.ShownWidth));
 
-    private double BackgroundWidth(double textWidth) => Math.Max(
-        textWidth + 2 * TextSideMargin,
-        Toolbar.ActualWidth + 2 * ToolbarSideMargin);
+    private double BackgroundLength(double textLength) => Math.Max(
+        textLength + 2 * TextSideMargin,
+        (IsVertical ? Toolbar.ActualHeight : Toolbar.ActualWidth) + 2 * ToolbarSideMargin);
 
     private void ResetPosition()
     {
-        _placement = null;
-        _placementStore.Save(null);
+        SavePlacement(null);
         PlaceOverlay(glide: true);
         UpdatePresets();
     }
@@ -1282,8 +1350,8 @@ public partial class MainWindow : Window
         }
 
         _drag = new OverlayDrag(
-            ActualHeight,
-            _services.GetScreens(this).Screens,
+            IsVertical ? ActualWidth : ActualHeight,
+            Screens.Screens,
             _appearance.SnapToMiddle,
             SystemParameters.ClientAreaAnimation);
         _dragStart = CursorPosition();
@@ -1301,18 +1369,22 @@ public partial class MainWindow : Window
         _lastDragStep = now;
         var pointer = CursorPosition();
         var scale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
-        var halfWidth = (_draggedFrom.Right - _draggedFrom.Left) / 2d;
+        var width = _draggedFrom.Right - _draggedFrom.Left;
         var height = _draggedFrom.Bottom - _draggedFrom.Top;
-        var place = _drag!.Move(
-            (_draggedFrom.Left + halfWidth + pointer.X - _dragStart.X) / scale,
-            (_draggedFrom.Bottom + pointer.Y - _dragStart.Y) / scale,
-            elapsed);
+        var right = _draggedFrom.Right + pointer.X - _dragStart.X;
+        var bottom = _draggedFrom.Bottom + pointer.Y - _dragStart.Y;
+        var place = IsVertical
+            ? _drag!.Move((bottom - height / 2d) / scale, right / scale, elapsed)
+            : _drag!.Move((right - width / 2d) / scale, bottom / scale, elapsed);
+        var (left, top) = IsVertical
+            ? (place.Bottom * scale - width, place.Center * scale - height / 2d)
+            : (place.Center * scale - width / 2d, place.Bottom * scale - height);
         const uint noSizeNoOrderNoActivation = 0x0015;
         SetWindowPos(
             new WindowInteropHelper(this).Handle,
             IntPtr.Zero,
-            (int)Math.Round(place.Center * scale - halfWidth),
-            (int)Math.Round(place.Bottom * scale) - height,
+            (int)Math.Round(left),
+            (int)Math.Round(top),
             0,
             0,
             noSizeNoOrderNoActivation);
@@ -1336,8 +1408,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _placement = drag.Drop();
-        _placementStore.Save(_placement);
+        SavePlacement(drag.Drop());
         PlaceOverlay(glide: true);
         UpdatePresets();
     }
@@ -1400,8 +1471,11 @@ public partial class MainWindow : Window
 
         var cursor = Forms.Cursor.Position;
         var point = PointFromScreen(new System.Windows.Point(cursor.X, cursor.Y));
-        var isInside = Math.Abs(point.X - ActualWidth / 2) < HoverBackground.ActualWidth / 2
-            && point.Y >= 0 && point.Y < ActualHeight;
+        var isInside = IsVertical
+            ? Math.Abs(point.Y - ActualHeight / 2) < HoverBackground.ActualHeight / 2
+                && point.X >= 0 && point.X < ActualWidth
+            : Math.Abs(point.X - ActualWidth / 2) < HoverBackground.ActualWidth / 2
+                && point.Y >= 0 && point.Y < ActualHeight;
         UnlockButton.Visibility = isInside ? Visibility.Visible : Visibility.Collapsed;
         if (!isInside)
         {

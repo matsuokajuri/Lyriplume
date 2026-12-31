@@ -29,6 +29,8 @@ public sealed record LyricsDisplayLine(
 /// shows up to two of them, one per row, or only one if the user prefers that. Each line moves to its row on its own, so
 /// that while two voices sing, one row can change without the other. Text is never
 /// replaced while an animation is running.
+/// Vertical lyrics are the same, turned by a quarter to the right: the upper row is the
+/// right column then. Everything in here is named as for horizontal ones.
 /// </summary>
 public sealed class RetainedLyricsControl : Grid
 {
@@ -87,6 +89,7 @@ public sealed class RetainedLyricsControl : Grid
         Children.Add(_lineCanvas);
         SizeChanged += (_, _) =>
         {
+            TurnCanvas();
             UpdateLineWidths();
             UpdateShownWidth(false);
             UpdateClip();
@@ -106,7 +109,13 @@ public sealed class RetainedLyricsControl : Grid
     /// </summary>
     public Func<TimeSpan>? PlaybackPositionSource { get; set; }
 
-    /// <summary>The width of the lines on screen. It follows them while they move.</summary>
+    private bool IsVertical => _appearance.Vertical;
+
+    /// <summary>The room for a line, from its beginning to its end.</summary>
+    private double LineRoom => IsVertical ? ActualHeight : ActualWidth;
+
+    /// <summary>The width of the lines on screen (the height of vertical ones). It follows
+    /// them while they move.</summary>
     public double ShownWidth => _widthSpring.CurrentPosition;
 
     public event EventHandler? ShownWidthChanged;
@@ -119,6 +128,7 @@ public sealed class RetainedLyricsControl : Grid
     // Without a next line, its size does not matter.
     private double LargestScale => _appearance.SingleLine ? 1 : Math.Max(1, _futureLineScale);
 
+    /// <summary>For vertical lyrics this is the width.</summary>
     public double PreferredViewportHeight =>
         _lineSlotHeight * (_appearance.SingleLine ? 1 : 2)
         + DefaultViewportBottomPadding
@@ -151,7 +161,8 @@ public sealed class RetainedLyricsControl : Grid
             ? new DropShadowEffect
             {
                 Color = Colors.Black,
-                Direction = 315,
+                // To the lower right on the screen, whichever way the text runs.
+                Direction = settings.Vertical ? 45 : 315,
                 BlurRadius = 8,
                 ShadowDepth = 4,
                 Opacity = 0.4,
@@ -179,6 +190,8 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         UpdateLineLayout();
+        TurnCanvas();
+        UpdateLineWidths();
         UpdateClip();
         ApplyCurrentVisualState();
     }
@@ -186,8 +199,14 @@ public sealed class RetainedLyricsControl : Grid
     private void UpdateClip()
     {
         var room = _currentFontSize * GlowRoom;
-        Clip = new RectangleGeometry(new Rect(0, -room, ActualWidth, ActualHeight + room));
+        Clip = new RectangleGeometry(IsVertical
+            ? new Rect(0, 0, ActualWidth + room, ActualHeight)
+            : new Rect(0, -room, ActualWidth, ActualHeight + room));
     }
+
+    private void TurnCanvas() => _lineCanvas.RenderTransform = IsVertical
+        ? new MatrixTransform(0, 1, -1, 0, ActualWidth, 0)
+        : Transform.Identity;
 
     public void SetLines(IEnumerable<LyricsDisplayLine> lines)
     {
@@ -303,7 +322,7 @@ public sealed class RetainedLyricsControl : Grid
         double WidthOf(int index)
         {
             var visual = _lines[index];
-            var available = ActualWidth > 0 ? Math.Max(0, ActualWidth - 2 * TextMargin) : double.PositiveInfinity;
+            var available = LineRoom > 0 ? Math.Max(0, LineRoom - 2 * TextMargin) : double.PositiveInfinity;
             return Math.Min(visual.Highlight.NaturalWidth, available) * TargetScale(visual.Placement);
         }
     }
@@ -633,6 +652,7 @@ public sealed class RetainedLyricsControl : Grid
         MediaBrush baseBrush,
         LyricsLanguage language)
     {
+        text.IsVertical = IsVertical;
         text.FontSize = _currentFontSize;
         text.FontFamily = ResolveFontFamily(language);
         text.TextCulture = ResolveCulture(language);
@@ -741,7 +761,7 @@ public sealed class RetainedLyricsControl : Grid
         _lineCanvas.Width = Math.Max(0, ActualWidth);
         foreach (var visual in _lines)
         {
-            visual.Container.Width = Math.Max(0, ActualWidth);
+            visual.Container.Width = LineRoom;
         }
     }
 

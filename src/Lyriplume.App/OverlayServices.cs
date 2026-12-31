@@ -7,6 +7,9 @@ namespace Lyriplume.App;
 
 internal sealed record ScreenLayout(IReadOnlyList<OverlayScreen> Screens, ScreenArea PrimaryWorkArea)
 {
+    /// <summary>For vertical lyrics, see <see cref="OverlayPlacement"/>.</summary>
+    public ScreenLayout Turned => new(Screens.Select(screen => screen.Turned).ToArray(), PrimaryWorkArea.Turned);
+
     public static ScreenLayout OfSystem(Window window)
     {
         // The process is system DPI aware, so one factor converts every screen.
@@ -33,6 +36,9 @@ internal sealed class OverlayServices
     public required AppleMusicMediaUserTokenStore TokenStore { get; init; }
     public required LyricsAppearanceSettingsStore AppearanceStore { get; init; }
     public required OverlayPlacementStore PlacementStore { get; init; }
+
+    /// <summary>Vertical lyrics have a place of their own.</summary>
+    public required OverlayPlacementStore VerticalPlacementStore { get; init; }
     public required AutostartRegistration Autostart { get; init; }
     public required LyricsPresetStore PresetStore { get; init; }
     public required IAppleMusicWatcher AppleMusicWatcher { get; init; }
@@ -61,6 +67,7 @@ internal sealed class OverlayServices
             TokenStore = new AppleMusicMediaUserTokenStore(),
             AppearanceStore = new LyricsAppearanceSettingsStore(),
             PlacementStore = new OverlayPlacementStore(),
+            VerticalPlacementStore = new OverlayPlacementStore(UserData.PathOf("placement-vertical.json")),
             Autostart = new AutostartRegistration(),
             PresetStore = new LyricsPresetStore(),
             AppleMusicWatcher = new AppleMusicWatcher(),
