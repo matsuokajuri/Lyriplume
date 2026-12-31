@@ -69,12 +69,12 @@ public sealed class KaraokeTextControlTests
         control.IsVertical = true;
         control.FontFamily = LyricsFonts.Create(LyricsFonts.Included);
         control.TextCulture = CultureInfo.GetCultureInfo(culture);
-        Assert.Equal(64, control.NaturalWidth, 1);
         var pixels = await DrawAsync(control);
-        // Two squares of 32; the second one, lying on its side: up is to the right.
-        var character = InkOf(pixels, 328, 360);
-        var mark = InkOf(pixels, 361, 392);
-        var (down, right) = (mark.X + mark.Width / 2 - 360, (character.Top + character.Bottom - mark.Top - mark.Bottom) / 2);
+        // Two squares of 32 with a little space around, lying on their side: up is to the
+        // right.
+        var character = InkOf(pixels, 323, 360);
+        var mark = InkOf(pixels, 361, 397);
+        var (down, right) = (mark.X + mark.Width / 2 - 361.3, (character.Top + character.Bottom - mark.Top - mark.Bottom) / 2);
         if (moves)
         {
             Assert.InRange(down, 3, 11);
@@ -91,6 +91,7 @@ public sealed class KaraokeTextControlTests
     public Task AVerticalLineIsAsLongAsItsCharacters() => Ui.RunAsync(() =>
     {
         // Korean letters are narrower than high; Latin ones lie on their side.
+        const double space = 0.08 * 32;
         double Length(string text, bool isVertical)
         {
             var control = Control(text);
@@ -98,9 +99,9 @@ public sealed class KaraokeTextControlTests
             return control.NaturalWidth;
         }
 
-        Assert.Equal(5 * 32, Length("노래か、っ", true), 1);
-        Assert.Equal(Length("Hello world", false), Length("Hello world", true), 1);
-        Assert.Equal(32 + Length("Hello", false), Length("Hello歌", true), 1);
+        Assert.Equal(5 * (32 + space), Length("노래か、っ", true), 1);
+        Assert.Equal(Length("Hello world", false) + space, Length("Hello world", true), 1);
+        Assert.Equal(32 + Length("Hello", false) + 2 * space, Length("Hello歌", true), 1);
     });
 
     [Fact]

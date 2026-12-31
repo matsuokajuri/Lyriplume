@@ -723,6 +723,10 @@ public partial class MainWindow : Window
         if (previous.Vertical != _appearance.Vertical)
         {
             _placement = LoadPlacement();
+        }
+
+        if ((previous.Vertical, previous.IsMirrored) != (_appearance.Vertical, _appearance.IsMirrored))
+        {
             ArrangeOverlay();
         }
 
@@ -1182,22 +1186,25 @@ public partial class MainWindow : Window
         PlacementStore(IsVertical).Save(placement);
     }
 
-    /// <summary>Puts the buttons above horizontal lyrics, or to the right of vertical ones.
-    /// </summary>
+    /// <summary>Puts the buttons above horizontal lyrics. With vertical ones they are at the
+    /// side of the current line.</summary>
     private void ArrangeOverlay()
     {
         var isVertical = IsVertical;
+        var isMirrored = _appearance.IsMirrored;
+        var side = isMirrored ? System.Windows.HorizontalAlignment.Left : System.Windows.HorizontalAlignment.Right;
         ToolbarRow.Height = new GridLength(isVertical ? 0 : ToolbarHeight);
-        ToolbarColumn.Width = new GridLength(isVertical ? ToolbarHeight : 0);
+        LeftToolbarColumn.Width = new GridLength(isMirrored ? ToolbarHeight : 0);
+        RightToolbarColumn.Width = new GridLength(isVertical && !isMirrored ? ToolbarHeight : 0);
         OverlayPanel.Margin = Turn(18, 5, 18, 8);
         HoverBackground.Margin = Turn(0, 4, 0, 4);
         Place(HoverBackground, System.Windows.HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
         HoverBackground.ClearValue(isVertical ? WidthProperty : HeightProperty);
         System.Windows.Controls.Grid.SetRow(Toolbar, isVertical ? 1 : 0);
-        System.Windows.Controls.Grid.SetColumn(Toolbar, isVertical ? 1 : 0);
+        System.Windows.Controls.Grid.SetColumn(Toolbar, isMirrored ? 0 : isVertical ? 2 : 1);
         Toolbar.Margin = Turn(0, 6, 0, 0);
         Toolbar.Padding = Turn(5, 0, 5, 0);
-        Place(Toolbar, System.Windows.HorizontalAlignment.Right, VerticalAlignment.Top);
+        Place(Toolbar, side, VerticalAlignment.Top);
         (Toolbar.Width, Toolbar.Height) = isVertical ? (ToolbarThickness, double.NaN) : (double.NaN, ToolbarThickness);
         ToolbarPanel.Orientation = isVertical
             ? System.Windows.Controls.Orientation.Vertical
@@ -1211,17 +1218,19 @@ public partial class MainWindow : Window
         (OffsetIndicator.Width, OffsetIndicator.MinWidth) = isVertical ? (32, 0) : (double.NaN, 48);
         OffsetIndicator.ContentTemplate = isVertical ? (DataTemplate)FindResource("NarrowText") : null;
         UnlockButton.Margin = Turn(0, 9, 0, 0);
-        Place(UnlockButton, System.Windows.HorizontalAlignment.Right, VerticalAlignment.Top);
+        Place(UnlockButton, side, VerticalAlignment.Top);
         UpdateBackgroundLength();
 
         // By a quarter to the right, like the lyrics.
         Thickness Turn(double left, double top, double right, double bottom) =>
-            isVertical ? new Thickness(bottom, left, top, right) : new Thickness(left, top, right, bottom);
+            isMirrored ? new Thickness(top, left, bottom, right)
+            : isVertical ? new Thickness(bottom, left, top, right)
+            : new Thickness(left, top, right, bottom);
 
         // In the middle of the line, and at its upper side.
-        void Place(FrameworkElement element, System.Windows.HorizontalAlignment right, VerticalAlignment top) =>
+        void Place(FrameworkElement element, System.Windows.HorizontalAlignment across, VerticalAlignment top) =>
             (element.HorizontalAlignment, element.VerticalAlignment) = isVertical
-                ? (right, VerticalAlignment.Center)
+                ? (across, VerticalAlignment.Center)
                 : (System.Windows.HorizontalAlignment.Center, top);
     }
 
@@ -1469,7 +1478,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var cursor = Forms.Cursor.Position;
+        var cursor = CursorPosition();
         var point = PointFromScreen(new System.Windows.Point(cursor.X, cursor.Y));
         var isInside = IsVertical
             ? Math.Abs(point.Y - ActualHeight / 2) < HoverBackground.ActualHeight / 2

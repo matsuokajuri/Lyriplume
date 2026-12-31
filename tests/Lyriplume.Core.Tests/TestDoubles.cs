@@ -104,6 +104,19 @@ internal sealed class CoordinatorFixture : IDisposable
         };
     }
 
+    /// <summary>Closes the connections kept for a database, so that it can be deleted. Only
+    /// those: other tests run at the same time.</summary>
+    public static void ReleaseDatabase(string path)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+            new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadWriteCreate
+            }.ToString());
+        Microsoft.Data.Sqlite.SqliteConnection.ClearPool(connection);
+    }
+
     public LyricsPreferenceStore Store { get; }
     public LyricsProviderAggregator Providers { get; }
     public LyricsCoordinator Coordinator { get; }
@@ -112,7 +125,7 @@ internal sealed class CoordinatorFixture : IDisposable
     public void Dispose()
     {
         Coordinator.Dispose();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        ReleaseDatabase(_databasePath);
         foreach (var suffix in new[] { "", "-wal", "-shm" })
         {
             try

@@ -26,6 +26,9 @@ public sealed class KaraokeTextControl : FrameworkElement
     private const double RubyFontScale = 0.42;
     // Space between furigana and kanji as seen, relative to the font size.
     private const double RubyGapRatio = 0.2;
+    // Vertical characters stand on top of each other with their full height; without this
+    // they look closer than side by side. The small furigana stay together.
+    private const double VerticalSpacing = 0.08;
     // Soft edge of the word-by-word fill, relative to the font size.
     private const double RevealFeatherRatio = 0.35;
     // The fill goes this far past a word where there is room, as slanted letters and
@@ -763,7 +766,7 @@ public sealed class KaraokeTextControl : FrameworkElement
 
     private LineText CreateLineText(string text, Typeface typeface, double fontSize, double pixelsPerDip) =>
         LineText.Create(
-            text, IsVertical, TextCulture, part => CreateFormattedText(part, typeface, fontSize, pixelsPerDip));
+            text, IsVertical, fontSize < FontSize ? 0 : VerticalSpacing, TextCulture, part => CreateFormattedText(part, typeface, fontSize, pixelsPerDip));
 
     private FormattedText CreateFormattedText(
         string text,

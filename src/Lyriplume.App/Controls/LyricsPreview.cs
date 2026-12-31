@@ -94,7 +94,7 @@ public sealed class LyricsPreview : Border
     {
         // The control keeps room below the lines; the picture looks best without.
         (_lyrics.Width, _lyrics.Height, Child.RenderTransform) = _appearance.Vertical
-            ? (_lyrics.PreferredViewportHeight, _lyrics.WidestLine + 48, new TranslateTransform(-5, 0))
+            ? (_lyrics.PreferredViewportHeight, _lyrics.WidestLine + 48, new TranslateTransform(_appearance.IsMirrored ? 5 : -5, 0))
             : (560, _lyrics.PreferredViewportHeight, new TranslateTransform(0, 13));
     }
 

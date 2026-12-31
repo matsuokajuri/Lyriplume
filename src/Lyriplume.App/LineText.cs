@@ -32,8 +32,11 @@ internal abstract class LineText(string text, Func<string, FormattedText> create
 
     protected FormattedText Create(string part) => create(part);
 
-    public static LineText Create(string text, bool isVertical, CultureInfo culture, Func<string, FormattedText> create) =>
-        isVertical ? new Vertical(text, culture, create) : new Horizontal(text, create);
+    /// <param name="spacing">Between the characters of a vertical line, relative to their
+    /// size.</param>
+    public static LineText Create(
+        string text, bool isVertical, double spacing, CultureInfo culture, Func<string, FormattedText> create) =>
+        isVertical ? new Vertical(text, spacing, culture, create) : new Horizontal(text, create);
 
     private sealed class Horizontal(string text, Func<string, FormattedText> create) : LineText(text, create)
     {
@@ -69,13 +72,15 @@ internal abstract class LineText(string text, Func<string, FormattedText> create
         private readonly double _size;
         private readonly bool _isChinese;
 
-        /// <param name="Text">An upright character, or a run of those on their side.</param>
+        /// <param name="Text">An upright character, or a run of those on their side. It is in
+        /// the middle, with half of the spacing on each side.</param>
         private sealed record Cell(int Start, FormattedText Text, int Length, VerticalForm Form, double Left, double Width)
         {
             public int End => Start + Length;
+            public double TextLeft => Left + (Width - Text.WidthIncludingTrailingWhitespace) / 2;
         }
 
-        public Vertical(string text, CultureInfo culture, Func<string, FormattedText> create) : base(text, create)
+        public Vertical(string text, double spacing, CultureInfo culture, Func<string, FormattedText> create) : base(text, create)
         {
             // An ideograph is as wide as the font is high.
             _size = create(Ideograph).WidthIncludingTrailingWhitespace;
@@ -93,6 +98,8 @@ internal abstract class LineText(string text, Func<string, FormattedText> create
 
                 var part = create(text[start..end]);
                 var width = IsUpright(form) ? _size : part.WidthIncludingTrailingWhitespace;
+                // The dots of an omission go on at the same distance.
+                width += form == VerticalForm.SidewaysCentered ? 0 : spacing * _size;
                 _cells.Add(new Cell(start, part, end - start, form, left, width));
                 left += width;
                 start = end;
@@ -145,7 +152,7 @@ internal abstract class LineText(string text, Func<string, FormattedText> create
                 var (cellLeft, cellRight) = (left + cell.Left, left + cell.Left + cell.Width);
                 if (end - start < cell.Length)
                 {
-                    if (cell.Text.BuildHighlightGeometry(new Point(cellLeft, 0), start - cell.Start, end - start)?.Bounds
+                    if (cell.Text.BuildHighlightGeometry(new Point(left + cell.TextLeft, 0), start - cell.Start, end - start)?.Bounds
                         is not { IsEmpty: false } bounds)
                     {
                         continue;
@@ -163,7 +170,7 @@ internal abstract class LineText(string text, Func<string, FormattedText> create
         private Geometry BuildPart(Cell cell, Point origin, int start, int end)
         {
             var part = Create(Text[start..end]);
-            var left = Extent(origin.X, start, end - start)?.Left ?? origin.X + cell.Left;
+            var left = Extent(origin.X, start, end - start)?.Left ?? origin.X + cell.TextLeft;
             return part.BuildGeometry(new Point(left, origin.Y + Baseline - part.Baseline));
         }
 
@@ -171,9 +178,7 @@ internal abstract class LineText(string text, Func<string, FormattedText> create
         {
             var center = new Point(
                 origin.X + cell.Left + cell.Width / 2, origin.Y + Baseline - MiddleRatio * _size);
-            var place = new Point(
-                center.X - cell.Text.WidthIncludingTrailingWhitespace / 2,
-                origin.Y + Baseline - cell.Text.Baseline);
+            var place = new Point(origin.X + cell.TextLeft, origin.Y + Baseline - cell.Text.Baseline);
             var letters = _isChinese && cell.Form is (VerticalForm.Comma or VerticalForm.UprightCentered)
                 ? BuildMark(cell, place)
                 : cell.Text.BuildGeometry(place);

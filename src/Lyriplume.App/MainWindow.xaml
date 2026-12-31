@@ -115,12 +115,14 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LeftToolbarColumn" Width="0" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="ToolbarColumn" Width="0" />
+                <ColumnDefinition x:Name="RightToolbarColumn" Width="0" />
             </Grid.ColumnDefinitions>
 
             <local:RetainedLyricsControl x:Name="LyricsViewport"
-                                         Grid.Row="1" />
+                                         Grid.Row="1"
+                                         Grid.Column="1" />
 
             <Border x:Name="Toolbar"
                     Height="34"

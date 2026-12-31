@@ -13,6 +13,15 @@ public enum ApplicationThemeMode
     Dark
 }
 
+/// <summary>The way vertical lyrics move when a line has been sung.</summary>
+public enum VerticalScrollDirection
+{
+    /// <summary>The next line is to the left of the current one.</summary>
+    LeftToRight,
+    /// <summary>The next line is to the right of it.</summary>
+    RightToLeft
+}
+
 public sealed record LyricsAppearanceSettings
 {
     private const string DefaultCurrentColor = "#FF3B82F6";
@@ -43,8 +52,9 @@ public sealed record LyricsAppearanceSettings
     /// <summary>Only the line being sung, without the next one below it.</summary>
     public bool SingleLine { get; init; }
 
-    /// <summary>Lines run from top to bottom, the next one to the left of the current one.</summary>
+    /// <summary>Lines run from top to bottom.</summary>
     public bool Vertical { get; init; }
+    public VerticalScrollDirection VerticalScroll { get; init; }
     public bool StrokeEnabled { get; init; }
     public double StrokeThickness { get; init; } = 0.6;
     public string StrokeColor { get; init; } = DefaultStrokeColor;
@@ -86,6 +96,7 @@ public sealed record LyricsAppearanceSettings
             ThemeMode = Enum.IsDefined(typeof(ApplicationThemeMode), ThemeMode)
                 ? ThemeMode
                 : ApplicationThemeMode.System,
+            VerticalScroll = Enum.IsDefined(VerticalScroll) ? VerticalScroll : VerticalScrollDirection.LeftToRight,
             UiLanguage = UiText.NormalizeSetting(UiLanguage),
             ChineseConversionMode = Enum.IsDefined(
                 typeof(ChineseLyricsConversionMode),
@@ -108,6 +119,10 @@ public sealed record LyricsAppearanceSettings
             StrokeColor = NormalizeColor(StrokeColor, DefaultStrokeColor)
         };
     }
+
+    /// <summary>Vertical, with everything but the readings the other way round: the
+    /// current line at the left.</summary>
+    internal bool IsMirrored => Vertical && VerticalScroll == VerticalScrollDirection.RightToLeft;
 
     public string GetFontFamily(LyricsLanguage language) => language switch
     {

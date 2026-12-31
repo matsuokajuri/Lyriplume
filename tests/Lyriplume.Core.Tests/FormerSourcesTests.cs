@@ -72,7 +72,7 @@ public sealed class FormerSourcesTests
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            CoordinatorFixture.ReleaseDatabase(Path.Combine(folder, "lyrics.db"));
             Directory.Delete(folder, recursive: true);
         }
     }

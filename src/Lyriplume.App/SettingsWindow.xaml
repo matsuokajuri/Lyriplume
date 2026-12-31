@@ -404,6 +404,10 @@
                             <controls:SettingRow Title="{local:Text settings.vertical}" Hint="{local:Text settings.vertical.hint}">
                                 <CheckBox x:Name="VerticalToggle" Click="AppearanceControl_OnChanged" />
                             </controls:SettingRow>
+                            <controls:SettingRow Title="{local:Text settings.verticalScroll}" Hint="{local:Text settings.verticalScroll.hint}"
+                                                 IsEnabled="{Binding IsChecked, ElementName=VerticalToggle}">
+                                <ComboBox x:Name="VerticalScrollBox" SelectionChanged="AppearanceControl_OnChanged" />
+                            </controls:SettingRow>
                             <controls:SettingRow Title="{local:Text settings.singleLine}" Hint="{local:Text settings.singleLine.hint}">
                                 <CheckBox x:Name="SingleLineToggle" Click="AppearanceControl_OnChanged" />
                             </controls:SettingRow>

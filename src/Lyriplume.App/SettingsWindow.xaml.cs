@@ -43,6 +43,9 @@ public partial class SettingsWindow : Window
             new(ChineseLyricsConversionMode.Unchanged, "settings.conversion.unchanged"),
             new(ChineseLyricsConversionMode.Simplified, "settings.conversion.simplified"),
             new(ChineseLyricsConversionMode.Traditional, "settings.conversion.traditional"));
+        SetOptions(VerticalScrollBox,
+            new(VerticalScrollDirection.LeftToRight, "settings.verticalScroll.leftToRight"),
+            new(VerticalScrollDirection.RightToLeft, "settings.verticalScroll.rightToLeft"));
         // Languages are named in themselves, whatever the one in use.
         SetOptions(UiLanguageBox,
             [new(UiText.FollowWindows, "settings.followWindows"),
@@ -316,6 +319,7 @@ public partial class SettingsWindow : Window
         UiLanguageBox.SelectedValue = _settings.UiLanguage;
         SingleLineToggle.IsChecked = _settings.SingleLine;
         VerticalToggle.IsChecked = _settings.Vertical;
+        VerticalScrollBox.SelectedValue = _settings.VerticalScroll;
         FollowAppleMusicToggle.IsChecked = _settings.FollowAppleMusic;
         SnapToMiddleToggle.IsChecked = _settings.SnapToMiddle;
         ShowPreviews();
@@ -452,6 +456,9 @@ public partial class SettingsWindow : Window
             ShadowEnabled = ShadowToggle.IsChecked == true,
             SingleLine = SingleLineToggle.IsChecked == true,
             Vertical = VerticalToggle.IsChecked == true,
+            VerticalScroll = VerticalScrollBox.SelectedValue is VerticalScrollDirection direction
+                ? direction
+                : _settings.VerticalScroll,
             FollowAppleMusic = FollowAppleMusicToggle.IsChecked == true,
             SnapToMiddle = SnapToMiddleToggle.IsChecked == true,
             ThemeMode = ThemeModeBox.SelectedValue is ApplicationThemeMode themeMode
@@ -527,7 +534,7 @@ public partial class SettingsWindow : Window
 
     private void OnLanguageChanged(object? sender, PropertyChangedEventArgs e)
     {
-        foreach (var option in new[] { ChineseConversionBox, UiLanguageBox }
+        foreach (var option in new[] { ChineseConversionBox, VerticalScrollBox, UiLanguageBox }
             .SelectMany(comboBox => comboBox.ItemsSource.Cast<Option>()))
         {
             option.Refresh();

@@ -30,7 +30,8 @@ public sealed record LyricsDisplayLine(
 /// that while two voices sing, one row can change without the other. Text is never
 /// replaced while an animation is running.
 /// Vertical lyrics are the same, turned by a quarter to the right: the upper row is the
-/// right column then. Everything in here is named as for horizontal ones.
+/// right column then, or the left one if they are mirrored. Everything in here is named
+/// as for horizontal ones.
 /// </summary>
 public sealed class RetainedLyricsControl : Grid
 {
@@ -130,7 +131,7 @@ public sealed class RetainedLyricsControl : Grid
 
     /// <summary>For vertical lyrics this is the width.</summary>
     public double PreferredViewportHeight =>
-        _lineSlotHeight * (_appearance.SingleLine ? 1 : 2)
+        _lineSlotHeight * RowCount
         + DefaultViewportBottomPadding
         + AdditionalViewportBottomPadding;
 
@@ -200,13 +201,21 @@ public sealed class RetainedLyricsControl : Grid
     {
         var room = _currentFontSize * GlowRoom;
         Clip = new RectangleGeometry(IsVertical
-            ? new Rect(0, 0, ActualWidth + room, ActualHeight)
+            ? new Rect(_appearance.IsMirrored ? -room : 0, 0, ActualWidth + room, ActualHeight)
             : new Rect(0, -room, ActualWidth, ActualHeight + room));
     }
 
+    // The rows begin at the right side, or end at the left one.
     private void TurnCanvas() => _lineCanvas.RenderTransform = IsVertical
-        ? new MatrixTransform(0, 1, -1, 0, ActualWidth, 0)
+        ? new MatrixTransform(0, 1, -1, 0, _appearance.IsMirrored ? RowCount * _lineSlotHeight : ActualWidth, 0)
         : Transform.Identity;
+
+    private int RowCount => _appearance.SingleLine ? 1 : 2;
+
+    /// <param name="position">In mirrored lyrics the first row is the last one.</param>
+    private void SetOffset(LineVisual visual, double position) => visual.Offset.Y = _appearance.IsMirrored
+        ? (RowCount - 1) * _lineSlotHeight - position
+        : position;
 
     public void SetLines(IEnumerable<LyricsDisplayLine> lines)
     {
@@ -219,6 +228,7 @@ public sealed class RetainedLyricsControl : Grid
         _hasFurigana = materializedLines.Any(line =>
             line.FuriganaSegments?.Any(segment => segment.HasReading) == true);
         RecalculateLineSlotHeight();
+        TurnCanvas();
 
         foreach (var line in materializedLines)
         {
@@ -338,7 +348,7 @@ public sealed class RetainedLyricsControl : Grid
         var visual = _lines[index];
         return new LineState(
             visual.Placement,
-            visual.Offset.Y / _lineSlotHeight,
+            visual.OffsetSpring.CurrentPosition / _lineSlotHeight,
             visual.Scale.ScaleX,
             visual.Highlight.Opacity,
             visual.Container.Visibility == Visibility.Visible,
@@ -778,7 +788,7 @@ public sealed class RetainedLyricsControl : Grid
         if (!animate)
         {
             visual.OffsetSpring.SetPosition(target);
-            visual.Offset.Y = target;
+            SetOffset(visual, target);
             return;
         }
 
@@ -930,7 +940,7 @@ public sealed class RetainedLyricsControl : Grid
             if (!visual.OffsetSpring.IsSettled)
             {
                 visual.OffsetSpring.Update(delta);
-                visual.Offset.Y = visual.OffsetSpring.CurrentPosition;
+                SetOffset(visual, visual.OffsetSpring.CurrentPosition);
             }
 
             if (visual.ScaleSpring.IsSettled)
@@ -963,7 +973,7 @@ public sealed class RetainedLyricsControl : Grid
             PlaybackDiagnostics.Write("ui.visual-settled", new
             {
                 activeIndex = _stage?.Top ?? -1,
-                activeOffset = _stage is { } shown ? _lines[shown.Top].Offset.Y : 0
+                activeOffset = _stage is { } shown ? _lines[shown.Top].OffsetSpring.CurrentPosition : 0
             });
         }
     }
@@ -992,7 +1002,7 @@ public sealed class RetainedLyricsControl : Grid
             activeIndex = stage.Top,
             activeText = active.Highlight.Text,
             bottomIsSung = stage.BottomIsSung,
-            activeOffset = active.Offset.Y,
+            activeOffset = active.OffsetSpring.CurrentPosition,
             activeHighlightOpacity = active.Highlight.Opacity,
             activeSecondaryOpacity = active.Secondary?.Opacity ?? 0,
             activeScale = active.Scale.ScaleX,

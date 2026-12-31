@@ -80,7 +80,7 @@ public sealed class ReadmeImages
         await Ui.UntilAsync(() => overlay.Viewport.LineCount > 2, "the lyrics are shown");
         await Task.Delay(900);
         var content = (FrameworkElement)overlay.Window.Content;
-        Save(content, "vertical", new Rect(0, content.ActualHeight / 2 - 200, content.ActualWidth, 400));
+        Save(content, "vertical", new Rect(0, content.ActualHeight / 2 - 220, content.ActualWidth, 440));
     });
 
     [Fact]

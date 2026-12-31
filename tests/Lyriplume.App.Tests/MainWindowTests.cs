@@ -527,6 +527,42 @@ public sealed class MainWindowTests
             () => Math.Abs(window.Left - left()) < 1 && Math.Abs(Middle(window) - y) < 1, $"it is at {left()}, {y}");
     }, placement: new OverlayPlacement(Screen.Left + 700, Screen.Top + 600));
 
+    [Theory]
+    [InlineData(VerticalScrollDirection.LeftToRight)]
+    [InlineData(VerticalScrollDirection.RightToLeft)]
+    public Task TheButtonsAreAtTheSideOfTheCurrentVerticalLine(VerticalScrollDirection direction) => RunAsync(async overlay =>
+    {
+        var window = overlay.Window;
+        var settings = OpenSettings(overlay);
+        await Ui.SettleAsync();
+        var (left, width) = (window.Left, window.ActualWidth);
+        settings.Find<ComboBox>("VerticalScrollBox").SelectedValue = direction;
+        await Ui.SettleAsync();
+        settings.Close();
+        Assert.Equal((left, width), (window.Left, window.ActualWidth));
+        var isLeft = direction == VerticalScrollDirection.RightToLeft;
+        AssertSide(window.Find<Border>("Toolbar"));
+
+        // Locked, with the pointer in the middle of the lyrics.
+        var unlock = window.Find<Button>("UnlockButton");
+        var center = window.PointToScreen(new Point(window.ActualWidth / 2, window.ActualHeight / 2));
+        window.CursorPosition = () => new System.Drawing.Point((int)center.X, (int)center.Y);
+        window.SetLocked(true);
+        await Ui.UntilAsync(() => unlock.IsVisible, "the button to unlock is there");
+        window.UpdateLayout();
+        AssertSide(unlock);
+        // Above the lyrics on the screen there is nothing to point at.
+        window.CursorPosition = () => new System.Drawing.Point((int)center.X, (int)window.PointToScreen(new Point(0, 20)).Y);
+        await Ui.UntilAsync(() => !unlock.IsVisible, "it is gone");
+
+        void AssertSide(FrameworkElement element)
+        {
+            var place = element.TranslatePoint(new Point(element.ActualWidth / 2, element.ActualHeight / 2), window);
+            Assert.InRange(isLeft ? place.X : window.ActualWidth - place.X, 10, 40);
+            Assert.Equal(window.ActualHeight / 2, place.Y, 1d);
+        }
+    }, appearance: new LyricsAppearanceSettings { Vertical = true });
+
     [Fact]
     public Task VerticalLyricsAreDraggedAndSnapToo() => RunAsync(async overlay =>
     {

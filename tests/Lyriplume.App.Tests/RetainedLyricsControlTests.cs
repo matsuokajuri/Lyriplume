@@ -272,28 +272,40 @@ public sealed class RetainedLyricsControlTests
         AssertState(control, 1, LinePlacement.Top, 0, 1);
     });
 
-    [Fact]
-    public Task TheNextVerticalLineIsToTheLeft() => Ui.RunAsync(async () =>
+    [Theory]
+    [InlineData(VerticalScrollDirection.LeftToRight)]
+    [InlineData(VerticalScrollDirection.RightToLeft)]
+    public Task TheNextVerticalLineIsWhereTheyScrollFrom(VerticalScrollDirection direction) => Ui.RunAsync(async () =>
     {
         var control = new RetainedLyricsControl();
         control.ApplyAppearance((Appearance with
         {
-            Vertical = true, NextFontSize = 36, ShadowEnabled = false, CurrentColor = "#FF0000", NextColor = "#00FF00", NextOpacity = 1
+            Vertical = true, VerticalScroll = direction, NextFontSize = 36, ShadowEnabled = false, CurrentColor = "#FF0000", NextColor = "#00FF00", NextOpacity = 1
         }).Normalize());
         control.SetLines([new("国国国国国国", LyricsLanguage.ChineseSimplified), new("国国", LyricsLanguage.ChineseSimplified)]);
         control.ShowIndex(0, animate: false);
         var host = new System.Windows.Controls.Grid { Background = System.Windows.Media.Brushes.Black, Children = { control } };
         var window = await Ui.ShowAsync(host, control.PreferredViewportHeight, 500);
         var pixels = Ui.Capture(host);
-        window.Close();
 
         var (current, next) = (InkOf(2), InkOf(1));
-        Assert.True(next.Right < current.Left, $"{next} is not left of {current}.");
+        var isMirrored = direction == VerticalScrollDirection.RightToLeft;
+        Assert.True(
+            isMirrored ? current.Right < next.Left : next.Right < current.Left, $"{current}, and then {next}.");
         // Both in the middle from top to bottom, and as long as their characters.
         Assert.Equal((250d, 250d), ((current.Top + current.Bottom) / 2, (next.Top + next.Bottom) / 2), new Near(3));
-        Assert.Equal((6 * 36d, 2 * 36d), (current.Height, next.Height), new Near(6));
+        Assert.Equal((6 * 38.88 - 2.88, 2 * 38.88 - 2.88), (current.Height, next.Height), new Near(6));
         Assert.InRange(current.Width, 28, 38);
-        Assert.Equal(6 * 36, control.ShownWidth, 1);
+        Assert.Equal(6 * 38.88, control.ShownWidth, 1);
+
+        // The next one comes to the place of the current one.
+        control.ShowIndex(1, animate: true);
+        await Ui.UntilAsync(() => !control.IsAnimating, "the lines have settled");
+        await Ui.UntilAsync(() => control.GetLineState(0).Opacity == 0, "the old line has faded");
+        pixels = Ui.Capture(host);
+        window.Close();
+        var moved = InkOf(2);
+        Assert.Equal((current.Left, current.Right), (moved.Left, moved.Right), new Near(3));
 
         Rect InkOf(int channel)
         {

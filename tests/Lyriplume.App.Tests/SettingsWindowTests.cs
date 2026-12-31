@@ -38,6 +38,7 @@ public sealed class SettingsWindowTests
         ShadowEnabled = false,
         SingleLine = true,
         Vertical = true,
+        VerticalScroll = VerticalScrollDirection.RightToLeft,
         FollowAppleMusic = true,
         SnapToMiddle = false,
         ThemeMode = ApplicationThemeMode.Light,
