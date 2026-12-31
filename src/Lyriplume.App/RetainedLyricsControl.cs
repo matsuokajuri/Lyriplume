@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -8,6 +9,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using Lyriplume.Core.Services;
 using Lyriplume.Core.Models;
+using Lyriplume.App.Composition;
 using MediaBrush = System.Windows.Media.Brush;
 using MediaBrushes = System.Windows.Media.Brushes;
 using MediaFontFamily = System.Windows.Media.FontFamily;
@@ -32,6 +34,9 @@ public sealed record LyricsDisplayLine(
 /// Vertical lyrics are the same, turned by a quarter to the right: the upper row is the
 /// right column then, or the left one if they are mirrored. Everything in here is named
 /// as for horizontal ones.
+/// After <see cref="UseScene"/> Windows draws and moves the lines, as a
+/// <see cref="LineScene"/> each. This control then only decides what they do; what WPF
+/// would draw is hidden, but knows where everything will be, to take over if needed.
 /// </summary>
 public sealed class RetainedLyricsControl : Grid
 {
@@ -82,6 +87,14 @@ public sealed class RetainedLyricsControl : Grid
     private readonly SpringValue _widthSpring = CreateScaleSpring(0, 0.1);
     private LyricsAppearanceSettings _appearance = new LyricsAppearanceSettings().Normalize();
     private DropShadowEffect? _textEffect;
+    private LyricsScene? _scene;
+    private Window? _sceneWindow;
+    // Until when the springs have been followed. With a scene nothing does so all the time.
+    private long _motionTime;
+    // How many times it may still be made anew after a fault of the graphics card.
+    private int _sceneRetries = 2;
+    private bool _followsWidth;
+    private (TimeSpan Position, bool IsPlaying)? _playback;
 
     public RetainedLyricsControl()
     {
@@ -93,7 +106,9 @@ public sealed class RetainedLyricsControl : Grid
             UpdateLineWidths();
             UpdateShownWidth(false);
             UpdateClip();
+            RedrawScene();
         };
+        LayoutUpdated += (_, _) => PlaceScene();
         Loaded += OnLoaded;
         _revealTimer.Tick += (_, _) =>
         {
@@ -201,6 +216,7 @@ public sealed class RetainedLyricsControl : Grid
         UpdateLineWidths();
         UpdateClip();
         ApplyCurrentVisualState();
+        RedrawScene();
     }
 
     private void UpdateClip()
@@ -219,17 +235,25 @@ public sealed class RetainedLyricsControl : Grid
     private int RowCount => _appearance.SingleLine ? 1 : 2;
 
     /// <param name="position">In mirrored lyrics the first row is the last one.</param>
-    private void SetOffset(LineVisual visual, double position) => visual.Offset.Y = _appearance.IsMirrored
+    private double OffsetOf(double position) => _appearance.IsMirrored
         ? (RowCount - 1) * _lineSlotHeight - position
         : position;
+
+    private void SetOffset(LineVisual visual, double position) => visual.Offset.Y = OffsetOf(position);
 
     public void SetLines(IEnumerable<LyricsDisplayLine> lines)
     {
         var materializedLines = lines.ToArray();
         StopAnimations();
+        foreach (var visual in _lines)
+        {
+            RemoveScene(visual);
+        }
+
         _lineCanvas.Children.Clear();
         _lines.Clear();
         _stage = null;
+        _playback = null;
         StopReveal();
         _hasFurigana = materializedLines.Any(line =>
             line.FuriganaSegments?.Any(segment => segment.HasReading) == true);
@@ -267,6 +291,7 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
+        FollowMotion();
         var previous = _stage;
         var shouldAnimate = animate && previous is not null;
         var newest = NewestSung(stage);
@@ -279,6 +304,10 @@ public sealed class RetainedLyricsControl : Grid
             var placement = PlacementOf(stage, index);
             var before = visual.Placement;
             visual.Placement = placement;
+            // The line after the shown ones is laid out ahead of time.
+            SetVisible(
+                visual,
+                placement != LinePlacement.None || before != LinePlacement.None || index == Math.Max(newest, stage.Bottom) + 1);
             if (placement == LinePlacement.None)
             {
                 if (before == LinePlacement.None)
@@ -287,13 +316,11 @@ public sealed class RetainedLyricsControl : Grid
                 }
 
                 Leave(visual, before, isForward, shouldAnimate);
-                // The line after the shown ones is laid out ahead of time.
-                SetVisible(visual, before != LinePlacement.None || index == Math.Max(newest, stage.Bottom) + 1);
                 SetRevealState(visual, index < newest ? RevealState.Sung : RevealState.Rest);
+                MoveScene(visual);
                 continue;
             }
 
-            SetVisible(visual, true);
             if (before == LinePlacement.None)
             {
                 MoveTo(visual, EntryPosition(placement, isForward), false);
@@ -311,9 +338,12 @@ public sealed class RetainedLyricsControl : Grid
             {
                 SetRevealState(visual, RevealState.Unsung);
             }
+
+            MoveScene(visual);
         }
 
         UpdateShownWidth(shouldAnimate);
+        InvalidateVisual();
     }
 
     private void UpdateShownWidth(bool animate)
@@ -324,7 +354,7 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         var target = Math.Max(WidthOf(stage.Top), stage.Bottom < 0 ? 0 : WidthOf(stage.Bottom));
-        if (animate)
+        if (animate && (_scene is null || FollowsWidth))
         {
             _widthSpring.SetTargetPosition(target);
             EnsureRendering();
@@ -351,16 +381,18 @@ public sealed class RetainedLyricsControl : Grid
     /// <summary>How a line is shown at this moment.</summary>
     internal LineState GetLineState(int index)
     {
+        FollowMotion();
         var visual = _lines[index];
         return new LineState(
             visual.Placement,
             visual.OffsetSpring.CurrentPosition / _lineSlotHeight,
-            visual.Scale.ScaleX,
+            visual.ScaleSpring.CurrentPosition,
             visual.Highlight.Opacity,
             visual.Container.Visibility == Visibility.Visible,
             visual.Highlight,
             visual.Glow,
-            visual.Dots);
+            visual.Dots,
+            visual.Scene);
     }
 
     /// <param name="Row">Vertical position in rows: 0 upper, 1 lower.</param>
@@ -372,7 +404,8 @@ public sealed class RetainedLyricsControl : Grid
         bool IsVisible,
         KaraokeTextControl Highlight,
         KaraokeTextControl? Glow,
-        InterludeDotsControl? Dots);
+        InterludeDotsControl? Dots,
+        LineScene? Scene);
 
     private static int NewestSung(LyricsStage stage) =>
         stage.BottomIsSung ? Math.Max(stage.Top, stage.Bottom) : stage.Top;
@@ -408,18 +441,18 @@ public sealed class RetainedLyricsControl : Grid
         var highlighted = IsSung(placement) ? _currentOpacity : 0;
         if (visual.Secondary is { } secondary)
         {
-            AnimateOpacity(secondary, placement == LinePlacement.Preview ? _futureLineOpacity : 0, animate, duration);
-            AnimateOpacity(visual.Highlight, highlighted, animate, duration);
+            Fade(visual, LineLayer.Secondary, secondary, placement == LinePlacement.Preview ? _futureLineOpacity : 0, animate, duration);
+            Fade(visual, LineLayer.Highlight, visual.Highlight, highlighted, animate, duration);
         }
         else
         {
-            AnimateOpacity(visual.Highlight, placement == LinePlacement.None ? 0 : 1, animate, duration);
+            Fade(visual, LineLayer.Highlight, visual.Highlight, placement == LinePlacement.None ? 0 : 1, animate, duration);
         }
 
         // The light belongs to the sung text.
         if (visual.Glow is { } glow)
         {
-            AnimateOpacity(glow, highlighted, animate, duration);
+            Fade(visual, LineLayer.Glow, glow, highlighted, animate, duration);
         }
     }
 
@@ -446,12 +479,18 @@ public sealed class RetainedLyricsControl : Grid
         AnimateDots(visual, 0, animate, duration);
     }
 
-    private static void AnimateDots(LineVisual visual, double opacity, bool animate, Duration duration)
+    private void AnimateDots(LineVisual visual, double opacity, bool animate, Duration duration)
     {
         if (visual.Dots is { } dots)
         {
-            AnimateOpacity(dots, opacity, animate, duration);
+            Fade(visual, LineLayer.Dots, dots, opacity, animate, duration);
         }
+    }
+
+    private void Fade(LineVisual visual, LineLayer layer, UIElement element, double opacity, bool animate, Duration duration)
+    {
+        AnimateOpacity(element, opacity, animate && _scene is null, duration);
+        visual.Scene?.Fade(layer, opacity, animate ? duration.TimeSpan : null);
     }
 
     private enum RevealState
@@ -463,6 +502,12 @@ public sealed class RetainedLyricsControl : Grid
 
     private static void SetRevealState(LineVisual visual, RevealState state)
     {
+        if (state != visual.Reveal)
+        {
+            visual.Reveal = state;
+            ShowReveal(visual);
+        }
+
         if (state != RevealState.Sung)
         {
             visual.Dots?.Reset();
@@ -492,13 +537,33 @@ public sealed class RetainedLyricsControl : Grid
     }
 
     // Only lines that can be on screen take part in layout and rendering.
-    private static void SetVisible(LineVisual visual, bool isVisible)
+    private void SetVisible(LineVisual visual, bool isVisible)
     {
         var visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
         if (visual.Container.Visibility != visibility)
         {
             visual.Container.Visibility = visibility;
             KeepPictures(visual);
+        }
+
+        if (!isVisible)
+        {
+            RemoveScene(visual);
+        }
+        else if (visual.Placement != LinePlacement.None)
+        {
+            EnsureScene(visual);
+        }
+        else if (_scene is not null)
+        {
+            // When there is time for it.
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                if (visual.Container.Visibility == Visibility.Visible && _lines.Contains(visual))
+                {
+                    EnsureScene(visual);
+                }
+            });
         }
     }
 
@@ -509,6 +574,8 @@ public sealed class RetainedLyricsControl : Grid
     /// </summary>
     public void UpdatePlayback(TimeSpan position, bool isPlaying)
     {
+        CheckScene();
+        _playback = (position, isPlaying);
         if (_revealTimer.IsEnabled && isPlaying && PlaybackPositionSource is not null)
         {
             // It goes on by itself, more often than this is called.
@@ -529,6 +596,270 @@ public sealed class RetainedLyricsControl : Grid
         }
     }
 
+    // ---- The scene ----
+
+    /// <summary>Has Windows draw the lyrics over the content of the window this is in.</summary>
+    /// <returns>Whether it can.</returns>
+    internal bool UseScene(Window window)
+    {
+        _sceneWindow = window;
+        StopRendering();
+        StopReveal();
+        StopAnimations();
+        _scene = LyricsScene.TryCreate(window);
+        _lineCanvas.Visibility = _scene is null ? Visibility.Visible : Visibility.Collapsed;
+        ApplyCurrentVisualState();
+        PlaceScene();
+        RedrawScene();
+        InvalidateVisual();
+        return _scene is not null;
+    }
+
+    /// <summary>Goes back to drawing with WPF.</summary>
+    internal void LeaveScene()
+    {
+        if (_scene is not { } scene)
+        {
+            return;
+        }
+
+        foreach (var visual in _lines)
+        {
+            RemoveScene(visual);
+        }
+
+        _scene = null;
+        try
+        {
+            scene.Dispose();
+        }
+        catch (COMException)
+        {
+            // It may be broken already.
+        }
+
+        _lineCanvas.Visibility = Visibility.Visible;
+        ApplyCurrentVisualState();
+        InvalidateVisual();
+    }
+
+    /// <summary>Whether Windows draws the lyrics.</summary>
+    internal bool HasScene => _scene is not null;
+
+    /// <summary>Whether the lyrics of a scene are seen: it does not follow the opacity of
+    /// the window.</summary>
+    internal bool IsSceneVisible
+    {
+        set
+        {
+            if (_scene is not null)
+            {
+                _scene.IsVisible = value;
+            }
+        }
+    }
+
+    /// <summary>Whether <see cref="ShownWidth"/> has to move with the lines, because
+    /// something on screen depends on it. With a scene that would be the only work left.</summary>
+    internal bool FollowsWidth
+    {
+        get => _followsWidth;
+        set
+        {
+            _followsWidth = value;
+            if (!value && _scene is not null && !_widthSpring.IsSettled)
+            {
+                _widthSpring.SetPosition(_widthSpring.TargetPosition);
+                ShownWidthChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    private void CheckScene()
+    {
+        if (_scene?.Device.IsLost == true)
+        {
+            // The graphics driver was updated or had to start again.
+            PlaybackDiagnostics.Write("ui.scene-lost");
+            LeaveScene();
+            if (_sceneRetries-- > 0)
+            {
+                UseScene(_sceneWindow!);
+            }
+        }
+    }
+
+    private void PlaceScene()
+    {
+        if (_scene is not null && _sceneWindow is { } window && IsDescendantOf(window))
+        {
+            _scene.Place(
+                new Rect(TranslatePoint(default, window), RenderSize),
+                Clip?.Bounds ?? new Rect(RenderSize),
+                _lineCanvas.RenderTransform.Value);
+        }
+    }
+
+    // Everything about the lines may have changed.
+    private void RedrawScene()
+    {
+        if (_scene is null)
+        {
+            return;
+        }
+
+        PlaceScene();
+        foreach (var visual in _lines)
+        {
+            RemoveScene(visual);
+            if (visual.Container.Visibility == Visibility.Visible)
+            {
+                EnsureScene(visual);
+            }
+        }
+
+        if (_playback is { } playback)
+        {
+            RevealSungLines(playback.IsPlaying ? PlaybackPositionSource?.Invoke() ?? playback.Position : playback.Position);
+        }
+
+        InvalidateVisual();
+    }
+
+    private void RemoveScene(LineVisual visual)
+    {
+        if (visual.Scene is { } line)
+        {
+            _scene?.Remove(line);
+            line.Dispose();
+            visual.Scene = null;
+        }
+    }
+
+    private void EnsureScene(LineVisual visual)
+    {
+        if (_scene is null || visual.Scene is not null || LineRoom <= 0)
+        {
+            return;
+        }
+
+        LineScene line;
+        try
+        {
+            line = new LineScene(
+                _scene,
+                visual.Highlight,
+                visual.Secondary,
+                visual.Dots,
+                new System.Windows.Size(LineRoom, _lineSlotHeight),
+                LineMargin,
+                _appearance.SingleLine ? 1 : _futureLineScale);
+        }
+        catch (Exception exception) when (exception is COMException or OutOfMemoryException or ArgumentException)
+        {
+            // The graphics card fails or has no room left. WPF can do without it.
+            PlaybackDiagnostics.Write("ui.scene-error", new { type = exception.GetType().FullName, exception.Message });
+            LeaveScene();
+            return;
+        }
+
+        visual.Scene = line;
+        foreach (var (layer, element) in new (LineLayer, UIElement?)[]
+        {
+            (LineLayer.Highlight, visual.Highlight), (LineLayer.Secondary, visual.Secondary),
+            (LineLayer.Glow, visual.Glow), (LineLayer.Dots, visual.Dots)
+        })
+        {
+            if (element is not null)
+            {
+                line.Fade(layer, element.Opacity, null);
+            }
+        }
+
+        MoveScene(visual);
+        ShowReveal(visual);
+        _scene.Add(line);
+    }
+
+    // Hands the way the springs go from here on to the line.
+    private void MoveScene(LineVisual visual)
+    {
+        if (visual.Scene is not { } line)
+        {
+            return;
+        }
+
+        var isPreview = visual.Placement == LinePlacement.Preview;
+        if (visual.OffsetSpring.IsSettled && visual.ScaleSpring.IsSettled)
+        {
+            line.Place(OffsetOf(visual.OffsetSpring.CurrentPosition), visual.ScaleSpring.CurrentPosition, isPreview);
+        }
+        else
+        {
+            // As short as possible: see LineScene. A line that leaves is gone when it has faded.
+            var longest = visual.Placement == LinePlacement.None ? OpacityDuration.TimeSpan.TotalSeconds : 5;
+            line.Move(
+                visual.OffsetSpring.Sample(0.04, 0.12, longest, OffsetOf),
+                visual.ScaleSpring.Sample(0.0002, 0.0006, longest, scale => scale),
+                isPreview);
+        }
+    }
+
+    private static void ShowReveal(LineVisual visual)
+    {
+        if (visual.Reveal == RevealState.Sung)
+        {
+            visual.Scene?.Complete();
+        }
+        else
+        {
+            visual.Scene?.Rest();
+        }
+    }
+
+    // Nothing moves the springs while the scene moves the lines.
+    private void FollowMotion()
+    {
+        if (_scene is null)
+        {
+            return;
+        }
+
+        var now = Stopwatch.GetTimestamp();
+        var delta = Stopwatch.GetElapsedTime(_motionTime, now).TotalSeconds;
+        _motionTime = now;
+        foreach (var visual in _lines)
+        {
+            visual.OffsetSpring.Update(delta);
+            visual.ScaleSpring.Update(delta);
+        }
+    }
+
+    protected override void OnRender(DrawingContext drawingContext)
+    {
+        base.OnRender(drawingContext);
+        if (_scene is null || _stage is null)
+        {
+            return;
+        }
+
+        // Windows gives the pointer to a window only where WPF has drawn something. This
+        // cannot be seen, but the lyrics can be pointed at.
+        drawingContext.PushTransform(_lineCanvas.RenderTransform);
+        foreach (var visual in _lines.Where(visual => visual.Placement != LinePlacement.None))
+        {
+            var width = Math.Min(visual.Highlight.NaturalWidth * TargetScale(visual.Placement), LineRoom);
+            drawingContext.DrawRectangle(
+                BarelyThere,
+                null,
+                new Rect((LineRoom - width) / 2, OffsetOf(RowPosition(visual.Placement)), width, _lineSlotHeight));
+        }
+
+        drawingContext.Pop();
+    }
+
+    private static readonly SolidColorBrush BarelyThere = CreateBrush("#01000000");
+
     /// <returns>Whether any word is still to be sung or settling.</returns>
     private bool RevealSungLines(TimeSpan position)
     {
@@ -543,6 +874,11 @@ public sealed class RetainedLyricsControl : Grid
         bool Reveal(int index)
         {
             var visual = _lines[index];
+            if (_scene is not null)
+            {
+                return visual.Scene?.Reveal(position) == true;
+            }
+
             if (visual.Dots is { } dots)
             {
                 dots.Show(position);
@@ -819,7 +1155,14 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         visual.OffsetSpring.SetTargetPosition(target);
-        EnsureRendering();
+        if (_scene is null)
+        {
+            EnsureRendering();
+        }
+        else
+        {
+            SetOffset(visual, target);
+        }
     }
 
     private void AnimateScale(LineVisual visual, double target, bool animate)
@@ -835,7 +1178,14 @@ public sealed class RetainedLyricsControl : Grid
 
         visual.ScaleSpring.SetTargetPosition(target);
         KeepPictures(visual);
-        EnsureRendering();
+        if (_scene is null)
+        {
+            EnsureRendering();
+        }
+        else
+        {
+            (visual.Scale.ScaleX, visual.Scale.ScaleY) = (target, target);
+        }
     }
 
     private static void AnimateOpacity(
@@ -932,6 +1282,11 @@ public sealed class RetainedLyricsControl : Grid
             return false;
         }
 
+        if (_scene is not null)
+        {
+            return true;
+        }
+
         foreach (var visual in _lines)
         {
             if (!visual.ScaleSpring.IsSettled || !visual.OffsetSpring.IsSettled)
@@ -963,7 +1318,7 @@ public sealed class RetainedLyricsControl : Grid
             return;
         }
 
-        foreach (var visual in _lines)
+        foreach (var visual in _scene is null ? _lines : [])
         {
             if (!visual.OffsetSpring.IsSettled)
             {
@@ -1075,6 +1430,8 @@ public sealed class RetainedLyricsControl : Grid
         LyricsLanguage Language)
     {
         public LinePlacement Placement { get; set; }
+        public RevealState Reveal { get; set; }
+        public LineScene? Scene { get; set; }
     }
 
     internal enum LinePlacement
@@ -1118,6 +1475,34 @@ public sealed class RetainedLyricsControl : Grid
         }
 
         public void SetTargetPosition(double position) => TargetPosition = position;
+
+        /// <summary>The way from here to the target.</summary>
+        /// <param name="accuracy">How far the track may be from it.</param>
+        /// <param name="rest">What is left at the end, too little to see.</param>
+        /// <param name="longest">In seconds.</param>
+        public Track Sample(double accuracy, double rest, double longest, Func<double, double> convert)
+        {
+            const double step = 1 / 120d;
+            var track = new Track(accuracy);
+            var spring = (SpringValue)MemberwiseClone();
+            track.Add(0, convert(spring.CurrentPosition));
+            var time = step;
+            for (; time < longest && !spring.IsWithin(rest); time += step)
+            {
+                spring.Update(step);
+                track.Add(time, convert(spring.CurrentPosition));
+            }
+
+            if (spring.IsWithin(rest))
+            {
+                track.Add(time, convert(TargetPosition));
+            }
+
+            return track;
+        }
+
+        private bool IsWithin(double distance) =>
+            Math.Abs(TargetPosition - CurrentPosition) < distance && Math.Abs(Velocity) < 10 * distance;
 
         public void Update(double delta)
         {

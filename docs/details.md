@@ -104,6 +104,12 @@ JSON 对应 `NativeLyricsSnapshot`，包含观察时间、歌名、歌手、专�
 - 窗口边框、阴影、圆角和半透明背景由 Windows 绘制，见 `WindowFrame`。
 - 应用图标是白底黑色引号；托盘图标只有引号，分黑白两份，随任务栏的深浅切换。都用 `scripts/Build-Icons.py` 生成，项目页图片用 `scripts/Build-ReadmeImages.py` 生成。
 
+## 歌词的绘制
+
+- 悬浮层的歌词由 Windows 的合成器（`Windows.UI.Composition`）显示，代码在 `src/Lyriplume.App/Composition`：字、阴影、柔焦和光晕先画成贴图，之后只改位置、大小、透明度和渐变，不再逐帧重画。换行由合成器自己播放；逐字动画由程序的定时器推进，因为合成器只要有动画在播放，就会按屏幕刷新率重绘，高刷新率屏幕上反而更费。
+- 合成器和贴图用的 Direct3D 设备必须留在界面线程。曾经试过让合成器用单独的线程，两边同时使用设备，显卡驱动会失去响应。
+- 没有可用的显卡时用 Windows 的软件设备（WARP）；创建失败，或者设备反复丢失时，退回 WPF 绘制。设置里的预览始终用 WPF。排查显示问题时，可以把环境变量 `LYRIPLUME_RENDERER` 设为 `wpf`，强制使用 WPF 绘制。
+
 ## 项目结构
 
 - `src/Lyriplume.App`：WPF 悬浮层、设置、候选窗口、托盘交互，以及进度条和音频会话观察器

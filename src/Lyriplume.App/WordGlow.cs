@@ -17,14 +17,18 @@ namespace Lyriplume.App;
 internal sealed class WordGlow
 {
     // Sizes are relative to the font size.
-    private const double NearRadius = 0.28;
-    private const double FarRadius = 1.15;
+    internal const double NearRadius = 0.28;
+    internal const double FarRadius = 1.15;
     // The far light comes from slightly thicker letters; thin ones would blur to nothing.
-    private const double FarThickness = 0.14;
+    internal const double FarThickness = 0.14;
     // The letters keep their color, so that they still differ from those not sung yet.
-    private const double CoreOpacity = 0.08;
-    private const double NearOpacity = 0.22;
-    private const double FarOpacity = 0.26;
+    internal const double CoreOpacity = 0.08;
+    internal const double NearOpacity = 0.22;
+    internal const double FarOpacity = 0.26;
+    // How much white is in their colors.
+    internal const double CoreWhite = 0.9;
+    internal const double NearWhite = 0.6;
+    internal const double FarWhite = 0.35;
 
     private readonly ContainerVisual _visual = new() { Opacity = 0 };
     private readonly Geometry _letters;
@@ -70,11 +74,11 @@ internal sealed class WordGlow
 
         if (_visual.Children.Count == 0)
         {
-            _visual.Children.Add(Blurred(FarRadius, Mix(0.35), FarOpacity, FarThickness));
-            _visual.Children.Add(Blurred(NearRadius, Mix(0.6), NearOpacity, 0));
+            _visual.Children.Add(Blurred(FarRadius, Mix(_color, FarWhite), FarOpacity, FarThickness));
+            _visual.Children.Add(Blurred(NearRadius, Mix(_color, NearWhite), NearOpacity, 0));
             // The outlines of letters are costly to draw anew. Twice as many pixels as shown
             // keep them sharp.
-            var core = Letters(Mix(0.9), CoreOpacity, 0);
+            var core = Letters(Mix(_color, CoreWhite), CoreOpacity, 0);
             core.CacheMode = new BitmapCache(2);
             _visual.Children.Add(core);
         }
@@ -85,16 +89,12 @@ internal sealed class WordGlow
         }
 
         Level = level;
-        // The light spreads farther than the letters. It has reached all around them when
-        // the word is sung, and nothing of it is there before.
-        var sung = Math.Clamp((edge - _bounds.Left) / Math.Max(1, _bounds.Width), 0, 1);
-        if (sung >= 1)
+        edge = LightEdge(_bounds, edge, feather, _fontSize);
+        if (double.IsPositiveInfinity(edge))
         {
             _visual.OpacityMask = null;
             return;
         }
-
-        edge += Math.Pow(sung, 3) * (FarRadius * _fontSize + feather) - Math.Pow(1 - sung, 3) * feather;
 
         if (_visual.OpacityMask is null || Math.Abs(_edge.EndPoint.X - edge - feather) >= 0.3)
         {
@@ -102,6 +102,17 @@ internal sealed class WordGlow
             _edge.EndPoint = new Point(edge + feather, 0);
             _visual.OpacityMask = _edge;
         }
+    }
+
+    /// <summary>Where the light ends that belongs to the sung part of a word. It spreads
+    /// farther than the letters: it has reached all around them when the word is sung, and
+    /// nothing of it is there before.</summary>
+    internal static double LightEdge(Rect bounds, double edge, double feather, double fontSize)
+    {
+        var sung = Math.Clamp((edge - bounds.Left) / Math.Max(1, bounds.Width), 0, 1);
+        return sung >= 1
+            ? double.PositiveInfinity
+            : edge + Math.Pow(sung, 3) * (FarRadius * fontSize + feather) - Math.Pow(1 - sung, 3) * feather;
     }
 
     // Blurred once and kept as a picture: while the light comes and goes only its
@@ -123,9 +134,9 @@ internal sealed class WordGlow
         return visual;
     }
 
-    private Color Mix(double white)
+    internal static Color Mix(Color color, double white)
     {
-        return Color.FromRgb(Channel(_color.R), Channel(_color.G), Channel(_color.B));
+        return Color.FromRgb(Channel(color.R), Channel(color.G), Channel(color.B));
         byte Channel(byte value) => (byte)(value + (255 - value) * white);
     }
 }

@@ -10,6 +10,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- For the calls to Direct3D in Composition. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- The languages of the interface, for the texts WPF brings along. -->
     <SatelliteResourceLanguages>en;zh-Hans;zh-Hant;ja;ko</SatelliteResourceLanguages>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>

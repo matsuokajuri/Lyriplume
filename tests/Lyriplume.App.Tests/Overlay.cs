@@ -21,7 +21,8 @@ internal sealed class Overlay : IDisposable
         bool startInBackground = false,
         OverlayPlacement? placement = null,
         LyricsAppearanceSettings? appearance = null,
-        bool isAppleMusicOpen = false)
+        bool isAppleMusicOpen = false,
+        bool usesScene = false)
     {
         AppleMusic.IsRunning = isAppleMusicOpen;
         Autostart = new AutostartRegistration("Test", $@"{_autostartKey}\Run", $@"{_autostartKey}\Approved");
@@ -48,7 +49,8 @@ internal sealed class Overlay : IDisposable
             ConnectAsync = () => Task.CompletedTask,
             GetScreens = _ => new ScreenLayout([new OverlayScreen(Screen, Screen)], Screen),
             PrepareWindow = window => Ui.Offscreen(window),
-            UsesSystemUi = false
+            UsesSystemUi = false,
+            UsesScene = usesScene
         })
         {
             ShowActivated = false,

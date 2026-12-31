@@ -15,8 +15,8 @@ namespace Lyriplume.App;
 /// </summary>
 internal sealed class InterludeDotsControl : FrameworkElement
 {
-    private const double DiameterRatio = 0.3;
-    private const double SpacingRatio = 0.62;
+    internal const double DiameterRatio = 0.3;
+    internal const double SpacingRatio = 0.62;
 
     private readonly VisualCollection _visuals;
     private readonly ContainerVisual _group = new();
@@ -43,17 +43,20 @@ internal sealed class InterludeDotsControl : FrameworkElement
         IsHitTestVisible = false;
     }
 
+    public TimeSpan Start => _start;
+
     public TimeSpan End => _end;
 
     protected override int VisualChildrenCount => _visuals.Count;
 
     protected override Visual GetVisualChild(int index) => _visuals[index];
 
-    private double FontSize { get; set; } = 32;
-    private Brush BaseBrush { get; set; } = Brushes.White;
-    private Brush HighlightBrush { get; set; } = Brushes.HotPink;
-    private Pen? Outline { get; set; }
-    private double HighlightOpacity { get; set; } = 1;
+    internal double FontSize { get; set; } = 32;
+    internal Brush BaseBrush { get; set; } = Brushes.White;
+    internal Brush HighlightBrush { get; set; } = Brushes.HotPink;
+    internal Pen? Outline { get; set; }
+    internal double HighlightOpacity { get; private set; } = 1;
+    internal double BaseOpacity => _base.Opacity;
 
     public void ApplyAppearance(
         double fontSize,

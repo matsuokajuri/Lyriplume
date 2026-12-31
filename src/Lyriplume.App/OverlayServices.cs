@@ -55,6 +55,9 @@ internal sealed class OverlayServices
     /// <summary>Whether to add the tray icon and register the global hotkey.</summary>
     public bool UsesSystemUi { get; init; } = true;
 
+    /// <summary>Whether Windows draws and moves the lyrics, if it can, instead of WPF.</summary>
+    public bool UsesScene { get; init; } = true;
+
     public static OverlayServices CreateDefault()
     {
         var coordinator = new LyricsCoordinator(
@@ -72,7 +75,9 @@ internal sealed class OverlayServices
             PresetStore = new LyricsPresetStore(),
             AppleMusicWatcher = new AppleMusicWatcher(),
             ConnectAsync = coordinator.InitializeAsync,
-            GetScreens = ScreenLayout.OfSystem
+            GetScreens = ScreenLayout.OfSystem,
+            // To find out whether a fault on some computer comes from it.
+            UsesScene = Environment.GetEnvironmentVariable("LYRIPLUME_RENDERER") != "wpf"
         };
     }
 }

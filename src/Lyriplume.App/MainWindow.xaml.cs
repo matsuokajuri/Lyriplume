@@ -158,6 +158,7 @@ public partial class MainWindow : Window
         {
             Hide();
             Opacity = 1;
+            LyricsViewport.IsSceneVisible = true;
         }
 
         if (_appearance.FollowAppleMusic)
@@ -530,6 +531,11 @@ public partial class MainWindow : Window
         var handle = new WindowInteropHelper(this).Handle;
         _windowSource = HwndSource.FromHwnd(handle);
         _windowSource?.AddHook(WindowMessageHook);
+        if (_services.UsesScene && LyricsViewport.UseScene(this))
+        {
+            LyricsViewport.IsSceneVisible = Opacity > 0;
+        }
+
         if (!_services.UsesSystemUi)
         {
             return;
@@ -1326,6 +1332,7 @@ public partial class MainWindow : Window
     {
         if (!_isLocked)
         {
+            LyricsViewport.FollowsWidth = true;
             Fade(HoverBackground, 1);
             Fade(Toolbar, 1);
             Toolbar.IsHitTestVisible = true;
@@ -1336,6 +1343,7 @@ public partial class MainWindow : Window
 
     private void HideToolbar()
     {
+        LyricsViewport.FollowsWidth = false;
         Fade(HoverBackground, 0);
         Fade(Toolbar, 0);
         Toolbar.IsHitTestVisible = false;
@@ -1613,6 +1621,7 @@ public partial class MainWindow : Window
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         UiText.Current.PropertyChanged -= OnLanguageChanged;
         _coordinator.SelectionChanged -= OnSelectionChanged;
+        LyricsViewport.LeaveScene();
         _appleMusicWatcher.Dispose();
         _coordinator.Dispose();
         PlaybackDiagnostics.Write("app.stop");
